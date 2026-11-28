@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101b2a">
+    <title>CM 01/02 Save Editor</title>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="masthead" data-tauri-drag-region="deep">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <div class="brand-title">CM 01/02 Save Editor</div>
+            <div id="source" class="source">Nenhum save aberto</div>
+          </div>
+        </div>
+        <button id="open" class="button primary" type="button">Abrir save</button>
+        <div class="window-controls" role="group" aria-label="Controles da janela" hidden>
+          <button id="window-minimize" class="window-button" type="button" aria-label="Minimizar" title="Minimizar">
+            <span class="window-icon minimize-icon" aria-hidden="true"></span>
+          </button>
+          <button id="window-maximize" class="window-button" type="button" aria-label="Maximizar" title="Maximizar">
+            <span class="window-icon maximize-icon" aria-hidden="true"></span>
+          </button>
+          <button id="window-close" class="window-button close-button" type="button" aria-label="Fechar" title="Fechar">
+            <span class="window-icon close-icon" aria-hidden="true"></span>
+          </button>
+        </div>
+      </header>
+
+      <aside class="sidebar" aria-label="Navegação do editor">
+        <nav aria-label="Áreas do save">
+          <button type="button" class="nav-button" data-nav="clubs" disabled>Clubes</button>
+          <button type="button" class="nav-button" data-nav="players" disabled>Jogadores</button>
+          <button type="button" class="nav-button" data-nav="review" disabled>Revisar alterações</button>
+        </nav>
+        <div class="pitch" aria-hidden="true"><span></span></div>
+      </aside>
+
+      <main id="main" tabindex="-1"></main>
+
+      <footer class="status-bar">
+        <span id="status" role="status">Pronto para abrir um save</span>
+        <span id="pending" class="pending" hidden></span>
+      </footer>
+    </div>
+    <dialog id="replace-dialog" aria-labelledby="replace-heading">
+      <form method="dialog">
+        <h2 id="replace-heading">Alterações pendentes</h2>
+        <p>Antes de abrir outra carreira, escolha o que fazer com as alterações deste save.</p>
+        <div class="actions">
+          <button class="button" value="cancel" autofocus>Cancelar</button>
+          <button class="button" value="discard">Descartar</button>
+          <button class="button primary" value="export">Exportar cópia</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

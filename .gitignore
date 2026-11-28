@@ -1,0 +1,7 @@
+/game/
+*.[sS][aA][vV]
+/target/
+**/target/
+**/node_modules/
+**/dist/
+/src-tauri/gen/
