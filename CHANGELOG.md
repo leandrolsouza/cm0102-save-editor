@@ -1,63 +1,135 @@
-# Notas de versão
+# Release Notes
+
+## 3.0.0-beta.11
+
+- Switch between Brazilian Portuguese and British English from the footer while keeping the current save and draft open.
+- The Windows x64 installer includes the About dialog, automatic update checks and signed downloads from GitHub Releases.
+- The competition profile shows both main phases of the Restructures Liga AUF Uruguaya, with the club's position and record in the latest phase with matches. [Montevideo City Torque validation](docs/release-validation.md#primeira-divisão-uruguaia)
+- The Restructures Uruguayan second division profile shows the opening group fixtures, the league phase and the cumulative record. [Fénix validation](docs/release-validation.md#segunda-divisão-uruguaia)
+- The editor stages preseason swaps between the two Restructures Uruguayan divisions when the fixture lists and tables agree. The game re-saved Torque–Plaza Colonia and Torque–Cerro after the opening rounds. Torque–Fénix also passed the season rollover. [Swap validation](docs/release-validation.md#cópias-experimentais-da-troca-uruguaia)
+- Fixture lookup skips obsolete dates for rescheduled games, restoring result counts in the affected divisions. [Rescheduling validation](docs/release-validation.md#primeira-divisão-uruguaia)
+
+## 3.0.0-beta.10
+
+- The competition profile shows group fixtures for the top two Restructures Argentine divisions. In the first division, it shows totals for both phases. [Argentine save validation](docs/release-validation.md#calendário-dos-grupos-na-argentina)
+- The profile shows the saved position and the overall, home and away group records after checking the club's results against the table. [Argentine standings](docs/release-validation.md#calendário-dos-grupos-na-argentina)
+- The profile stages swaps between the top two Restructures Argentine divisions before the season starts, with review and undo for both clubs. The export passed a binary comparison. In-game testing is pending. [Argentine swap](docs/release-validation.md#cópia-experimental-da-troca-argentina)
+- The profile shows the Portuguese Liga 3 groups and stages preseason swaps with Liga Portugal 2. The export passed a binary comparison. [Portuguese swap](docs/release-validation.md#troca-entre-liga-portugal-2-e-liga-3)
+
+## 3.0.0-beta.9
+
+- The finance profile shows the latest inbox notice of each type, including sponsorship, stock market listings and end-of-season payments. [Financial notice validation](docs/release-validation.md#notícias-de-patrocínio-e-outros-eventos-financeiros)
+- City search accepts a name and country. Stadium search accepts a name and city and reflects pending edits. [Location validation](docs/release-validation.md#localização-do-estádio-principal)
+
+## 3.0.0-beta.8
+
+- The competition profile shows the club's home and away matches, results and goals in recognised tables. [Arsenal and PSG validation](docs/release-validation.md#campanha-em-casa-e-fora)
+- The stadium profile shows the base match ticket price using the saved or staged reputation and professional status. [Arsenal and PSG validation](docs/release-validation.md#preço-base-do-ingresso)
+- The finance profile shows the net instalment reserve used to calculate transfer funds and reflects pending edits for both clubs. [Cruzeiro and Palmeiras validation](docs/release-validation.md#parcelas-de-transferências-concluídas)
+- The stadium profile shows the base season ticket price using the saved or staged reputation. [Arsenal validation](docs/release-validation.md#preço-base-do-carnê-do-arsenal)
+
+## 3.0.0-beta.7
+
+- Chilean preseason swaps accept tables with statistics for other clubs if both rows being replaced are empty. The export preserves the populated rows. [Audax and La Serena validation](docs/release-validation.md#calendários-das-divisões-chilenas)
+- In Restructures 26/27 V1.1, setting the highest recorded wage to zero lowered the maximum offer to Cássio. The game recalculated the field after the career advanced. [Cruzeiro validation](docs/release-validation.md#maior-salário-registrado-e-propostas-a-jogadores)
+- The finance profile shows the expected final settlement month for each instalment commitment using the saved or staged payment term.
+- The finance profile shows the monthly interest rate for the saved or staged balance and reputation.
+- The finance profile stages a sponsorship payment or capital injection in the balance and in the monthly and season Investments totals as one operation.
+
+## 3.0.0-beta.6
+
+- The finance profile allows a further instalment edit after month-end when the two clubs' reserves identify its contribution among other commitments. [Cruzeiro and Palmeiras validation](docs/release-validation.md#parcelas-de-transferências-concluídas)
+- In Restructures 26/27 V1.1, a swap between the Chilean divisions can move a league fixture to Sunday when its only clash is with the League Cup on Saturday. The review shows both dates and the opponent. [Audax and Antofagasta validation](docs/release-validation.md#calendários-das-divisões-chilenas)
+
+## 3.0.0-beta.5
+
+- The club profile shows the registered secondary competition when the save contains a recognised reference, such as a state championship.
+- In Restructures 26/27 V1.1, the profile allows two clubs to swap between the Mineiro and Paranaense championships after both competitions finish. The review groups the changes for both clubs, and the game generates their entries for the following season.
+
+## 3.0.0-beta.4
+
+- The finance profile allows editing the highest recorded wage to adjust the maximum player offer until the next payroll recalculation. [Arsenal validation](docs/release-validation.md#maior-salário-registrado-e-propostas-a-jogadores)
+- The statement identifies **Investments** as the line item for sponsorship and board contributions. [Save format](docs/save-format.md#situação-financeira)
+
+## 3.0.0-beta.3
+
+- The club profile allows editing the season ticket ratio used for gate receipts, with field-level review and undo.
+- Corrections to the year of an existing top-three finish are limited to the career's current calendar year or earlier. Placings can be corrected while retaining a future year already in the save.
+- The Restructures 26/27 V1.1 Série B table stays visible after the promotion play-offs are created. The profile shows progress in the regular season and play-offs. [Série B and Série C validation](docs/release-validation.md#troca-entre-as-séries-b-e-c-brasileiras)
+- The profile explains when the game applies the preferred home match day. In the original CM, Arsenal's change to Sunday took effect when its new fixtures were generated. [Fixture validation](docs/release-validation.md#dia-preferido-dos-jogos-do-arsenal)
+
+## 3.0.0-beta.2
+
+- The profile allows correcting the year and competition for all-time highest and lowest finish records. The review shows division names and supports field-level undo.
+- The original CM 3.9.68 preserved Arsenal's edited years and competition after advancing and re-saving. [Record validation](docs/release-validation.md#recordes-de-colocação-do-arsenal)
+- The clean Windows installation test uses a combined club and player export as its reference. [Verification procedure](docs/release-validation.md#verificação-opcional-em-um-windows-limpo)
+
+## 3.0.0-beta.1
+
+- The club profile brings together identity, stadiums, finances, squad, staff, competitions and history.
+- Editing covers stadium links and capacity, financial statements, board targets, staff contracts, records and top-three finishes in recognised formats.
+- The squad view supports squad reassignment and provides shortcuts to player profile operations. The review shows field-level changes and operations that affect multiple clubs.
+- Division swaps are available before the opening round in recognised fixture lists. The review combines club and player changes in one export.
+- The matrix records what can be edited, viewed and re-saved in each format. [Preview compatibility](docs/compatibility.md#club-editing-in-30-preview)
 
 ## 2.0.0
 
-- A ficha do jogador reúne edições de identidade, atributos, posições, preferências, condição física, status no elenco, contrato, histórico e seleção.
-- A edição de contrato inclui salários, datas, bônus e cláusulas, além de transferência agendada, empréstimo, retorno e dispensa nos cenários compatíveis.
-- O histórico permite editar registros de clubes e totais pela seleção. A ficha permite convocar e retirar jogadores nas categorias compatíveis.
-- A revisão mostra os valores antigos e novos por jogador, permite desfazer alterações individuais e exporta edições de vários jogadores na mesma cópia.
-- O formulário e a revisão da dispensa informam que a direção do clube pode vetar a saída quando o CM processa a fila.
-- O pacote local para Windows x64 foi validado com saves do CM 3.9.68 oficial e do Restructures 26/27 V1.1. [Matriz de compatibilidade](docs/release-validation.md#matriz-de-compatibilidade)
+- The player profile supports edits to identity, attributes, positions, preferences, fitness, squad status, contracts, career history and international duty.
+- Contract editing includes wages, dates, bonuses and clauses, as well as scheduled transfers, loans, recalls and releases in supported scenarios.
+- The history view supports editing club records and international totals. Players can be called up or removed from supported national squads.
+- The review shows previous and new values by player, supports undoing individual changes and exports edits for multiple players in one copy.
+- The release form and review explain that the club board can veto a player's departure when CM processes the queue.
+- The local Windows x64 package was validated with saves from the original CM 3.9.68 and Restructures 26/27 V1.1. [Player editing compatibility](docs/compatibility.md#player-editing-in-200)
 
 ## 2.0.0-beta.4
 
-- Edição de convocações da sub-21 quando o save registra a data da partida da própria categoria na ficha da seleção.
-- A ficha informa que o CM decide sobre a licença de trabalho ao processar uma transferência agendada.
-- A validação de empréstimo para a Inglaterra esclarece quando é necessário ter licença e contrato em outro clube inglês.
-- Novos empréstimos permitem indicar se o jogador pode disputar jogos de copa e enfrentar o clube de origem. A ficha mostra as condições gravadas em empréstimos em curso.
+- Edit under-21 call-ups when the national team record contains the fixture date for that age group.
+- The profile explains that CM decides on work permits when it processes scheduled transfers.
+- Loan validation for England explains when a player needs both a work permit and a contract with another English club.
+- New loans can specify whether the player may play in cup matches and against the parent club. The profile shows the saved permissions for active loans.
 
 ## 2.0.0-beta.3
 
-- Convocação e retirada durante janelas reconhecidas de partidas, com atualização das contagens por clube para os jogos pendentes.
-- Convocação e retirada na equipe B enquanto a principal está em serviço, respeitando a janela de partidas da própria equipe B.
-- Criação de empréstimos para jogadores estrangeiros com destino a clubes da Argentina quando a liga argentina está ativa no save.
-- Criação de empréstimos para clubes ingleses quando a nacionalidade do jogador o dispensa de licença de trabalho.
-- Criação de empréstimos entre clubes ingleses para jogadores com licença de trabalho já concedida.
-- A revisão permite desfazer a data de nascimento e alterações de nacionalidade que preservam a admissão do empréstimo pendente.
-- Atualização do contador da temporada ao exportar empréstimos para clubes ingleses, inclusive em edições em lote.
-- Validação das cotas inglesas e da restrição entre clubes da primeira divisão conforme a versão indicada no save.
-- Validação da janela de início de empréstimos na Inglaterra no CM 3.9.68 oficial e no Restructures 26/27 V1.1.
-- Consulta do salário e do vencimento do novo contrato nas transferências acertadas, inclusive em cópias anteriores do editor.
-- Correção da posição do identificador que vincula o contrato à transferência em novas exportações.
-- Atualização do marcador de inscrição europeia ao criar um empréstimo, seguindo a transição que o jogo usa no retorno.
-- Alocação do jogador emprestado no elenco principal do destino, preservando seu vínculo com a seleção.
-- Leitura da temporada gravada nas divisões argentinas ao arquivar estatísticas de um jogador emprestado.
+- Call up or remove players during recognised international windows and update the club counts for pending fixtures.
+- Call up or remove players in the B team while the senior squad is on duty, subject to the B team's own fixture window.
+- Create loans for foreign players to Argentine clubs when the Argentine league is active in the save.
+- Create loans to English clubs when the player's nationality qualifies for a work permit exemption.
+- Create loans between English clubs for players who already hold a work permit.
+- Undo birth date and nationality changes in the review when the pending loan remains eligible.
+- Update the seasonal loan count when exporting loans to English clubs, including batch edits.
+- Validate English loan quotas and restrictions on loans between top-flight clubs using the version recorded in the save.
+- Validate the English loan start window in the original CM 3.9.68 and Restructures 26/27 V1.1.
+- Show the new contract's wage and expiry date for agreed transfers, including in older editor exports.
+- Correct the position of the identifier linking the contract to the transfer in new exports.
+- Update the European registration flag for a new loan, following the transition the game uses on return.
+- Place the loanee in the destination club's first team while preserving national squad membership.
+- Read the season recorded in Argentine divisions when archiving a loanee's statistics.
 
 ## 2.0.0-beta.2
 
-- Convocação e retirada na seleção principal, na equipe B e na sub-21, com limites por categoria e vagas compartilhadas entre principal e B.
-- Proteção das convocações enquanto a seleção está em serviço ou dentro da janela de partidas já processadas pelo jogo.
-- Validação dos três elencos no CM 3.9.68 e no Restructures 26/27 V1.1, incluindo a limpeza da escalação ao retirar um jogador.
+- Call up and remove players in senior, B and under-21 national squads, with per-squad limits and shared places between the senior and B teams.
+- Protect call-ups while the national side is on duty or within a fixture window already processed by the game.
+- Validate all three squads in CM 3.9.68 and Restructures 26/27 V1.1, including clearing the lineup slot when a player is removed.
 
 ## 2.0.0-beta.1
 
-- Ficha do jogador organizada por seções, com validação junto aos campos.
-- Edição de nomes, data de nascimento, nacionalidades, restrição à nacionalidade primária, CA, PA, atributos e preferências. Arremessos laterais usam o valor interno.
-- Edição de moral, condição, ritmo de jogo, recuperação de lesão, suspensões ativas e estado no elenco.
-- Edição de termos do contrato e do término de períodos de teste. Agendamento de transferências e dispensas e edição de empréstimos para destinos compatíveis.
-- Arquivamento das estatísticas pelo clube de origem ao criar um empréstimo durante a temporada.
-- Edição do histórico arquivado, dos contadores da temporada atual e dos totais pela seleção. Convocação para o elenco principal em situações reconhecidas.
-- Atualização dos acumulados de liga pelo clube atual ao editar participações e gols no histórico.
-- Revisão com valores anteriores e novos, opção de desfazer por campo e exportação conjunta de edições de vários jogadores.
+- Organise the player profile into sections with inline field validation.
+- Edit names, birth dates, nationalities, primary nationality restrictions, CA, PA, attributes and preferences. Throw-ins use the internal value.
+- Edit morale, condition, match fitness, injury recovery, active suspensions and squad status.
+- Edit contract terms and trial expiry dates. Schedule transfers and releases, and edit loans to supported destinations.
+- Archive statistics for the parent club when creating a loan during the season.
+- Edit archived history, current-season counts and international totals. Call players up to the senior squad in supported scenarios.
+- Update current-club league totals when editing historical appearances and goals.
+- Review previous and new values, undo changes by field and export edits for multiple players in one copy.
 
-Os campos disponíveis e os cenários testados em cada versão do jogo estão na [matriz de compatibilidade](docs/release-validation.md#matriz-de-compatibilidade).
+See [player editing compatibility](docs/compatibility.md#player-editing-in-200) for the available fields and tested scenarios by game version.
 
 ## 1.0.0
 
-- Editor desktop para Windows x64 com instalador NSIS e interface em português.
-- Abertura de saves descompactados, busca de clubes e jogadores e consulta de elencos.
-- Edição de habilidade atual (CA) e potencial (PA), com revisão dos valores antes e depois.
-- Exportação de uma cópia verificada, com proteção contra sobrescrita.
-- Detecção de saves compactados com instruções para criar uma cópia descompactada no CM.
+- Windows x64 desktop editor with an NSIS installer and a Brazilian Portuguese interface.
+- Open uncompressed saves, search clubs and players, and browse squads.
+- Edit current ability (CA) and potential ability (PA), with a review of previous and new values.
+- Export a verified copy with overwrite protection.
+- Detect compressed saves and show how to create an uncompressed copy in CM.
 
-Consulte a [validação da versão](docs/release-validation.md) para ver as configurações testadas.
+See [save compatibility](docs/compatibility.md#initial-release) for the tested configurations.

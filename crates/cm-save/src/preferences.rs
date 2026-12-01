@@ -27,6 +27,7 @@ pub(crate) struct Person {
     pub search: String,
     pub club: Option<i32>,
     pub job: u8,
+    pub record_player: Option<i32>,
 }
 
 pub(crate) struct PreferenceRecord {

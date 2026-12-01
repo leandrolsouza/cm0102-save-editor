@@ -174,6 +174,29 @@ impl Field {
         }
         Ok(value)
     }
+
+    pub(crate) fn copy_value(
+        self,
+        value: i32,
+        original: i32,
+        ca: i16,
+        goalkeeper: i32,
+    ) -> Option<i32> {
+        if self.encode(value, original, ca, goalkeeper).is_ok() {
+            return Some(value);
+        }
+        if !matches!(self.kind, Kind::Intrinsic(_)) {
+            return None;
+        }
+        (-128_i32..=127)
+            .min_by_key(|&raw| {
+                (
+                    self.display(raw, ca, goalkeeper).abs_diff(value),
+                    raw.abs_diff(original),
+                )
+            })
+            .map(|raw| self.display(raw, ca, goalkeeper))
+    }
 }
 
 use Kind::{Intrinsic, Position, Rating, Reputation};
@@ -332,3 +355,31 @@ pub(crate) const FIELDS: &[Field] = &[
 ];
 
 pub(crate) const GOALKEEPER: usize = 0;
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+
+    #[test]
+    fn copies_the_nearest_display_value_when_the_destination_cannot_reach_the_source() {
+        let field = FIELDS
+            .iter()
+            .copied()
+            .find(|field| field.key == "crossing")
+            .unwrap();
+        let target = field.copy_value(1, -30, 200, 0).unwrap();
+        assert!(target > 1);
+        let raw = field.encode(target, -30, 200, 0).unwrap();
+        assert_eq!(field.display(raw, 200, 0), target);
+        for raw in -128..=127 {
+            assert!(field.display(raw, 200, 0) >= target);
+        }
+        let direct = FIELDS
+            .iter()
+            .copied()
+            .find(|field| field.key == "pace")
+            .unwrap();
+        assert_eq!(direct.copy_value(12, 7, 20, 20), Some(12));
+        assert_eq!(direct.copy_value(0, 7, 20, 20), None);
+    }
+}

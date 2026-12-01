@@ -1,3 +1,4 @@
+use crate::session::Patch;
 use crate::{Block, Result, date::Date, i32_at, invalid, u32_at};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -8,64 +9,471 @@ use std::{
 const RECORD_SIZE: u64 = 9;
 const MAX_COUNT: usize = i16::MAX as usize;
 const OFFER_SIZE: usize = 65;
+const OFFER_WITHOUT_LINKS: usize = OFFER_SIZE + 4;
+const OFFER_WITH_SELF_LINK: usize = OFFER_SIZE + 8;
+const EXCHANGE_SIZE: usize = 7;
 const STAFF_INFO_SIZE: u64 = 8;
 const CLUB_INFO_SIZE: usize = 16;
 const DATED_OFFER_SIZE: usize = 12;
 const WORK_PERMIT_SIZE: usize = 14;
+const LEAGUE_BONUS: usize = 53;
+const LEAGUE_GAMES: usize = 57;
+const INTERNATIONAL_BONUS: usize = 58;
+const INTERNATIONAL_GAMES: usize = 62;
+const SELL_ON_PERCENT: usize = 63;
+const INSTALLMENTS: usize = 64;
+const PENDING_INSTALLMENT_SIZE: usize = 13;
+const COMPLETED_CLAUSE_SIZE: usize = 13;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompletedTransferTerms {
+    ResalePercent(u8),
+    LeagueAppearances { amount: i32, games: u8 },
+    InternationalAppearances { amount: i32, games: u8 },
+}
+
+impl CompletedTransferTerms {
+    pub(crate) fn games(self) -> Option<u8> {
+        match self {
+            Self::ResalePercent(_) => None,
+            Self::LeagueAppearances { games, .. }
+            | Self::InternationalAppearances { games, .. } => Some(games),
+        }
+    }
+
+    pub(crate) fn with_value(self, value: i32, revised_games: Option<u8>) -> Option<Self> {
+        match self {
+            Self::ResalePercent(_) => (revised_games.is_none() && (1..=100).contains(&value))
+                .then_some(Self::ResalePercent(value as u8)),
+            Self::LeagueAppearances { games, .. } => {
+                (value > 0).then_some(Self::LeagueAppearances {
+                    amount: value,
+                    games: revised_games.unwrap_or(games),
+                })
+            }
+            Self::InternationalAppearances { games, .. } => {
+                (value > 0).then_some(Self::InternationalAppearances {
+                    amount: value,
+                    games: revised_games.unwrap_or(games),
+                })
+            }
+        }
+    }
+
+    pub(crate) fn terms_patch(self, offset: u64, revised: Self) -> Patch {
+        if let (Self::ResalePercent(before), Self::ResalePercent(after)) = (self, revised) {
+            Patch::bytes(offset, [before], [after])
+        } else {
+            let bytes = |terms| match terms {
+                Self::LeagueAppearances { amount, games }
+                | Self::InternationalAppearances { amount, games } => {
+                    let mut bytes = [0; 5];
+                    bytes[..4].copy_from_slice(&amount.to_le_bytes());
+                    bytes[4] = games;
+                    bytes
+                }
+                Self::ResalePercent(_) => unreachable!(),
+            };
+            Patch::bytes(offset + 4, bytes(self), bytes(revised))
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ClauseTable {
+    Resale,
+    League,
+    International,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CompletedTransferClause {
+    pub offset: u64,
+    pub staff: i32,
+    pub recipient: i32,
+    pub buyer: Option<i32>,
+    pub terms: CompletedTransferTerms,
+    pub active: bool,
+    pub international_baseline: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransferConditions {
+    pub installments: i32,
+    pub sell_on_percent: i32,
+    pub league_bonus: i32,
+    pub league_games: i32,
+    pub international_bonus: i32,
+    pub international_games: i32,
+}
+
+impl Default for TransferConditions {
+    fn default() -> Self {
+        Self {
+            installments: 0,
+            sell_on_percent: 0,
+            league_bonus: 0,
+            league_games: 10,
+            international_bonus: 0,
+            international_games: 10,
+        }
+    }
+}
+
+impl TransferConditions {
+    fn read(row: &[u8]) -> Self {
+        let byte = |position: usize| i32::from(row[position] as i8).max(0);
+        let league_bonus = i32_at(row, LEAGUE_BONUS).max(0);
+        let international_bonus = i32_at(row, INTERNATIONAL_BONUS).max(0);
+        Self {
+            installments: byte(INSTALLMENTS),
+            sell_on_percent: byte(SELL_ON_PERCENT),
+            league_bonus,
+            league_games: if league_bonus > 0 {
+                byte(LEAGUE_GAMES)
+            } else {
+                10
+            },
+            international_bonus,
+            international_games: if international_bonus > 0 {
+                byte(INTERNATIONAL_GAMES)
+            } else {
+                10
+            },
+        }
+    }
+
+    pub(crate) fn validate(mut self, fee: i32) -> Result<Self> {
+        let max_count = i32::from(i8::MAX);
+        if self.installments != 0 && !(2..=max_count).contains(&self.installments) {
+            return Err(invalid(
+                "Informe de 2 a 127 parcelas, ou deixe em branco para pagamento à vista.",
+            )
+            .at("transfer-installments"));
+        }
+        if self.installments > 0 && fee < self.installments {
+            return Err(
+                invalid("O valor da transferência deve cobrir pelo menos £1 por parcela.")
+                    .at("transfer-fee"),
+            );
+        }
+        if !(0..=100).contains(&self.sell_on_percent) {
+            return Err(
+                invalid("Informe um percentual de revenda entre 0 e 100.").at("transfer-sell-on")
+            );
+        }
+        for (bonus, games, bonus_field, games_field) in [
+            (
+                self.league_bonus,
+                &mut self.league_games,
+                "transfer-league-bonus",
+                "transfer-league-games",
+            ),
+            (
+                self.international_bonus,
+                &mut self.international_games,
+                "transfer-international-bonus",
+                "transfer-international-games",
+            ),
+        ] {
+            if bonus < 0 {
+                return Err(
+                    invalid("Informe um pagamento igual ou superior a zero.").at(bonus_field)
+                );
+            }
+            if bonus == 0 {
+                *games = 10;
+            } else if !(1..=max_count).contains(games) {
+                return Err(
+                    invalid("Informe de 1 a 127 partidas para o pagamento.").at(games_field)
+                );
+            }
+        }
+        if fee
+            .max(0)
+            .checked_add(self.league_bonus)
+            .and_then(|total| total.checked_add(self.international_bonus))
+            .is_none()
+        {
+            return Err(invalid("A soma do valor da transferência e dos pagamentos por jogos excede o limite do jogo.").at("transfer-fee"));
+        }
+        Ok(self)
+    }
+
+    fn write(self, row: &mut [u8]) {
+        let previous = Self::read(row);
+        for (position, old, new) in [
+            (INSTALLMENTS, previous.installments, self.installments),
+            (
+                SELL_ON_PERCENT,
+                previous.sell_on_percent,
+                self.sell_on_percent,
+            ),
+        ] {
+            if old != new {
+                row[position] = new as u8;
+            }
+        }
+        for (position, active, count) in [
+            (LEAGUE_GAMES, self.league_bonus > 0, self.league_games),
+            (
+                INTERNATIONAL_GAMES,
+                self.international_bonus > 0,
+                self.international_games,
+            ),
+        ] {
+            if active && i32::from(row[position] as i8).max(0) != count {
+                row[position] = count as u8;
+            }
+        }
+        for (position, old, new) in [
+            (LEAGUE_BONUS, previous.league_bonus, self.league_bonus),
+            (
+                INTERNATIONAL_BONUS,
+                previous.international_bonus,
+                self.international_bonus,
+            ),
+        ] {
+            if old != new {
+                row[position..position + 4].copy_from_slice(&new.to_le_bytes());
+            }
+        }
+    }
+}
 
 pub struct TransferRequest<'a> {
+    pub kind: TransferKind,
     pub club_id: i32,
     pub date: &'a str,
     pub fee: i32,
+    pub conditions: Option<TransferConditions>,
+    pub exchange: Option<TransferExchangeRequest<'a>>,
     pub wage: i32,
     pub contract_end: &'a str,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TransferKind {
+    #[default]
+    Transfer,
+    FreeAgent,
+    PreContract,
+}
+
+#[derive(Clone, Copy)]
+pub struct TransferExchangeRequest<'a> {
+    pub player_id: i32,
+    pub wage: i32,
+    pub contract_end: &'a str,
+}
+
+pub enum ScheduledTransferRequest<'a> {
+    Keep,
+    Update(TransferRequest<'a>),
+    Cancel,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct PlannedTransfer {
+    pub kind: TransferKind,
     pub owner: i32,
     pub destination: i32,
     pub booked_on: Date,
     pub date: Date,
     pub fee: i32,
+    pub conditions: TransferConditions,
+    pub exchange: Option<PlannedTransferContract>,
     pub wage: i32,
     pub contract_end: Date,
+}
+
+impl PlannedTransfer {
+    pub fn contract_count(&self) -> usize {
+        1 + usize::from(self.exchange.is_some())
+    }
+
+    pub fn main_contract(self) -> PlannedTransferContract {
+        PlannedTransferContract {
+            owner: self.owner,
+            destination: self.destination,
+            wage: self.wage,
+            contract_end: self.contract_end,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PlannedTransferContract {
+    pub owner: i32,
+    pub destination: i32,
+    pub wage: i32,
+    pub contract_end: Date,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ExistingTransferChange {
+    pub main: ExistingContractLink,
+    pub exchange: Option<ExistingContractLink>,
+    pub slot: u32,
+    pub original_date: Date,
+    pub update: Option<PlannedTransfer>,
+}
+
+impl ExistingTransferChange {
+    pub fn contracts(
+        &self,
+    ) -> impl Iterator<Item = (ExistingContractLink, Option<PlannedTransferContract>)> {
+        std::iter::once((self.main, self.update.map(PlannedTransfer::main_contract))).chain(
+            self.exchange
+                .map(|link| (link, self.update.and_then(|deal| deal.exchange))),
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ExistingContractLink {
+    pub owner: i32,
+    pub destination: i32,
+    pub position: u64,
+    pub reference: u32,
+    pub active_link: Option<u64>,
 }
 
 pub(crate) struct TransferBatch<'a> {
     pub deals: &'a [PlannedTransfer],
     pub releases: &'a BTreeMap<i32, i32>,
+    pub existing: &'a [ExistingTransferChange],
 }
 
 pub(crate) struct FutureDeal {
     pub destination: i32,
     pub date: Date,
     pub fee: i32,
+    pub free: bool,
+    pub conditions: TransferConditions,
+    pub exchange_owners: Vec<i32>,
     pub slot: u32,
+    pub contract_reference: u32,
+    offer_position: u64,
+    offer_size: usize,
+    simple: bool,
 }
 
 struct TransferOffer {
     owner: i32,
     destination: i32,
     fee: i32,
+    free: bool,
+    conditions: TransferConditions,
+    exchange_owners: Vec<i32>,
     status: u8,
+    position: u64,
+    size: usize,
+    contract_reference: u32,
+    simple: bool,
 }
 
 #[derive(Default)]
 struct StaffTransferFlags {
     agreed: HashSet<i32>,
     work_permits: HashSet<i32>,
+    single_agreement: HashSet<i32>,
+    single_exchange: HashSet<i32>,
+    completed_clauses: HashMap<i32, (u8, u8)>,
 }
 
 impl StaffTransferFlags {
-    fn read_row(&mut self, id: i32, flags: u8) {
+    fn read_row(&mut self, id: i32, [flags, offers, _, _, _, _, _, baseline]: [u8; 8]) {
+        if flags & 0x0e != 0 {
+            self.completed_clauses.insert(id, (flags & 0x0e, baseline));
+        }
         if flags & 0x50 != 0 {
             self.agreed.insert(id);
         }
         if flags & 0x20 != 0 {
             self.work_permits.insert(id);
         }
+        if flags & 0x11 == 0x11 && offers == 1 {
+            self.single_agreement.insert(id);
+        }
+        if flags & 0x11 == 0x10 && offers == 1 {
+            self.single_exchange.insert(id);
+        }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PendingInstallment {
+    pub offset: u64,
+    pub buyer: i32,
+    pub seller: i32,
+    pub amount: i32,
+    pub months: u8,
+}
+
+impl PendingInstallment {
+    pub fn full_reserve(self) -> i32 {
+        installment_reserve(self.amount, self.months, self.months)
+    }
+
+    pub fn contribution_in(self, club: i32, rows: &[Self], saved: i32) -> Option<i32> {
+        let other_contributions = rows
+            .iter()
+            .filter(|row| row.offset != self.offset)
+            .try_fold(0_i64, |total, row| {
+                // These agreements still contribute their initial reserve.
+                if row.amount != 0 && row.months < 8 {
+                    return None;
+                }
+                let contribution = i64::from(row.full_reserve());
+                total.checked_add(if row.buyer == club {
+                    -contribution
+                } else {
+                    contribution
+                })
+            })?;
+        let contribution = i64::from(saved).checked_sub(other_contributions)?;
+        i32::try_from(if self.buyer == club {
+            contribution.checked_neg()?
+        } else {
+            contribution
+        })
+        .ok()
+    }
+
+    pub fn revised_reserve(self, original: i32, amount: i32) -> Option<i32> {
+        // The table stores the remaining term. Only use a revision when every
+        // original term consistent with the saved reserve gives the same result.
+        let mut result = None;
+        for initial in self.months..=self.months.max(8) {
+            if installment_reserve(self.amount, initial, self.months) != original {
+                continue;
+            }
+            let revised = installment_reserve(amount, initial, self.months);
+            if result.is_some_and(|prior| prior != revised) {
+                return None;
+            }
+            result = Some(revised);
+        }
+        result
+    }
+}
+
+fn installment_reserve(amount: i32, initial: u8, remaining: u8) -> i32 {
+    // Reproduce x87 truncation with the exact stored double coefficients.
+    fn portion(amount: i32, ratio: f64) -> i32 {
+        let bits = ratio.to_bits();
+        let significand = (bits & ((1_u64 << 52) - 1)) | (1_u64 << 52);
+        let shift = 1075 - (bits >> 52);
+        ((u128::from(amount as u32) * u128::from(significand)) >> shift) as i32
+    }
+    let mut reserve = i64::from(portion(amount, 5.0 / 21.0));
+    if remaining < initial {
+        for left in remaining..initial.min(8) {
+            reserve -= i64::from(portion(amount, if left < 4 { 0.2 } else { 0.1 }));
+        }
+    }
+    reserve.max(0) as i32
 }
 
 pub(crate) struct ReleaseQueue {
@@ -86,6 +494,8 @@ pub(crate) struct ReleaseQueue {
     staff_position: u64,
     pub club_info_position: u64,
     loan_counts: Vec<u8>,
+    installments: Option<HashMap<i32, Vec<PendingInstallment>>>,
+    completed_clauses: Option<Vec<CompletedTransferClause>>,
 }
 
 #[derive(Clone, Copy)]
@@ -95,6 +505,19 @@ pub(crate) struct TransferLayout {
 }
 
 impl ReleaseQueue {
+    pub fn completed_clauses(&self) -> Option<&[CompletedTransferClause]> {
+        self.completed_clauses.as_deref()
+    }
+
+    pub fn installments(&self, club: i32) -> Option<&[PendingInstallment]> {
+        Some(
+            self.installments
+                .as_ref()?
+                .get(&club)
+                .map_or(&[], Vec::as_slice),
+        )
+    }
+
     pub fn contains(&self, id: i32) -> bool {
         self.owners.contains(&id)
     }
@@ -105,6 +528,10 @@ impl ReleaseQueue {
 
     pub fn future_deal(&self, id: i32) -> Option<&FutureDeal> {
         self.future.get(&id)
+    }
+
+    pub fn editable_future(&self, id: i32) -> Option<&FutureDeal> {
+        self.future_deal(id).filter(|deal| deal.simple)
     }
 
     pub fn has_agreed_deal(&self, id: i32) -> bool {
@@ -154,6 +581,8 @@ impl ReleaseQueue {
         };
         let parsed = (|| -> Option<Self> {
             let mut offers = HashMap::new();
+            let mut owners_by_offer = HashMap::<i32, usize>::new();
+            let mut referenced_slots = HashSet::new();
             let mut offer_capacity = 0;
             let mut offer_count = 0;
             let mut offer_end = 0;
@@ -164,29 +593,68 @@ impl ReleaseQueue {
                     return None;
                 }
                 for _ in 0..count {
-                    if primary {
-                        let row = cursor.bytes::<OFFER_SIZE>()?;
-                        let slot = u32_at(&row, 32);
-                        if u64::from(slot) >= capacity
-                            || offers
-                                .insert(
-                                    slot,
-                                    TransferOffer {
-                                        owner: i32_at(&row, 12),
-                                        destination: i32_at(&row, 8),
-                                        fee: i32_at(&row, 27),
-                                        status: row[44],
-                                    },
-                                )
-                                .is_some()
-                        {
+                    let position = cursor.position;
+                    let row = cursor.bytes::<OFFER_SIZE>()?;
+                    let owner = i32_at(&row, 12);
+                    let slot = u32_at(&row, 32);
+                    *owners_by_offer.entry(owner).or_default() += 1;
+                    let links = cursor.count16()?;
+                    if links > cursor.remaining() / 4 {
+                        return None;
+                    }
+                    let mut only_self = links <= 1;
+                    for _ in 0..links {
+                        let link = cursor.word32()?;
+                        if !primary || link != slot {
+                            only_self = false;
+                            referenced_slots.insert(link);
+                        }
+                    }
+                    let parent = i32_at(&row, 40);
+                    if parent >= 0 {
+                        referenced_slots.insert(parent as u32);
+                    }
+                    let exchanges = cursor.count16()?;
+                    if exchanges > cursor.remaining() / EXCHANGE_SIZE as u64 {
+                        return None;
+                    }
+                    let mut exchange_owners = Vec::new();
+                    let mut accepted_exchange = exchanges <= 1;
+                    for _ in 0..exchanges {
+                        let entry = cursor.bytes::<EXCHANGE_SIZE>()?;
+                        let owner = i32_at(&entry, 0);
+                        if !u64::try_from(owner).is_ok_and(|id| id < layout.staff) {
                             return None;
                         }
-                    } else {
-                        cursor.skip(OFFER_SIZE as u64)?;
+                        *owners_by_offer.entry(owner).or_default() += 1;
+                        exchange_owners.push(owner);
+                        accepted_exchange &= entry[4] == 2 && entry[6] == 11;
                     }
-                    cursor.list16(4)?;
-                    cursor.list16(7)?;
+                    if !primary {
+                        continue;
+                    }
+                    if u64::from(slot) >= capacity
+                        || offers
+                            .insert(
+                                slot,
+                                TransferOffer {
+                                    owner,
+                                    destination: i32_at(&row, 8),
+                                    fee: i32_at(&row, 27),
+                                    free: row[47] != 0,
+                                    conditions: TransferConditions::read(&row),
+                                    exchange_owners,
+                                    status: row[44],
+                                    position,
+                                    size: usize::try_from(cursor.position - position).ok()?,
+                                    contract_reference: u32_at(&row, 36),
+                                    simple: only_self && accepted_exchange && parent == -1,
+                                },
+                            )
+                            .is_some()
+                    {
+                        return None;
+                    }
                 }
                 if primary {
                     offer_capacity = capacity as u32;
@@ -242,7 +710,20 @@ impl ReleaseQueue {
                                 destination: offer.destination,
                                 date,
                                 fee: offer.fee,
+                                free: offer.free,
+                                conditions: offer.conditions,
+                                exchange_owners: offer.exchange_owners.clone(),
                                 slot,
+                                contract_reference: offer.contract_reference,
+                                offer_position: offer.position,
+                                offer_size: offer.size,
+                                simple: offer.simple
+                                    && owners_by_offer[&offer.owner] == 1
+                                    && offer
+                                        .exchange_owners
+                                        .iter()
+                                        .all(|staff| owners_by_offer[staff] == 1)
+                                    && !referenced_slots.contains(&slot),
                             },
                         )
                         .is_some()
@@ -253,10 +734,26 @@ impl ReleaseQueue {
             }
             let staff_position = cursor.position;
             let staff_flags = cursor.staff_flags(layout.staff)?;
-            cursor.list16(13)?;
-            for _ in 0..3 {
-                cursor.list32(13)?;
+            for (&owner, deal) in &mut future {
+                deal.simple &= staff_flags.single_agreement.contains(&owner)
+                    && deal
+                        .exchange_owners
+                        .iter()
+                        .all(|staff| staff_flags.single_exchange.contains(staff));
             }
+            let installments = cursor.installments(layout.clubs)?;
+            let flags = &staff_flags.completed_clauses;
+            let resale = cursor.completed_clauses(layout, ClauseTable::Resale, flags)?;
+            let league = cursor.completed_clauses(layout, ClauseTable::League, flags)?;
+            let international =
+                cursor.completed_clauses(layout, ClauseTable::International, flags)?;
+            let completed_clauses = resale.zip(league).zip(international).map(
+                |((mut resale, league), international)| {
+                    resale.extend(league);
+                    resale.extend(international);
+                    resale
+                },
+            );
             let club_info_position = cursor.position;
             let loan_counts = cursor.club_loan_counts(layout.clubs)?;
 
@@ -294,6 +791,8 @@ impl ReleaseQueue {
                 staff_position,
                 club_info_position,
                 loan_counts,
+                installments,
+                completed_clauses,
             })
         })();
         if let Some(error) = cursor.error {
@@ -310,15 +809,38 @@ impl ReleaseQueue {
         offset: u64,
         batch: TransferBatch<'_>,
     ) -> Result<(Block, u64)> {
-        let TransferBatch { deals, releases } = batch;
+        let TransferBatch {
+            deals,
+            releases,
+            existing,
+        } = batch;
         let count = self.owners.len() + releases.len();
         if count > MAX_COUNT {
             return Err(invalid("A fila de dispensas atingiu o limite do jogo."));
         }
-        let transfer_count = deals.len() as u64;
-        let size = self.block.size
-            + releases.len() as u64 * RECORD_SIZE
-            + transfer_count * (OFFER_SIZE + 4 + DATED_OFFER_SIZE) as u64;
+        let transfer_size = deals
+            .iter()
+            .map(|deal| {
+                (OFFER_WITHOUT_LINKS
+                    + DATED_OFFER_SIZE
+                    + usize::from(deal.exchange.is_some()) * EXCHANGE_SIZE) as u64
+            })
+            .sum::<u64>();
+        let removed = existing
+            .iter()
+            .filter(|change| change.update.is_none())
+            .try_fold(0_u64, |bytes, change| {
+                bytes.checked_add(
+                    (self.future[&change.main.owner].offer_size + DATED_OFFER_SIZE) as u64,
+                )
+            })
+            .ok_or_else(|| invalid("Tamanho inválido para o bloco de transferências."))?;
+        let size = self
+            .block
+            .size
+            .checked_sub(removed)
+            .and_then(|size| size.checked_add(releases.len() as u64 * RECORD_SIZE + transfer_size))
+            .ok_or_else(|| invalid("Tamanho inválido para o bloco de transferências."))?;
         if u32::try_from(size).is_err() || u32::try_from(offset).is_err() {
             return Err(invalid(
                 "O bloco de transferências ficaria fora dos limites do índice.",
@@ -326,8 +848,8 @@ impl ReleaseQueue {
         }
         output.seek(SeekFrom::Start(offset))?;
         source.seek(SeekFrom::Start(self.block.offset))?;
-        if !deals.is_empty() {
-            self.write_future(source, output, deals)?;
+        if !deals.is_empty() || !existing.is_empty() {
+            self.write_future(source, output, deals, existing)?;
         }
         copy_until(source, output, self.count_position)?;
         output.write_all(&(count as u16).to_le_bytes())?;
@@ -348,17 +870,45 @@ impl ReleaseQueue {
             .filter(|queue| queue.owners.len() == count && self.owners.is_subset(&queue.owners));
         let verified =
             verified.ok_or_else(|| invalid("A verificação da fila de dispensas falhou."))?;
-        for deal in deals {
+        for deal in deals
+            .iter()
+            .chain(existing.iter().filter_map(|change| change.update.as_ref()))
+        {
             if !verified.future_deal(deal.owner).is_some_and(|saved| {
                 saved.destination == deal.destination
                     && saved.date == deal.date
                     && saved.fee == deal.fee
+                    && (deal.kind == TransferKind::Transfer || saved.free)
+                    && saved.conditions == deal.conditions
+                    && match deal.exchange {
+                        Some(exchange) => {
+                            saved.exchange_owners == [exchange.owner]
+                                && verified.has_agreed_deal(exchange.owner)
+                        }
+                        None => saved.exchange_owners.is_empty(),
+                    }
             }) || !verified.agreed.contains(&deal.owner)
             {
                 return Err(invalid(
                     "A verificação das transferências agendadas falhou.",
                 ));
             }
+        }
+        if existing
+            .iter()
+            .filter(|change| change.update.is_none())
+            .any(|change| {
+                std::iter::once(change.main)
+                    .chain(change.exchange)
+                    .any(|link| {
+                        verified.has_agreed_deal(link.owner)
+                            || verified.has_existing_offer(link.owner)
+                    })
+            })
+        {
+            return Err(invalid(
+                "A verificação do cancelamento da transferência falhou.",
+            ));
         }
         output.seek(SeekFrom::Start(records_start))?;
         for (&id, &compensation) in releases {
@@ -376,6 +926,7 @@ impl ReleaseQueue {
         source: &mut (impl Read + Seek),
         output: &mut File,
         deals: &[PlannedTransfer],
+        existing: &[ExistingTransferChange],
     ) -> Result<()> {
         let count = deals.len() as u32;
         let capacity = self
@@ -393,14 +944,56 @@ impl ReleaseQueue {
             ));
         }
         output.write_all(&capacity.to_le_bytes())?;
-        output.write_all(&(self.offer_count + count).to_le_bytes())?;
+        let removed = existing
+            .iter()
+            .filter(|change| change.update.is_none())
+            .count() as u32;
+        output.write_all(&(self.offer_count - removed + count).to_le_bytes())?;
         source.seek(SeekFrom::Start(self.block.offset + 8))?;
+        let mut by_offer: Vec<_> = existing
+            .iter()
+            .map(|change| (&self.future[&change.main.owner], change))
+            .collect();
+        by_offer.sort_unstable_by_key(|(offer, _)| offer.offer_position);
+        for (offer, change) in by_offer {
+            copy_until(source, output, offer.offer_position)?;
+            let mut bytes = [0; OFFER_WITH_SELF_LINK + EXCHANGE_SIZE];
+            let row = bytes
+                .get_mut(..offer.offer_size)
+                .ok_or_else(|| invalid("O formato da oferta de origem é incompatível."))?;
+            source.read_exact(row)?;
+            if i32_at(row, 12) != change.main.owner
+                || i32_at(row, 8) != change.main.destination
+                || u32_at(row, 32) != change.slot
+                || u32_at(row, 36) != offer.contract_reference
+                || row[44] != 19
+                || !matches_offer_links(row, change.slot, change.exchange.map(|link| link.owner))
+            {
+                return Err(invalid("A oferta de origem mudou. Abra o save novamente."));
+            }
+            if let Some(deal) = change.update {
+                if (deal.fee <= 0) != (i32_at(row, 27) <= 0) {
+                    row[47] = u8::from(deal.fee <= 0);
+                }
+                row[8..12].copy_from_slice(&deal.destination.to_le_bytes());
+                row[27..31].copy_from_slice(&deal.fee.to_le_bytes());
+                deal.conditions.write(row);
+                output.write_all(row)?;
+            }
+        }
         copy_until(source, output, self.offer_end)?;
         for (index, deal) in deals.iter().enumerate() {
             output.write_all(&offer_record(deal, self.offer_capacity + index as u32))?;
+            if let Some(exchange) = deal.exchange {
+                let mut row = [0; EXCHANGE_SIZE];
+                row[..4].copy_from_slice(&exchange.owner.to_le_bytes());
+                row[4] = 2;
+                row[6] = 11;
+                output.write_all(&row)?;
+            }
         }
         copy_until(source, output, self.future_count_position)?;
-        let future_count = u32::try_from(self.future_rows.len() + deals.len())
+        let future_count = u32::try_from(self.future_rows.len() - removed as usize + deals.len())
             .ok()
             .filter(|&n| n <= i32::MAX as u32)
             .ok_or_else(|| {
@@ -412,9 +1005,27 @@ impl ReleaseQueue {
             .enumerate()
             .map(|(index, deal)| (deal.date, self.offer_capacity + index as u32))
             .collect();
+        let replaced: HashSet<_> = existing
+            .iter()
+            .filter(|change| {
+                change
+                    .update
+                    .is_none_or(|deal| deal.date != change.original_date)
+            })
+            .map(|change| change.slot)
+            .collect();
+        dates.extend(existing.iter().filter_map(|change| {
+            let deal = change
+                .update
+                .filter(|deal| deal.date != change.original_date)?;
+            Some((deal.date, change.slot))
+        }));
         dates.sort_unstable();
         let mut dates = dates.into_iter().peekable();
         for (date, row) in &self.future_rows {
+            if replaced.contains(&u32_at(row, 8)) {
+                continue;
+            }
             while dates.peek().is_some_and(|(next, _)| next < date) {
                 let (next, slot) = dates.next().unwrap();
                 output.write_all(&dated_offer(next, slot))?;
@@ -425,26 +1036,68 @@ impl ReleaseQueue {
             output.write_all(&dated_offer(date, slot))?;
         }
         source.seek(SeekFrom::Start(self.staff_position))?;
-        for deal in deals {
-            let position = self.staff_position + deal.owner as u64 * STAFF_INFO_SIZE;
+        let mut staff: Vec<_> = deals
+            .iter()
+            .flat_map(|deal| {
+                let flags = if deal.kind == TransferKind::Transfer {
+                    0x11
+                } else {
+                    0x51
+                };
+                std::iter::once((deal.owner, flags, false))
+                    .chain(deal.exchange.map(|exchange| (exchange.owner, 0x10, false)))
+            })
+            .chain(
+                existing
+                    .iter()
+                    .filter(|change| change.update.is_none())
+                    .flat_map(|change| {
+                        std::iter::once((change.main.owner, 0x11, true))
+                            .chain(change.exchange.map(|link| (link.owner, 0x10, true)))
+                    }),
+            )
+            .collect();
+        staff.sort_unstable();
+        for (owner, flags, cancel) in staff {
+            let position = self.staff_position + owner as u64 * STAFF_INFO_SIZE;
             copy_until(source, output, position)?;
             let mut status = [0; 2];
             source.read_exact(&mut status)?;
-            if status[0] & 0x51 != 0 || status[1] != 0 {
+            if cancel {
+                if status[0] & 0x11 != flags || status[1] != 1 {
+                    return Err(invalid("Os vínculos de origem da transferência mudaram."));
+                }
+                status[0] &= !0x51;
+                status[1] = 0;
+            } else if status[0] & 0x51 != 0 || status[1] != 0 {
                 return Err(invalid(
                     "O jogador já tem uma negociação no save de origem.",
                 ));
+            } else {
+                status[0] |= flags;
+                status[1] = 1;
             }
-            status[0] |= 0x11;
-            status[1] = 1;
             output.write_all(&status)?;
         }
         Ok(())
     }
 }
 
-fn offer_record(deal: &PlannedTransfer, slot: u32) -> [u8; OFFER_SIZE + 4] {
-    let mut row = [0; OFFER_SIZE + 4];
+fn matches_offer_links(offer: &[u8], slot: u32, exchange: Option<i32>) -> bool {
+    let tail = match &offer[OFFER_SIZE..] {
+        [0, 0, tail @ ..] => tail,
+        [1, 0, a, b, c, d, tail @ ..] if u32::from_le_bytes([*a, *b, *c, *d]) == slot => tail,
+        _ => return false,
+    };
+    match tail {
+        [0, 0] => exchange.is_none(),
+        [1, 0, a, b, c, d, 2, _, 11] => exchange == Some(i32::from_le_bytes([*a, *b, *c, *d])),
+        _ => false,
+    }
+}
+
+fn offer_record(deal: &PlannedTransfer, slot: u32) -> [u8; OFFER_WITHOUT_LINKS] {
+    let mut row = [0; OFFER_WITHOUT_LINKS];
     row[8..12].copy_from_slice(&deal.destination.to_le_bytes());
     row[12..16].copy_from_slice(&deal.owner.to_le_bytes());
     row[17] = 11;
@@ -458,8 +1111,27 @@ fn offer_record(deal: &PlannedTransfer, slot: u32) -> [u8; OFFER_SIZE + 4] {
     row[45] = 1;
     row[47] = u8::from(deal.fee == 0);
     row[48] = 3;
-    row[57] = 10;
-    row[62] = 10;
+    match deal.kind {
+        TransferKind::Transfer => {}
+        TransferKind::FreeAgent => {
+            row[16] = 2;
+            row[26] = 0xff;
+            row[48] = 1;
+        }
+        TransferKind::PreContract => {
+            row[16] = 2;
+            row[26] = 0xff;
+            row[48] = 4;
+        }
+    }
+    row[LEAGUE_GAMES] = 10;
+    row[INTERNATIONAL_GAMES] = 10;
+    deal.conditions.write(&mut row);
+    if deal.exchange.is_some() {
+        row[4] = 1;
+        row[16] = 2;
+        row[OFFER_SIZE + 2] = 1;
+    }
     row
 }
 
@@ -484,7 +1156,11 @@ pub(crate) fn copy_bytes(input: &mut impl Read, output: &mut File, length: u64) 
     Ok(())
 }
 
-fn copy_until(input: &mut (impl Read + Seek), output: &mut File, position: u64) -> Result<()> {
+pub(crate) fn copy_until(
+    input: &mut (impl Read + Seek),
+    output: &mut File,
+    position: u64,
+) -> Result<()> {
     let length = position
         .checked_sub(input.stream_position()?)
         .ok_or_else(|| invalid("Os registros de movimentação estão fora de ordem."))?;
@@ -556,15 +1232,13 @@ impl<'a, R: Read + Seek> TransferCursor<'a, R> {
                 .iter()
                 .enumerate()
             {
-                flags.read_row(i32::try_from(start + index as u64).ok()?, row[0]);
+                flags.read_row(i32::try_from(start + index as u64).ok()?, *row);
             }
             start += ROWS as u64;
         }
         for id in start..staff_count {
-            flags.read_row(
-                i32::try_from(id).ok()?,
-                self.bytes::<{ STAFF_INFO_SIZE as usize }>()?[0],
-            );
+            let row = self.bytes::<{ STAFF_INFO_SIZE as usize }>()?;
+            flags.read_row(i32::try_from(id).ok()?, row);
         }
         Some(flags)
     }
@@ -630,6 +1304,127 @@ impl<'a, R: Read + Seek> TransferCursor<'a, R> {
         self.records(count, width)
     }
 
+    fn installments(
+        &mut self,
+        clubs: u64,
+    ) -> Option<Option<HashMap<i32, Vec<PendingInstallment>>>> {
+        let count = self.count16()?;
+        if count > self.remaining() / PENDING_INSTALLMENT_SIZE as u64 {
+            return None;
+        }
+        let mut by_club = HashMap::<_, Vec<PendingInstallment>>::new();
+        for index in 0..count {
+            let offset = self.position;
+            let row = self.bytes::<PENDING_INSTALLMENT_SIZE>()?;
+            let amount = i64::from(i32_at(&row, 0));
+            let buyer = i32_at(&row, 4);
+            let seller = i32_at(&row, 8);
+            let months = i64::from(row[12] as i8);
+            if !(amount >= 0
+                && months > 0
+                && buyer != seller
+                && [buyer, seller]
+                    .into_iter()
+                    .all(|id| u64::try_from(id).is_ok_and(|id| id < clubs)))
+            {
+                // Leave other transfer operations available for an unrecognized row.
+                self.records(count - index - 1, PENDING_INSTALLMENT_SIZE as u64)?;
+                return Some(None);
+            }
+            let installment = PendingInstallment {
+                offset,
+                buyer,
+                seller,
+                amount: amount as i32,
+                months: months as u8,
+            };
+            by_club.entry(buyer).or_default().push(installment);
+            by_club.entry(seller).or_default().push(installment);
+        }
+        Some(Some(by_club))
+    }
+
+    fn completed_clauses(
+        &mut self,
+        layout: TransferLayout,
+        table: ClauseTable,
+        flags: &HashMap<i32, (u8, u8)>,
+    ) -> Option<Option<Vec<CompletedTransferClause>>> {
+        let count = self.count32()?;
+        let width = COMPLETED_CLAUSE_SIZE as u64;
+        if count > self.remaining() / width {
+            return None;
+        }
+        if count > layout.staff {
+            self.records(count, width)?;
+            return Some(None);
+        }
+        let valid_club = |id| u64::try_from(id).is_ok_and(|id| id < layout.clubs);
+        let mut rows = Vec::new();
+        let mut previous = -1;
+        let mask = match table {
+            ClauseTable::Resale => 8,
+            ClauseTable::League => 2,
+            ClauseTable::International => 4,
+        };
+        for index in 0..count {
+            let offset = self.position;
+            let row = self.bytes::<COMPLETED_CLAUSE_SIZE>()?;
+            let (staff, recipient, buyer, terms, valid) = match table {
+                ClauseTable::Resale => {
+                    let buyer = i32_at(&row, 1);
+                    let recipient = i32_at(&row, 5);
+                    (
+                        i32_at(&row, 9),
+                        recipient,
+                        Some(buyer),
+                        CompletedTransferTerms::ResalePercent(row[0]),
+                        valid_club(buyer) && buyer != recipient && (1..=100).contains(&row[0]),
+                    )
+                }
+                ClauseTable::League | ClauseTable::International => {
+                    let amount = i32_at(&row, 4);
+                    let games = row[8];
+                    let terms = match table {
+                        ClauseTable::League => {
+                            CompletedTransferTerms::LeagueAppearances { amount, games }
+                        }
+                        _ => CompletedTransferTerms::InternationalAppearances { amount, games },
+                    };
+                    (
+                        i32_at(&row, 0),
+                        i32_at(&row, 9),
+                        None,
+                        terms,
+                        amount > 0 && (1..=127).contains(&games),
+                    )
+                }
+            };
+            if !valid
+                || !valid_club(recipient)
+                || staff <= previous
+                || !u64::try_from(staff).is_ok_and(|id| id < layout.staff)
+            {
+                self.records(count - index - 1, width)?;
+                return Some(None);
+            }
+            previous = staff;
+            let active = flags.get(&staff).filter(|(value, _)| value & mask != 0);
+            rows.push(CompletedTransferClause {
+                offset,
+                staff,
+                recipient,
+                buyer,
+                terms,
+                active: active.is_some(),
+                international_baseline: active
+                    .filter(|_| matches!(table, ClauseTable::International))
+                    .map(|&(_, baseline)| baseline),
+            });
+        }
+        Some(Some(rows))
+    }
+
     fn list32(&mut self, width: u64) -> Option<()> {
         let count = self.count32()?;
         self.records(count, width)
@@ -642,6 +1437,69 @@ mod tests {
     use std::io::Cursor;
 
     #[test]
+    fn reconciles_installment_reserves_after_monthly_payments() {
+        let mut row = PendingInstallment {
+            offset: 0,
+            buyer: 1,
+            seller: 0,
+            amount: 350_000,
+            months: 8,
+        };
+        assert_eq!(row.revised_reserve(83_333, 500_000), Some(119_047));
+        assert_eq!(row.revised_reserve(83_334, 500_000), None);
+        row.months = 7;
+        assert_eq!(row.revised_reserve(48_333, 500_000), Some(69_047));
+        row.months = 2;
+        assert_eq!(row.revised_reserve(0, 500_000), Some(0));
+        assert_eq!(installment_reserve(21, 8, 8), 4);
+    }
+
+    #[test]
+    fn isolates_a_reduced_installment_in_shared_reserves() {
+        let target = PendingInstallment {
+            offset: 13,
+            buyer: 1,
+            seller: 2,
+            amount: 210_000,
+            months: 6,
+        };
+        let buyer_receipt = PendingInstallment {
+            offset: 26,
+            buyer: 3,
+            seller: 1,
+            amount: 170_157,
+            months: 10,
+        };
+        let seller_receipt = PendingInstallment {
+            offset: 39,
+            buyer: 3,
+            seller: 2,
+            amount: 124_120,
+            months: 10,
+        };
+        let buyer_rows = [target, buyer_receipt];
+        let seller_rows = [target, seller_receipt];
+        assert_eq!(target.contribution_in(1, &buyer_rows, 11_514), Some(28_999));
+        assert_eq!(
+            target.contribution_in(2, &seller_rows, 58_551),
+            Some(28_999)
+        );
+        assert_eq!(target.revised_reserve(28_999, 315_000), Some(43_499));
+        assert_eq!(
+            target.contribution_in(2, &seller_rows, 58_552),
+            Some(29_000)
+        );
+        let ambiguous = [
+            target,
+            PendingInstallment {
+                months: 7,
+                ..buyer_receipt
+            },
+        ];
+        assert_eq!(target.contribution_in(1, &ambiguous, 11_514), None);
+    }
+
+    #[test]
     fn resolves_sparse_offer_slots_and_recognizes_agreed_staff() {
         let mut bytes = Vec::new();
         bytes.extend(4_u32.to_le_bytes());
@@ -651,17 +1509,60 @@ mod tests {
         offer[12..16].copy_from_slice(&2_i32.to_le_bytes());
         offer[27..31].copy_from_slice(&150_000_i32.to_le_bytes());
         offer[32..36].copy_from_slice(&3_u32.to_le_bytes());
+        offer[36..40].copy_from_slice(&9566_u32.to_le_bytes());
+        offer[40..44].copy_from_slice(&(-1_i32).to_le_bytes());
         offer[44] = 19;
         bytes.extend(offer);
-        // Empty offer lists and scouting archive with two clubs.
-        bytes.extend([0; 4 + 8 + 300 + 10 + 72 + 18 + 8]);
+        bytes.extend(1_i16.to_le_bytes());
+        bytes.extend(3_u32.to_le_bytes());
+        // Empty exchange list and scouting archive with two clubs.
+        bytes.extend([0; 2 + 8 + 300 + 10 + 72 + 18 + 8]);
         bytes.extend(1_u32.to_le_bytes());
         bytes.extend(Date::parse("2001-08-02").unwrap().encode());
         bytes.extend(3_u32.to_le_bytes());
         let staff_info = bytes.len();
         bytes.extend([0; 24 + 2 + 12 + 32 + 2 + 4 + 2]);
         bytes[staff_info + 8] = 0x40;
+        bytes[staff_info + 16..staff_info + 18].copy_from_slice(&[0x5d, 1]);
+        bytes[staff_info + 23] = 17;
         bytes[staff_info + 24 + 2 + 12 + CLUB_INFO_SIZE] = 125;
+        let installments = staff_info + 24;
+        bytes[installments..installments + 2].copy_from_slice(&2_i16.to_le_bytes());
+        let rows: Vec<_> = [(350_000_i32, 1_i32, 0_i32, 9), (40_000, 0, 1, 2)]
+            .into_iter()
+            .flat_map(|(amount, buyer, seller, months)| {
+                [amount, buyer, seller]
+                    .into_iter()
+                    .flat_map(i32::to_le_bytes)
+                    .chain([months])
+            })
+            .collect();
+        bytes.splice(installments + 2..installments + 2, rows);
+        let clauses = installments + 2 + 2 * PENDING_INSTALLMENT_SIZE;
+        bytes[clauses..clauses + 4].copy_from_slice(&1_u32.to_le_bytes());
+        let resale: Vec<_> = [25]
+            .into_iter()
+            .chain([1_i32, 0, 2].into_iter().flat_map(i32::to_le_bytes))
+            .collect();
+        bytes.splice(clauses + 4..clauses + 4, resale);
+        let appearances = clauses + 4 + COMPLETED_CLAUSE_SIZE;
+        bytes[appearances..appearances + 4].copy_from_slice(&1_u32.to_le_bytes());
+        let league: Vec<_> = [2_i32, 50_000]
+            .into_iter()
+            .flat_map(i32::to_le_bytes)
+            .chain([12])
+            .chain(0_i32.to_le_bytes())
+            .collect();
+        bytes.splice(appearances + 4..appearances + 4, league);
+        let international = appearances + 4 + COMPLETED_CLAUSE_SIZE;
+        bytes[international..international + 4].copy_from_slice(&1_u32.to_le_bytes());
+        let caps: Vec<_> = [2_i32, 75_000]
+            .into_iter()
+            .flat_map(i32::to_le_bytes)
+            .chain([10])
+            .chain(0_i32.to_le_bytes())
+            .collect();
+        bytes.splice(international + 4..international + 4, caps);
 
         let layout = TransferLayout { clubs: 2, staff: 3 };
         let block = Block {
@@ -675,9 +1576,49 @@ mod tests {
         assert_eq!(future.destination, 1);
         assert_eq!(future.date.iso(), "2001-08-02");
         assert_eq!(future.fee, 150_000);
+        let editable = transfer.editable_future(2).unwrap();
+        assert_eq!(editable.contract_reference, 9566);
+        assert_eq!(editable.offer_size, OFFER_WITH_SELF_LINK);
         assert!(transfer.has_agreed_deal(1));
         assert!(transfer.has_agreed_deal(2));
         assert!(!transfer.has_agreed_deal(0));
+        let rows = transfer.installments(1).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            (rows[0].buyer, rows[0].amount, rows[0].months),
+            (1, 350_000, 9)
+        );
+        assert_eq!(
+            (rows[1].seller, rows[1].amount, rows[1].months),
+            (1, 40_000, 2)
+        );
+        let clauses_read = transfer.completed_clauses().unwrap();
+        assert_eq!(clauses_read.len(), 3);
+        assert!(clauses_read[0].active);
+        assert!(!clauses_read[1].active);
+        assert_eq!(clauses_read[0].international_baseline, None);
+        assert_eq!(clauses_read[1].international_baseline, None);
+        assert!(clauses_read[2].active);
+        assert_eq!(clauses_read[2].international_baseline, Some(17));
+        assert_eq!(
+            clauses_read[0].terms,
+            CompletedTransferTerms::ResalePercent(25)
+        );
+        assert_eq!(
+            (
+                clauses_read[0].staff,
+                clauses_read[0].recipient,
+                clauses_read[0].buyer
+            ),
+            (2, 0, Some(1))
+        );
+        assert_eq!(
+            clauses_read[1].terms,
+            CompletedTransferTerms::LeagueAppearances {
+                amount: 50_000,
+                games: 12
+            }
+        );
         assert_eq!(transfer.loan_count_change(1, 2).unwrap(), (16, 125, 127));
         assert!(transfer.loan_count_change(1, 3).is_err());
         assert!(transfer.loan_count_change(2, 1).is_err());
@@ -694,5 +1635,19 @@ mod tests {
             .unwrap()
             .is_none()
         );
+        bytes[installments + 2 + 12] = 0;
+        let transfer = ReleaseQueue::read(&mut Cursor::new(&bytes), block, 0, layout)
+            .unwrap()
+            .unwrap();
+        assert!(transfer.installments(1).is_none());
+        assert!(transfer.has_agreed_deal(2));
+        bytes[installments + 2 + 12] = 9;
+        bytes[clauses + 4] = 101;
+        let transfer = ReleaseQueue::read(&mut Cursor::new(&bytes), block, 0, layout)
+            .unwrap()
+            .unwrap();
+        assert!(transfer.completed_clauses().is_none());
+        assert_eq!(transfer.installments(1).unwrap().len(), 2);
+        assert!(transfer.has_agreed_deal(2));
     }
 }

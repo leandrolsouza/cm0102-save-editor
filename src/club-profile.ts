@@ -1,0 +1,606 @@
+import { copy, displayDate, displayNumber, pounds } from "./profile-copy";
+import { clubFieldDetail, clubFieldLabel, clubFieldValue, clubTerm } from "./club-translation";
+import { invoke } from "@tauri-apps/api/core";
+import { clearProfileErrors, showProfileError } from "./profile-validation";
+import { mountSearchCombo, searchCombo } from "./search-combo";
+import { mountClubHonours, type PodiumEdit } from "./club-honours";
+import { mountClubClauses } from "./club-clauses";
+
+export const clubSections = {
+  identity: "clubIdentitySection",
+  stadium: "clubStadiumSection",
+  finance: "clubFinanceSection",
+  squad: "clubSquadSection",
+  history: "clubHistorySection",
+} as const;
+
+export type ClubSection = keyof typeof clubSections;
+const financePeriods = {
+  month: copy("thisMonth"),
+  last_month: copy("lastMonth"),
+  season: copy("thisSeason"),
+  last_season: copy("lastSeason"),
+};
+export type FinancePeriod = keyof typeof financePeriods;
+type Fields = Record<string, string>;
+type Option = { id: number; label: string; detail: string | null };
+type Field = {
+  key: string; label: string; section: ClubSection; value: string; display: string;
+  editable: boolean; control: "text" | "number" | "decimal" | "date" | "clubs" | "stadiums" | "cities" | "divisions" | "colours" | "people" | "score" | "record_players" | "board_goal" | "yes_no" | "receivership" | "professional_status" | "match_day";
+  min: number | null; max: number | null; max_length: number | null; optional: boolean;
+  ledger: [FinancePeriod, "income" | "expenses", string] | null;
+  detail: string | null;
+  rival_reciprocal: boolean | null;
+};
+export type ClubProfile = {
+  id: number; name: string; fields: Field[]; colours: Option[]; ground: Option | null; ground_clubs: string[];
+  financial_news: { label: string; date: string; amount: number }[];
+  alternate_ground: Option | null; alternate_ground_clubs: string[];
+  installment_start: number; installment_total: number; installment_page_size: number;
+  division_swap_options: Option[];
+  state_swap_options: Option[];
+  last_division_options: Option[];
+  honour_add_year_max: number | null;
+  staff: { id: number; name: string; role: string; wage: number | null; ends_on: string | null; rolling: boolean; max_wage: number | null; can_edit_end: boolean }[];
+  staff_role_members: Option[];
+  staff_role_vacancies: Option[];
+  chairman_swap_options: Option[];
+  can_swap_manager: boolean;
+  board_goal_options: Option[];
+  linked_team: Option | null;
+  linked_team_unresolved: boolean;
+  needs_club_name_catalog: boolean;
+};
+export type ClubChange = {
+  id: number; name: string; field: string; label: string; section: ClubSection; before: string; after: string;
+  ground_id: number | null; ground_name: string | null; ground_clubs: string[];
+  honour_id: number | null; honour_competition: string | null; honour_clubs: string[];
+};
+type Page<T> = { total: number; items: T[] };
+const referenceControls = new Set(["clubs", "stadiums", "cities", "people", "record_players"]);
+const referenceOptions: Partial<Record<Field["control"], string>> = {
+  stadiums: "find_club_stadiums",
+  cities: "find_club_cities",
+  record_players: "find_club_record_players",
+};
+
+export function mountClubProfile(
+  root: HTMLElement,
+  profile: ClubProfile,
+  section: ClubSection,
+  backLabel: "reviewShort" | "clubs",
+  escape: (text: string) => string,
+  work: (action: () => Promise<void>) => Promise<void>,
+  submit: (fields: Fields, section: ClubSection, period: FinancePeriod) => Promise<void>,
+  podium: { initial?: number; submit: (edit: PodiumEdit) => Promise<void> },
+  financePeriod: FinancePeriod,
+  stageClause: (clause: number, value: number, games?: number) => Promise<void>,
+  stageSwap: { division: (other: number) => Promise<void>; state: (other: number) => Promise<void>; staff: (first: number, second: number) => Promise<void>; staffVacancy: (staff: number, job: number) => Promise<void>; manager: (other: number) => Promise<void>; chairman: (director: number) => Promise<void> },
+  stageRivalReciprocal: (field: string, other: number, reciprocal: boolean) => Promise<void>,
+) {
+  const staffMembers = profile.staff_role_members;
+  function vacanciesFor(member: Option): Option[] {
+    return profile.staff.some(({ id, max_wage }) => id === member.id && max_wage !== null)
+      ? profile.staff_role_vacancies.filter(({ label }) => label !== member.detail)
+      : [];
+  }
+  const differentRoles = new Set(staffMembers.map(({ detail }) => detail)).size > 1;
+  const eligibleStaff = staffMembers.filter((member) => differentRoles || vacanciesFor(member).length);
+  function staffOptions(members: Option[]): string {
+    return members.map(({ id, label, detail }) =>
+      `<option value="${id}">${escape(detail ? `${label} · ${clubTerm(detail)}` : label)}</option>`).join("");
+  }
+
+  function fieldMarkup(field: Field): string {
+    const label = escape(clubFieldLabel(field.ledger?.[2] ?? field.label));
+    const display = clubFieldValue(field.key, field.display, field.control, field.value);
+    const fieldDetail = field.detail ? clubFieldDetail(field.key, field.detail) : "";
+    if (!field.editable) {
+      const showDetail = field.key === "name" || field.key.startsWith("rival_")
+        || field.key.startsWith("installment_months_");
+      const detail = field.key === "season_ticket_base_price"
+        ? copy("calculatedFromReputationTheLeagueCountryAnd")
+        : field.key === "match_ticket_base_price"
+          ? copy("baseAmountPerSpectatorTheCompetitionCountry")
+        : field.key === "installments_reserve"
+          ? copy("thisIsPartOfTheTransferBudget")
+          : showDetail ? fieldDetail : null;
+      const note = detail ? `<small class="muted">${escape(detail)}</small>` : "";
+      return `<div class="club-readonly"><dt>${label}</dt><dd>${escape(display || "—")} ${note}</dd></div>`;
+    }
+    const { key, value } = field;
+    const hint = key === "receivership"
+      ? copy("activeAdministrationIndicatesInsolvencyWhenTheClub")
+      : key === "wage_ceiling"
+      ? copy("usedWhenMakingOffersToStaffThe")
+      : key === "top_wage"
+      ? copy("affectsTheLimitOnOffersToPlayers")
+      : key === "transfer_budget_adjustment"
+      ? copy("useAPositiveValueToIncreaseThe")
+      : key.startsWith("investment_income")
+      ? copy("includesSponsorshipAndBoardInvestmentThisChanges")
+      : key.startsWith("interest_income") || key.startsWith("interest_expenses")
+      ? copy("thisChangesTheEntryForThisPeriod")
+      : key === "training"
+      ? copy("theGameShowsAYouthAcademyFrom")
+      : key === "last_position" || key === "last_division"
+      ? copy("theGameUpdatesThisRecordAtThe")
+      : key === "season_ticket_holders"
+        ? copy("restructures2627V11MayReset")
+        : fieldDetail;
+    let control: string;
+    if (referenceControls.has(field.control)) {
+      control = `<div class="club-reference">
+        ${searchCombo(key, { name: key, choice: value, value: value === "-1" ? "" : display, describedBy: hint ? `${key}-note` : undefined })}
+        ${field.optional ? `<button class="button" type="button" data-clear-club-field="${key}">${copy("remove")}</button>` : ""}
+      </div>`;
+    } else if (field.control === "colours" || field.control === "divisions" || field.control === "board_goal" || field.control === "yes_no" || field.control === "receivership" || field.control === "professional_status" || field.control === "match_day") {
+      const options = field.control === "colours" ? [{ id: -1, label: copy("none") }, ...profile.colours]
+        : field.control === "divisions" ? [...profile.last_division_options]
+        : field.control === "board_goal" ? [...profile.board_goal_options.map(({ id, label }) => ({ id, label: clubTerm(label) }))]
+          : field.control === "receivership" ? [{ id: 0, label: copy("notInAdministration") }, { id: 1, label: copy("inAdministration") }]
+          : field.control === "professional_status" ? [{ id: 1, label: copy("professional") }, { id: 2, label: copy("semiProfessional") }, { id: 3, label: copy("amateur") }]
+          : field.control === "match_day" ? [{ id: 255, label: copy("noPreference") }, { id: 4, label: copy("friday") }, { id: 5, label: copy("saturday") }, { id: 6, label: copy("sunday") }]
+            : [{ id: 0, label: copy("no") }, { id: 1, label: copy("yes") }];
+      if (!options.some(({ id }) => String(id) === value)) options.unshift({ id: Number(value), label: display });
+      control = `<select id="${key}" name="${key}" ${hint ? `aria-describedby="${key}-note"` : ""}>${options.map(({ id, label }) =>
+        `<option value="${id}"${String(id) === value ? " selected" : ""}>${escape(label)}</option>`).join("")}</select>`;
+    } else {
+      const type = field.control === "score" ? "text" : field.control === "decimal" ? "number" : field.control;
+      const step = field.control === "decimal" ? "any" : "1";
+      control = `<input id="${key}" name="${key}" type="${type}" value="${escape(value)}"
+        ${hint ? `aria-describedby="${key}-note"` : ""}
+        ${field.min === null ? "" : `min="${field.min}" step="${step}"`}
+        ${field.max === null ? "" : `max="${field.max}"`}
+        ${field.max_length === null ? "" : `maxlength="${field.max_length}"`}>`;
+    }
+    const note = hint ? `<small id="${key}-note" class="muted">${escape(hint)}</small>` : "";
+    const reciprocal = field.rival_reciprocal == null ? "" : `<div data-rival-reciprocal="${key}">
+      <button type="button" class="button">${field.rival_reciprocal ? copy("removeReciprocalLink") : copy("addLinkAtTheOtherClub")}</button>
+    </div>`;
+    return `<div class="club-field"><label for="${key}">${label}</label>${control}${note}${reciprocal}</div>`;
+  }
+
+  function recordFields(title: string, fields: Field[], instructions = ""): string {
+    if (!fields.length) return "";
+    return `<fieldset class="ground-capacity">
+      <legend>${title}</legend>
+      ${instructions ? `<p class="muted">${instructions}</p>` : ""}
+      <div class="club-grid">${fields.map(fieldMarkup).join("")}</div>
+    </fieldset>`;
+  }
+
+  function stadiumMarkup(role: string, ground: Option | null, clubs: string[], fields: Field[]): string {
+    if (!ground || !fields.length) return "";
+    return `<fieldset class="ground-capacity">
+      <legend>${role} · ${escape(ground.label)}</legend>
+      ${clubs.length > 1 ? `<details><summary>${copy("linkedStadiumUsers", clubs.length)}</summary>
+        <p>${escape(clubs.join(" · "))}</p></details>` : ""}
+      <div class="club-grid">${fields.filter(({ editable }) => editable).map(fieldMarkup).join("")}</div>
+      <dl class="club-grid">${fields.filter(({ editable }) => !editable).map(fieldMarkup).join("")}</dl>
+    </fieldset>`;
+  }
+
+  function financeMarkup(fields: Field[]): string {
+    if (!fields.length) return "";
+    return `<div class="club-finance">
+      <div class="club-field club-finance-period">
+        <label for="club-finance-period">${copy("statementPeriod")}</label>
+        <select id="club-finance-period">${Object.entries(financePeriods).map(([value, label]) =>
+          `<option value="${value}"${value === financePeriod ? " selected" : ""}>${label}</option>`).join("")}</select>
+      </div>
+      ${Object.keys(financePeriods).map((period) => `<div class="club-finance-columns" data-finance-period="${period}"${period === financePeriod ? "" : " hidden"}>
+        ${[["income", copy("income")], ["expenses", copy("expenditure")]].map(([group, label]) => `<fieldset>
+          <legend>${label}</legend>
+          <div class="club-grid">${fields.filter(({ ledger }) => ledger?.[0] === period && ledger[1] === group).map(fieldMarkup).join("")}</div>
+        </fieldset>`).join("")}
+      </div>`).join("")}
+    </div>`;
+  }
+
+  root.innerHTML = `<section class="profile-sheet" aria-labelledby="club-heading">
+    <header class="profile-header">
+      <button class="back" type="button" data-action="back-club">‹ <span data-i18n="${backLabel}"></span></button>
+      <div class="profile-heading"><h1 id="club-heading">${escape(profile.name)}</h1></div>
+      <nav class="actions profile-nav" data-i18n-label="clubNavigation">
+        ${Object.entries(clubSections).map(([key, label]) =>
+          `<button class="button" type="button" data-club-section="${key}" data-i18n="${label}"></button>`).join("")}
+      </nav>
+    </header>
+    <form id="club-form" novalidate>
+      ${(Object.keys(clubSections) as ClubSection[]).map((key) => {
+        const fields = profile.fields.filter((field) => field.section === key && !field.ledger);
+        const ground = fields.filter(({ key }) => key.startsWith("ground_") || ["capacity", "seats", "expansion"].includes(key));
+        const alternateGround = fields.filter(({ key }) => key.startsWith("alternate_"));
+        const installments = fields.filter(({ key }) => key.startsWith("installments_") || key.startsWith("installment_"));
+        const commits = installments.filter(({ key }) => key.startsWith("installment_amount_"));
+        const rivals = fields.filter(({ key }) => key.startsWith("rival_"));
+        const investmentCredit = fields.find(({ key }) => key === "investment_credit");
+        const ordinary = fields.filter((field) => !ground.includes(field) && !alternateGround.includes(field) && !installments.includes(field) && !rivals.includes(field) && field !== investmentCredit);
+        const readOnly = ordinary.filter((field) => !field.editable);
+        const editable = ordinary.filter((field) => field.editable);
+        const preferences = editable.filter(({ control }) => control === "people");
+        const kits = editable.filter(({ control }) => control === "colours");
+        const lastSeason = editable.filter(({ key }) => key === "last_division" || key === "last_position");
+        const linked = profile.linked_team;
+        return `<section class="profile-section" data-club-panel="${key}">
+          ${readOnly.length && (key !== "squad" || !profile.staff.length) ? `<dl class="club-grid">${readOnly.map(fieldMarkup).join("")}</dl>` : ""}
+          ${key === "identity" && profile.needs_club_name_catalog && !profile.linked_team_unresolved ? '<button class="button" type="button" data-action="load-club-links">' + copy("loadGameInstallation") + '</button>' : ""}
+          ${lastSeason.length ? `<div class="club-grid">${lastSeason.map(fieldMarkup).join("")}</div>` : ""}
+          ${(key === "identity" || key === "squad") && (linked || profile.linked_team_unresolved) ? `<fieldset class="ground-capacity">
+            <legend>${linked?.detail ? clubTerm(linked.detail) : copy("linkedTeam")}</legend>
+            ${linked ? `<button class="button" type="button" data-action="linked-team-roster"
+              data-team-id="${linked.id}" data-team-name="${escape(linked.label)}"><span data-i18n="openLinkedRoster"></span> ${escape(linked.label)}</button>`
+              : '<p class="muted">' + copy("theSaveIndicatesALinkSelectThe") + '</p><button class="button" type="button" data-action="load-club-links">' + copy("loadLinksFromGameInstallation") + '</button>'}
+          </fieldset>` : ""}
+          ${key === "history" && profile.division_swap_options.length ? `<fieldset class="ground-capacity">
+            <legend>${copy("divisionSwap")}</legend>
+            <div class="club-field">
+              <label for="division_swap">${copy("clubInTheOtherDivision")}</label>
+              <select id="division_swap" aria-describedby="division-swap-note">
+                <option value="">${copy("selectAClub")}</option>
+                ${profile.division_swap_options.map(({ id, label, detail }) => `<option value="${id}">${escape(detail ? `${label} · ${detail}` : label)}</option>`).join("")}
+              </select>
+              <small class="muted" id="division-swap-note">${copy("theSwapRequiresAdjacentDivisionsWithTheir")}</small>
+            </div>
+            <button class="button" type="button" id="prepare-division-swap" disabled>${copy("stageSwap")}</button>
+          </fieldset>` : ""}
+          ${key === "history" && profile.state_swap_options.length ? `<fieldset class="ground-capacity">
+            <legend>${copy("stateLeagueSwapForNextSeason")}</legend>
+            <div class="club-field">
+              <label for="state_swap">${copy("clubInTheOtherStateLeague")}</label>
+              <select id="state_swap" aria-describedby="state-swap-note">
+                <option value="">${copy("selectAClub")}</option>
+                ${profile.state_swap_options.map(({ id, label, detail }) => `<option value="${id}">${escape(detail ? `${label} · ${detail}` : label)}</option>`).join("")}
+              </select>
+              <small class="muted" id="state-swap-note">${copy("swapsTwoClubsEntriesAfterTheMineiro")}</small>
+            </div>
+            <button class="button" type="button" id="prepare-state-swap" disabled>${copy("stageStateLeagueSwap")}</button>
+          </fieldset>` : ""}
+          ${key === "history" ? [
+            recordFields(copy("allTimeFinishRecords"), editable.filter(({ key }) => key.startsWith("record_league_place_"))),
+            recordFields(copy("seasonFinishRecords"), editable.filter(({ key }) => key.startsWith("season_league_place_"))),
+            recordFields(copy("allTimeAttendanceRecords"), editable.filter(({ key }) => key.startsWith("record_attendance_"))),
+            recordFields(copy("seasonAttendanceRecords"), editable.filter(({ key }) => key.startsWith("season_attendance_"))),
+            recordFields(copy("allTimeResultRecords"), editable.filter(({ key }) => key.startsWith("record_score_")),
+              copy("enterTheClubSGoalsFirstUsing")),
+            recordFields(copy("seasonResultRecords"), editable.filter(({ key }) => key.startsWith("season_score_")),
+              copy("enterTheClubSGoalsFirstUsing")),
+            recordFields(copy("allTimeStreaks"), editable.filter(({ key }) => key.startsWith("record_sequence_"))),
+            recordFields(copy("seasonStreaks"), editable.filter(({ key }) => key.startsWith("season_sequence_"))),
+            recordFields(copy("allTimeIndividualRecords"), editable.filter(({ key }) => key.startsWith("record_player_") && !key.includes("_career_"))),
+            recordFields(copy("seasonIndividualRecords"), editable.filter(({ key }) => key.startsWith("season_player_"))),
+            recordFields(copy("individualClubCareerRecords"), editable.filter(({ key }) => key.includes("_career_"))),
+            recordFields(copy("allTimeTransferRecords"), editable.filter(({ key }) => key.startsWith("record_transfer_")),
+              copy("theGameConvertsAndRoundsTheDisplayed")),
+            recordFields(copy("seasonTransferRecords"), editable.filter(({ key }) => key.startsWith("season_transfer_")),
+              copy("theGameConvertsAndRoundsTheDisplayed")),
+            recordFields(copy("historicalFinancialFigures"), editable.filter(({ key }) => key.includes("_financial_")),
+              copy("theseAreTheAmountsStoredInThe")),
+          ].join("") : `<div class="club-grid">${editable.filter(({ control }) => control !== "people" && control !== "colours").map(fieldMarkup).join("")}</div>`}
+          ${recordFields(copy("kitColours"), kits)}
+          ${stadiumMarkup(copy("firstTeam"), profile.ground, profile.ground_clubs, ground)}
+          ${stadiumMarkup(copy("away"), profile.alternate_ground, profile.alternate_ground_clubs, alternateGround)}
+          ${rivals.length ? `<fieldset class="ground-capacity">
+            <legend>${copy("rivalries")}</legend>
+            <p class="muted">${copy("eachSlotBelongsToThisClubThe")}</p>
+            <div class="club-grid">${rivals.filter(({ editable }) => editable).map(fieldMarkup).join("")}</div>
+            <dl class="club-grid">${rivals.filter(({ editable }) => !editable).map(fieldMarkup).join("")}</dl>
+          </fieldset>` : ""}
+          ${preferences.length ? `<fieldset class="ground-capacity">
+            <legend>${copy("peopleLikedAndDislikedByTheClub")}</legend>
+            <div class="club-grid">${preferences.map(fieldMarkup).join("")}</div>
+          </fieldset>` : ""}
+          ${key === "finance" && !fields.length ? '<p class="empty">' + copy("financialDataIsUnavailableForThisProfile") + '</p>' : ""}
+          ${investmentCredit ? `<fieldset class="ground-capacity">
+            <legend>${copy("recordASponsorshipOrInvestmentPayment")}</legend>
+            <div class="club-grid">${fieldMarkup(investmentCredit)}</div>
+          </fieldset>` : ""}
+          ${key === "finance" && profile.financial_news.length ? `<fieldset class="ground-capacity">
+            <legend>${copy("financialNotices")}</legend>
+            <p class="muted">${copy("mostRecentNoticeOfEachTypeIn")}</p>
+            <dl class="club-grid">${profile.financial_news.map(({ label, date, amount }) => `
+              <div class="club-readonly"><dt>${clubTerm(label)}</dt><dd>${displayDate(date)} · ${pounds(amount)}</dd></div>`).join("")}</dl>
+          </fieldset>` : ""}
+          ${key === "finance" && profile.chairman_swap_options.length ? `<fieldset class="ground-capacity">
+            <legend>${copy("boardSwap")}</legend>
+            <div class="club-field">
+              <label for="chairman_swap">${copy("directorTakingOverAsChairman")}</label>
+              <select id="chairman_swap" aria-describedby="chairman-swap-note">
+                <option value="">${copy("selectADirector")}</option>${staffOptions(profile.chairman_swap_options)}
+              </select>
+              <small class="muted" id="chairman-swap-note">${copy("theCurrentChairmanTakesTheSelectedDirector")}</small>
+            </div>
+            <button class="button" type="button" id="prepare-chairman-swap" disabled>${copy("stageSwap")}</button>
+          </fieldset>` : ""}
+          ${key === "finance" && !editable.some(({ key }) => key === "transfer_budget_adjustment") && editable.some(({ key }) => key === "balance")
+            ? '<p class="muted">' + copy("theGameCalculatesTheTransferBudgetFrom") + '</p>' : ""}
+          ${installments.length ? `<fieldset class="ground-capacity" id="club-installments" tabindex="-1">
+            <legend>${copy("instalmentsFromCompletedTransfers")}</legend>
+            <p class="muted">${copy("theGamePaysAndReceivesInstalmentsAt")}</p>
+            <dl class="club-grid">${installments.filter(({ key }) => key.startsWith("installments_")).map(fieldMarkup).join("")}</dl>
+            ${commits.map((amount, index) => {
+              const months = installments.find(({ key }) => key === amount.key.replace("_amount_", "_months_"))!;
+              const terms = [{ ...amount, detail: null }, months].map(fieldMarkup).join("");
+              return `<fieldset class="ground-capacity">
+                <legend>${copy("instalmentCommitment", profile.installment_start + index + 1, amount.detail ? clubFieldDetail(amount.key, amount.detail) : "")}</legend>
+                ${amount.editable ? `<div class="club-grid">${terms}</div>` : `<dl class="club-grid">${terms}</dl>`}
+              </fieldset>`;
+            }).join("")}
+            ${commits.some(({ editable }) => !editable) ? '<p class="muted">' + copy("editingRequiresReservesConsistentWithTheOutstanding") + '</p>' : ""}
+            ${profile.installment_total > profile.installment_page_size ? `<div class="pager">
+              <span role="status">${copy("commitmentPageRange", profile.installment_start + 1, profile.installment_start + commits.length, profile.installment_total)}</span>
+              <div class="actions">
+                <button type="button" class="button" data-installment-start="${profile.installment_start - profile.installment_page_size}" ${profile.installment_start === 0 ? "disabled" : ""}>${copy("previous")}</button>
+                <button type="button" class="button" data-installment-start="${profile.installment_start + profile.installment_page_size}" ${profile.installment_start + profile.installment_page_size >= profile.installment_total ? "disabled" : ""}>${copy("next")}</button>
+              </div>
+            </div>` : ""}
+          </fieldset>` : ""}
+          ${key === "finance" ? `<fieldset class="ground-capacity" id="club-clauses" tabindex="-1" hidden></fieldset>
+            ${financeMarkup(profile.fields.filter(({ ledger }) => ledger))}` : ""}
+          ${key === "squad" ? '<button type="button" class="button" data-action="club-roster" data-i18n="openRoster"></button>' : ""}
+          ${key === "squad" && profile.staff.length ? `<div class="table-frame">
+            <table aria-label="${copy("staffContracts")}">
+              <thead><tr><th scope="col">${copy("name")}</th><th scope="col">${copy("role")}</th>
+                <th scope="col">${copy("savedWageWeek")}</th><th scope="col">${copy("contractEnd")}</th></tr></thead>
+              <tbody>${profile.staff.map(({ id, name, role, wage, ends_on, rolling, max_wage, can_edit_end }) => `<tr>
+                <th scope="row">${escape(name)}</th><td>${clubTerm(role)}</td>
+                <td>${max_wage === null ? wage === null ? "—" : displayNumber(wage) : `<input class="club-staff-wage" type="number"
+                  min="0" max="${max_wage}" step="1" id="staff_wage_${id}" name="staff_wage_${id}" value="${wage ?? ""}"
+                  aria-label="${escape(copy("staffWageLabel", name))}">`}</td>
+                <td>${can_edit_end ? `<input type="date" id="staff_end_${id}" name="staff_end_${id}" value="${ends_on ?? ""}"
+                  aria-label="${escape(copy("staffEndDateLabel", name))}">`
+                : rolling ? copy("rolling") : displayDate(ends_on)}</td>
+              </tr>`).join("")}</tbody>
+            </table>
+          </div>` : ""}
+          ${key === "squad" && eligibleStaff.length ? `<fieldset class="ground-capacity">
+            <legend>${copy("staffRoles")}</legend>
+            <div class="club-grid">
+              <div class="club-field">
+                <label for="staff_role_first">${copy("staffMember")}</label>
+                <select id="staff_role_first"><option value="">${copy("selectAStaffMember")}</option>${staffOptions(eligibleStaff)}</select>
+              </div>
+              <div class="club-field">
+                <label for="staff_role_swap">${copy("vacancyOrStaffMemberToSwap")}</label>
+                <select id="staff_role_swap" disabled><option value="">${copy("selectTheDestination")}</option></select>
+              </div>
+            </div>
+            <button class="button" type="button" id="prepare-staff-role-swap" disabled>${copy("stageChange")}</button>
+          </fieldset>` : ""}
+          ${key === "squad" && profile.can_swap_manager ? `<fieldset class="ground-capacity">
+            <legend>${copy("managerSwap")}</legend>
+            <div class="club-field">
+              <label for="manager_swap">${copy("clubToSwapManagersWith")}</label>
+              ${searchCombo("manager_swap", { placeholder: copy("searchByClubOrManager"), describedBy: "manager-swap-note" })}
+              <small class="muted" id="manager-swap-note">${copy("bothManagersTakeOverTheirNewClubs")}</small>
+            </div>
+            <button class="button" type="button" id="prepare-manager-swap" disabled>${copy("stageManagerSwap")}</button>
+          </fieldset>` : ""}
+          ${key === "history" ? '<div id="club-honours"></div>' : ""}
+        </section>`;
+      }).join("")}
+      <div data-form-error></div>
+      <div class="profile-actions actions">
+        <button class="button primary" type="submit" id="prepare-club" data-i18n="stageChanges"></button>
+        <button class="button" type="button" data-action="review-detail" data-i18n="review"></button>
+      </div>
+    </form>
+  </section>`;
+  const form = root.querySelector<HTMLFormElement>("#club-form")!;
+  const prepareButton = form.querySelector<HTMLButtonElement>("#prepare-club")!;
+  const honours = mountClubHonours(form.querySelector<HTMLElement>("#club-honours")!, profile.id, profile.name, profile.honour_add_year_max, escape, work, podium.submit);
+  const clauses = mountClubClauses(form.querySelector<HTMLElement>("#club-clauses")!, profile.id, escape, work, stageClause);
+  const periodSelect = form.querySelector<HTMLSelectElement>("#club-finance-period");
+  function showFinancePeriod(period: FinancePeriod): void {
+    if (!periodSelect) return;
+    periodSelect.value = period;
+    financePeriod = period;
+    for (const panel of form.querySelectorAll<HTMLElement>("[data-finance-period]")) {
+      panel.hidden = panel.dataset.financePeriod !== period;
+    }
+  }
+  periodSelect?.addEventListener("change", () => showFinancePeriod(periodSelect.value as FinancePeriod));
+  let preparing = false;
+  function showSection(next: ClubSection): void {
+    section = next;
+    for (const button of root.querySelectorAll<HTMLButtonElement>("[data-club-section]")) {
+      button.setAttribute("aria-current", String(button.dataset.clubSection === section));
+    }
+    for (const panel of form.querySelectorAll<HTMLElement>("[data-club-panel]")) {
+      panel.hidden = panel.dataset.clubPanel !== section;
+    }
+    if (section === "history") honours.show();
+    if (section === "finance") clauses.show();
+  }
+  for (const button of root.querySelectorAll<HTMLButtonElement>("[data-club-section]")) {
+    button.addEventListener("click", () => showSection(button.dataset.clubSection as ClubSection));
+  }
+  form.addEventListener("profile-reveal", (event) => {
+    const target = event.target as HTMLElement;
+    const panel = target.closest<HTMLElement>("[data-club-panel]");
+    if (panel) showSection(panel.dataset.clubPanel as ClubSection);
+    const period = target.closest<HTMLElement>("[data-finance-period]")?.dataset.financePeriod;
+    if (period) showFinancePeriod(period as FinancePeriod);
+  });
+  for (const field of profile.fields) {
+    if (!field.editable || !referenceControls.has(field.control)) continue;
+    const input = form.querySelector<HTMLInputElement>(`#${field.key}`)!;
+    const combo = mountSearchCombo(input, {
+      pageSize: field.control === "people" ? 15 : 50,
+      async load(query, start) {
+        if (field.control === "people") {
+          const page = await invoke<Page<{ id: number; name: string | null; club: string | null }>>(
+            "find_preference_targets", { list: 2, query, start },
+          );
+          return { total: page.total, items: page.items.map(({ id, name, club }) =>
+            ({ value: id, label: name ?? copy("referenceById", id), detail: club ?? undefined })) };
+        }
+        const command = referenceOptions[field.control];
+        if (command) {
+          const page = await invoke<Page<Option>>(command, { query, start });
+          return { total: page.total, items: page.items.map(({ id, label, detail }) =>
+            ({ value: id, label, detail: detail ?? undefined })) };
+        }
+        const page = await invoke<Page<{ id: number; name: string }>>("find_clubs", { query, start });
+        return { total: page.total, items: page.items.map(({ id, name }) =>
+          ({ value: id, label: name, disabled: id === profile.id })) };
+      },
+    });
+    const clear = form.querySelector<HTMLButtonElement>(`[data-clear-club-field="${field.key}"]`);
+    clear?.addEventListener("click", () => combo.setSelection("-1", ""));
+    const note = field.key.startsWith("rival_") ? form.querySelector<HTMLElement>(`#${field.key}-note`) : null;
+    if (note) {
+      const choice = input.closest(".search-combo")?.querySelector<HTMLInputElement>("[data-search-choice]");
+      const reciprocal = form.querySelector<HTMLElement>(`[data-rival-reciprocal="${field.key}"]`);
+      input.addEventListener("input", () => {
+        note.hidden = choice?.value !== field.value;
+        if (reciprocal) reciprocal.hidden = note.hidden;
+      });
+      reciprocal?.querySelector("button")?.addEventListener("click", () => {
+        if (dirty()) {
+          showProfileError(form, copy("stageTheProfileChangesBeforeEditingThe"), field.key);
+          return;
+        }
+        void work(async () => {
+          try {
+            await stageRivalReciprocal(field.key, Number(field.value), !field.rival_reciprocal);
+          } catch (error) {
+            showProfileError(form, error, field.key);
+          }
+        });
+      });
+    }
+  }
+  function readChanges(): Fields {
+    const data = new FormData(form);
+    const changes = Object.fromEntries(profile.fields.flatMap(({ key, value, editable }) => {
+      const current = data.get(key);
+      return editable && current !== null && current !== value ? [[key, String(current)]] : [];
+    }));
+    for (const { id, wage, ends_on } of profile.staff) {
+      const terms = [[`staff_wage_${id}`, wage?.toString()], [`staff_end_${id}`, ends_on]] as const;
+      for (const [key, original] of terms) {
+        const current = data.get(key);
+        if (current !== null && current !== (original ?? "")) changes[key] = String(current);
+      }
+    }
+    return changes;
+  }
+  function dirty(): boolean {
+    return Object.keys(readChanges()).length > 0;
+  }
+  function prepareSwap(field: string, selection: number, submit: (id: number) => Promise<void>): void {
+    if (dirty()) {
+      showProfileError(form, copy("stageTheProfileChangesBeforeStagingThe"), field);
+      return;
+    }
+    void work(async () => {
+      try {
+        await submit(selection);
+      } catch (error) {
+        showProfileError(form, error, field);
+      }
+    });
+  }
+  function bindSwap(field: string, button: string, submit: (id: number) => Promise<void>): void {
+    const choice = form.querySelector<HTMLSelectElement>(`#${field}`);
+    const prepare = form.querySelector<HTMLButtonElement>(`#${button}`);
+    if (!choice || !prepare) return;
+    choice.addEventListener("change", () => {
+      clearProfileErrors(form);
+      prepare.disabled = !choice.value;
+    });
+    prepare.addEventListener("click", () => {
+      if (choice.value) prepareSwap(field, Number(choice.value), submit);
+    });
+  }
+  bindSwap("division_swap", "prepare-division-swap", stageSwap.division);
+  bindSwap("state_swap", "prepare-state-swap", stageSwap.state);
+  bindSwap("chairman_swap", "prepare-chairman-swap", stageSwap.chairman);
+  const staffFirst = form.querySelector<HTMLSelectElement>("#staff_role_first");
+  const staffSecond = form.querySelector<HTMLSelectElement>("#staff_role_swap");
+  const prepareStaff = form.querySelector<HTMLButtonElement>("#prepare-staff-role-swap");
+  if (staffFirst && staffSecond && prepareStaff) {
+    staffFirst.addEventListener("change", () => {
+      const first = eligibleStaff.find(({ id }) => String(id) === staffFirst.value);
+      const vacancies = first ? vacanciesFor(first).map(({ id, label }) =>
+        `<option value="vacancy-${id}" data-job="${id}">${escape(copy("roleVacancy", clubTerm(label)))}</option>`).join("") : "";
+      const members = first ? staffOptions(staffMembers.filter(({ detail }) => detail !== first.detail)) : "";
+      staffSecond.innerHTML = `<option value="">${copy("selectTheDestination")}</option>${vacancies}${members}`;
+      staffSecond.disabled = !first;
+      prepareStaff.disabled = true;
+      clearProfileErrors(form);
+    });
+    staffSecond.addEventListener("change", () => {
+      clearProfileErrors(form);
+      prepareStaff.disabled = !staffSecond.value;
+    });
+    prepareStaff.addEventListener("click", () => {
+      if (staffFirst.value && staffSecond.value) {
+        const first = Number(staffFirst.value);
+        const job = staffSecond.selectedOptions[0]?.dataset.job;
+        if (job !== undefined) {
+          prepareSwap("staff_role_swap", Number(job), (destination) => stageSwap.staffVacancy(first, destination));
+        } else {
+          prepareSwap("staff_role_swap", Number(staffSecond.value), (second) => stageSwap.staff(first, second));
+        }
+      }
+    });
+  }
+  const manager = form.querySelector<HTMLInputElement>("#manager_swap");
+  const prepareManager = form.querySelector<HTMLButtonElement>("#prepare-manager-swap");
+  if (manager && prepareManager) {
+    let other: number | undefined;
+    mountSearchCombo(manager, {
+      pageSize: 15,
+      async load(query, start) {
+        const page = await invoke<Page<Option>>("find_club_manager_swaps", { id: profile.id, query, start });
+        return { total: page.total, items: page.items.map(({ id, label, detail }) =>
+          ({ value: id, label, detail: detail ?? undefined })) };
+      },
+      onSelect(id) {
+        other = id;
+        prepareManager.disabled = false;
+      },
+    });
+    manager.addEventListener("input", () => {
+      other = undefined;
+      prepareManager.disabled = true;
+    });
+    prepareManager.addEventListener("click", () => {
+      if (other !== undefined) prepareSwap("manager_swap", other, stageSwap.manager);
+    });
+  }
+  function syncButton(): void {
+    prepareButton.disabled = preparing || !dirty();
+  }
+  async function prepare(): Promise<boolean> {
+    clearProfileErrors(form);
+    preparing = true;
+    syncButton();
+    try {
+      await submit(readChanges(), section, financePeriod);
+      return true;
+    } catch (error) {
+      showProfileError(form, error);
+      return false;
+    } finally {
+      preparing = false;
+      syncButton();
+    }
+  }
+  form.addEventListener("input", syncButton);
+  form.addEventListener("change", syncButton);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (dirty()) void work(async () => { await prepare(); });
+  });
+  showSection(section);
+  if (podium.initial !== undefined) {
+    const record = podium.initial;
+    void work(() => honours.open(record));
+  }
+  syncButton();
+  return { dirty, prepare };
+}

@@ -1,14 +1,16 @@
 use crate::{
     AttributeValue, Block, CallUp, CareerRow, CareerStats, Error, Index, NewLoanRequest,
-    PreferenceIds, PreferenceTarget, Preferences, Result, TransferRequest,
+    PreferenceIds, PreferenceTarget, Preferences, Result, ScheduledTransferRequest,
+    TransferConditions, TransferExchangeRequest, TransferKind, TransferRequest,
     active_stats::{ACTIVE_FIRST, ACTIVE_LEAGUE, ActiveStats},
     attributes::{Attributes, FIELDS, GOALKEEPER},
     club_calendar::{archive_cutoff, argentine_archive_year, english_premier_division},
     contracts::{
-        AcceptedOffers, CONTRACT_FLAGS_OFFSET, ContractRecord, ContractState, ContractTerms,
-        Contracts, LINK_SIZE, LINK_START, LOAN_END_OFFSET, LoanContract, MAX_WAGE, PlannedLoan,
-        PlayerContracts, ROLE_OFFSET, SHIRT_OFFSET, TERMS_OFFSET, TERMS_SIZE, TRANSFER_OFFSET,
-        loan_record, read_contract_links, read_contracts,
+        AcceptedOffers, AgreedTerms, CONTRACT_FLAGS_OFFSET, ContractExpansion, ContractRecord,
+        ContractState, ContractTerms, Contracts, LINK_SIZE, LINK_START, LOAN_END_OFFSET,
+        LoanContract, MAX_WAGE, PlannedLoan, PlayerContracts, ROLE_OFFSET, SCHEDULED_SLOT_OFFSET,
+        SHIRT_OFFSET, TERMS_OFFSET, TERMS_SIZE, TRANSFER_OFFSET, loan_record, read_contract_links,
+        read_contracts,
     },
     date::Date,
     history::{History, LoanHistory, export_loan_history},
@@ -20,10 +22,18 @@ use crate::{
         STAFF_REFERENCE, field_offset, is_club_list,
     },
     squad::{
-        FITNESS_OFFSETS, FitnessRecord, INJURY_DAYS_OFFSET, MORALE_OFFSET, SquadState, read_fitness,
+        ASKING_PRICE_OFFSET, FITNESS_OFFSETS, FitnessRecord, INJURY_DAYS_OFFSET,
+        INJURY_LINK_OFFSET, MORALE_OFFSET, SquadState, VacantInjury, read_fitness,
     },
-    suspensions::{Suspension, SuspensionRecord, read_suspensions},
-    transfers::{PlannedTransfer, ReleaseQueue, TransferBatch, TransferLayout},
+    suspensions::{
+        BAN_SIZE, DisciplineCreation, ENTRY_SIZE as DISCIPLINE_ENTRY_SIZE, NewSuspension,
+        Suspension, SuspensionLink, SuspensionRecord, read_suspensions,
+    },
+    tactics::{SELECTION_SIZE, clear_from_selection, selection_offset, selections},
+    transfers::{
+        ExistingContractLink, ExistingTransferChange, FutureDeal, PlannedTransfer,
+        PlannedTransferContract, ReleaseQueue, TransferBatch, TransferLayout,
+    },
     u32_at,
 };
 use std::{
@@ -34,8 +44,19 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+#[path = "attribute_copy.rs"]
+mod attribute_copy;
+#[path = "club_links.rs"]
+mod club_links;
+#[path = "club_profile.rs"]
+mod club_profile;
 #[path = "undo.rs"]
 mod undo;
+pub use attribute_copy::{AttributeCopyDraft, AttributeCopyRow};
+pub use club_profile::{
+    ClubChange, ClubField, ClubFinancialNews, ClubHonour, ClubOption, ClubPodium, ClubProfile,
+    ClubStaffRow,
+};
 
 const CLUB_SIZE: usize = 581;
 const CLUB_NATION_OFFSET: usize = 83;
@@ -51,6 +72,12 @@ const STAFF_PLAYER_OFFSET: usize = 97;
 const STAFF_EURO_REGISTRATION_OFFSET: usize = 109;
 const CLUB_SQUAD_MASK: u8 = 3;
 const CLUB_FIRST_TEAM: u8 = 1;
+const CLUB_RESERVES: u8 = 2;
+// Editor choice only. A linked team uses a different club ID, not different squad bits.
+const LINKED_RESERVES: u8 = 3;
+const CLUB_LINKED_TEAM_OFFSET: usize = 580;
+const SECONDARY_COMPETITION_OFFSET: usize = 96;
+const HUMAN_MANAGER_SLOTS: u64 = 16;
 const PLAYER_ABILITIES_OFFSET: usize = 5;
 const STAFF_NAME_OFFSETS: [usize; 3] = [4, 8, 12];
 const NAME_BLOCKS: [&str; 3] = ["first_names.dat", "second_names.dat", "common_names.dat"];
@@ -74,6 +101,10 @@ pub struct Club {
     offset: u64,
     nation: i32,
     division: i32,
+    secondary_competition: i32,
+    stadiums: [i32; 2],
+    rivals: [i32; 3],
+    has_linked_team: bool,
     inbound_loans: usize,
     roster: [i32; CLUB_ROSTER_SIZE],
 }
@@ -109,6 +140,7 @@ pub struct Player {
     offset: u64,
     staff_offset: u64,
     staff_id: i32,
+    without_club: bool,
     no_loan_link: bool,
     name_ids: [i32; 3],
     birth: [u8; 10],
@@ -122,6 +154,7 @@ pub struct Player {
     attributes: Attributes,
     preference_id: i32,
     morale: u8,
+    asking_price: i32,
     fitness: Option<FitnessRecord>,
     contracts: PlayerContracts,
     suspensions: Vec<SuspensionRecord>,
@@ -131,6 +164,18 @@ pub struct Player {
 pub struct Page<T> {
     pub total: usize,
     pub items: Vec<T>,
+}
+
+pub struct ClubTransferClause {
+    pub id: u64,
+    pub player: String,
+    pub recipient: ClubOption,
+    pub payer: Option<ClubOption>,
+    pub terms: crate::transfers::CompletedTransferTerms,
+    pub appearances: Option<i16>,
+    pub games_options: Vec<u8>,
+    pub editable: bool,
+    pub pending: bool,
 }
 
 pub struct Identity {
@@ -146,12 +191,40 @@ pub struct InternationalRecord {
 }
 
 pub struct FutureTransfer<'a> {
+    pub kind: TransferKind,
     pub club_id: i32,
     pub club: &'a str,
     pub date: String,
     pub fee: i32,
+    pub conditions: TransferConditions,
+    pub exchanges: Vec<TransferParticipant<'a>>,
     pub wage: Option<i32>,
     pub contract_end: Option<String>,
+}
+
+pub struct TransferParticipant<'a> {
+    pub player_id: i32,
+    pub name: &'a str,
+    pub wage: Option<i32>,
+    pub contract_end: Option<String>,
+}
+
+struct ScheduledTransferLinks<'a> {
+    deal: &'a FutureDeal,
+    terms: AgreedTerms,
+    exchange: Option<(&'a Player, AgreedTerms)>,
+}
+
+impl ScheduledTransferLinks<'_> {
+    fn editable(&self) -> bool {
+        std::iter::once(self.terms)
+            .chain(self.exchange.map(|(_, terms)| terms))
+            .all(|terms| {
+                terms.native
+                    && terms.wage.is_some()
+                    && terms.fixed_end.is_some_and(|end| end > self.deal.date)
+            })
+    }
 }
 
 pub struct PendingLoan<'a> {
@@ -173,6 +246,7 @@ pub struct ProfileEdit<'a> {
     pub preferences: Option<PreferenceIds>,
     pub squad_state: Option<SquadState>,
     pub suspensions: Option<&'a [(u16, u16)]>,
+    pub new_suspension: Option<NewSuspension>,
     pub contract: Option<ContractTerms>,
     pub trial_end: Option<&'a str>,
     pub loan_end: Option<&'a str>,
@@ -192,6 +266,7 @@ struct Country {
     english_work_permits: bool,
     eu_nationality: bool,
     swiss_nationality: bool,
+    has_reserve_squad: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -225,6 +300,10 @@ pub struct Session {
     length: u64,
     clubs: Vec<Club>,
     club_lookup: HashMap<i32, usize>,
+    club_links: HashMap<i32, club_links::LinkedTeam>,
+    official_club_links: HashMap<i32, club_links::LinkedTeam>,
+    club_profiles: club_profile::ClubProfiles,
+    club_tactics: Option<ClubTactics>,
     players: Vec<Player>,
     player_lookup: HashMap<i32, usize>,
     edits: BTreeMap<i32, Abilities>,
@@ -241,7 +320,10 @@ pub struct Session {
     preferences: HashMap<i32, PreferenceRecord>,
     preference_edits: BTreeMap<i32, RawPreferences>,
     squad_edits: BTreeMap<i32, SquadState>,
+    vacant_injuries: Vec<VacantInjury>,
     suspension_edits: BTreeMap<i32, BTreeMap<u16, u16>>,
+    new_suspensions: BTreeMap<i32, NewSuspension>,
+    discipline_creation: Option<(DisciplineCreation, u64)>,
     contract_edits: BTreeMap<i32, [u8; TERMS_SIZE]>,
     loan_edits: BTreeMap<i32, LoanEdit>,
     release_queue: Option<(ReleaseQueue, TransferLayout)>,
@@ -249,6 +331,7 @@ pub struct Session {
     release_edits: BTreeMap<i32, i32>,
     accepted_offers: Option<AcceptedOffers>,
     transfer_edits: BTreeMap<i32, PlannedTransfer>,
+    pub(crate) scheduled_transfer_edits: BTreeMap<i32, ExistingTransferChange>,
     new_loan_edits: BTreeMap<i32, PlannedLoan>,
     general_links: Option<u64>,
     history: Option<History>,
@@ -256,12 +339,19 @@ pub struct Session {
     history_edits: BTreeMap<i32, BTreeMap<u32, CareerStats>>,
     people: Vec<Person>,
     people_lookup: HashMap<i32, Option<usize>>,
+    club_staff_contracts: BTreeMap<i32, ContractState>,
 }
 
 struct NameTable {
     texts: Vec<String>,
     countries: Vec<i32>,
     indexed_rows: bool,
+}
+
+struct ClubTactics {
+    selections: Block,
+    club_count: u64,
+    staff_count: u64,
 }
 
 enum NameEdit {
@@ -276,6 +366,7 @@ struct NameGrowth {
     count_offset: u64,
 }
 
+#[derive(Clone)]
 pub(crate) struct Patch {
     offset: u64,
     before: Box<[u8]>,
@@ -310,7 +401,7 @@ impl Session {
         let club_block = index.block("club.dat")?;
         visit_rows::<CLUB_SIZE>(&mut source, club_block, |offset, row| {
             let id = i32_at(row, 0);
-            let name = latin1(&row[4..54]);
+            let name = latin1(&row[4..55]);
             let short = latin1(&row[56..82]);
             if !club_ids.insert(id) {
                 return Err(invalid("O save contém clubes com o mesmo identificador."));
@@ -325,6 +416,10 @@ impl Session {
                 offset,
                 nation: i32_at(row, CLUB_NATION_OFFSET),
                 division: i32_at(row, CLUB_DIVISION_OFFSET),
+                secondary_competition: i32_at(row, SECONDARY_COMPETITION_OFFSET),
+                stadiums: club_profile::stadium_links(row),
+                rivals: club_profile::rival_links(row),
+                has_linked_team: row[CLUB_LINKED_TEAM_OFFSET] != 0,
                 inbound_loans: 0,
                 roster: std::array::from_fn(|index| i32_at(row, CLUB_ROSTER_OFFSET + 4 * index)),
             });
@@ -336,6 +431,8 @@ impl Session {
             .enumerate()
             .map(|(i, club)| (club.id, i))
             .collect();
+        let mut club_profiles =
+            club_profile::ClubProfiles::read(&mut source, &index, current_date)?;
         let names = [
             read_names(&mut source, &index, NAME_BLOCKS[0])?,
             read_names(&mut source, &index, NAME_BLOCKS[1])?,
@@ -373,12 +470,13 @@ impl Session {
         })?;
         let mut linked: HashMap<i32, Player> = HashMap::new();
         let mut preferences = read_preferences(&mut source, &index)?;
-        let collect_people = !preferences.is_empty();
+        let collect_people = !preferences.is_empty() || clubs.iter().any(|club| club.indexed);
         let mut people = Vec::new();
+        let mut club_staff_contracts = BTreeMap::new();
         let staff_block = index.block("staff.dat")?;
-        let fitness_records = match index.block("injury.dat") {
+        let (fitness_records, vacant_injuries) = match index.block("injury.dat") {
             Ok(block) => read_fitness(&mut source, block, staff_block.size / STAFF_SIZE as u64)?,
-            Err(_) => Vec::new(),
+            Err(_) => (Vec::new(), Vec::new()),
         };
         let contracts = match index.block("contract.dat") {
             Ok(block) => read_contracts(&mut source, block)?,
@@ -406,17 +504,28 @@ impl Session {
                     .count();
             }
         }
-        let mut suspensions = match index.block("discipline.dat") {
+        let mut discipline = match index.block("discipline.dat") {
             Ok(block) => {
                 read_suspensions(&mut source, block, staff_block.size / STAFF_SIZE as u64)?
             }
-            Err(_) => HashMap::new(),
+            Err(_) => Default::default(),
         };
         let mut staff_in_order = true;
         visit_rows::<STAFF_SIZE>(&mut source, staff_block, |staff_offset, row| {
             let ordinal = (staff_offset - staff_block.offset) / STAFF_SIZE as u64;
             let staff_id = i32_at(row, 0);
             staff_in_order &= u64::try_from(staff_id) == Ok(ordinal);
+            if ordinal < (staff_block.size / STAFF_SIZE as u64).saturating_sub(HUMAN_MANAGER_SLOTS)
+                && u64::try_from(staff_id) == Ok(ordinal)
+                && let (Some(market), Some(today)) = (&mut club_profiles.managers, current_date)
+            {
+                market.record_staff(
+                    staff_offset,
+                    row,
+                    contract_links.as_ref().map(|links| links[ordinal as usize]),
+                    today,
+                );
+            }
             let id = i32_at(row, STAFF_PLAYER_OFFSET);
             let record = records.get(&id).filter(|_| id >= 0);
             if record.is_none() && !collect_people {
@@ -449,7 +558,24 @@ impl Session {
                     name,
                     club: club_id,
                     job: row[61],
+                    record_player: (record.is_some() && u64::try_from(staff_id) == Ok(ordinal))
+                        .then_some(id),
                 });
+                if record.is_none()
+                    && matches!(row[61], 5..=10)
+                    && u64::try_from(staff_id) == Ok(ordinal)
+                    && let Some(club) = club_id
+                    && let Some(contract) = contracts
+                        .resolve(
+                            staff_id,
+                            club,
+                            contract_links.as_ref().map(|links| links[ordinal as usize]),
+                        )
+                        .current
+                        .filter(|record| record.terms.is_some())
+                {
+                    club_staff_contracts.insert(staff_id, contract);
+                }
             }
             let Some(&(offset, abilities, player_attributes, morale)) = record else {
                 return Ok(());
@@ -473,6 +599,7 @@ impl Session {
                 offset,
                 staff_offset,
                 staff_id,
+                without_club: club == -1,
                 no_loan_link: contract_links
                     .as_ref()
                     .and_then(|links| links.get(ordinal as usize))
@@ -490,6 +617,7 @@ impl Session {
                 euro_registration: row[STAFF_EURO_REGISTRATION_OFFSET],
                 preference_id,
                 morale,
+                asking_price: i32_at(row, ASKING_PRICE_OFFSET),
                 fitness: fitness_records.get(ordinal as usize).copied(),
                 contracts: if u64::try_from(staff_id) == Ok(ordinal) {
                     contracts.resolve(
@@ -502,7 +630,10 @@ impl Session {
                 } else {
                     PlayerContracts::default()
                 },
-                suspensions: suspensions.remove(&(ordinal as u32)).unwrap_or_default(),
+                suspensions: discipline
+                    .records
+                    .remove(&(ordinal as u32))
+                    .unwrap_or_default(),
                 birth: row[BIRTH_OFFSET..BIRTH_OFFSET + 10].try_into().unwrap(),
                 nations: NATION_OFFSETS.map(|offset| i32_at(row, offset)),
                 attributes: Attributes {
@@ -579,6 +710,21 @@ impl Session {
         } else {
             None
         };
+        let club_tactics = match (index.block("tactics.dat"), index.block("nat_club.dat")) {
+            (Ok(tactics), Ok(national))
+                if staff_in_order && national.size.is_multiple_of(CLUB_SIZE as u64) =>
+            {
+                let club_count = (club_block.size + national.size) / CLUB_SIZE as u64;
+                selections(&mut source, tactics)?
+                    .filter(|block| block.size / SELECTION_SIZE as u64 >= club_count)
+                    .map(|selections| ClubTactics {
+                        selections,
+                        club_count,
+                        staff_count: staff_block.size / STAFF_SIZE as u64,
+                    })
+            }
+            _ => None,
+        };
         if let Some(teams) = &national_teams {
             for player in &mut players {
                 player.international.primary_only = teams.primary_only(player.staff_id);
@@ -590,6 +736,7 @@ impl Session {
             .filter(|_| contract_links.is_some())
             .map(|block| block.offset + LINK_START);
         if !staff_in_order {
+            club_profiles.managers = None;
             for player in &mut players {
                 player.fitness = None;
                 player.suspensions.clear();
@@ -610,11 +757,20 @@ impl Session {
                 .and_modify(|unique| *unique = None)
                 .or_insert(Some(i));
         }
+        let official_club_links = if club_profiles.uses_official_club_names() {
+            club_links::official_links(&clubs)
+        } else {
+            HashMap::new()
+        };
         Ok(Self {
             source,
             length,
             clubs,
             club_lookup,
+            club_links: HashMap::new(),
+            official_club_links,
+            club_profiles,
+            club_tactics,
             players,
             player_lookup,
             edits: BTreeMap::new(),
@@ -631,7 +787,13 @@ impl Session {
             preferences,
             preference_edits: BTreeMap::new(),
             squad_edits: BTreeMap::new(),
+            vacant_injuries,
             suspension_edits: BTreeMap::new(),
+            new_suspensions: BTreeMap::new(),
+            discipline_creation: discipline
+                .creation
+                .filter(|_| staff_in_order)
+                .map(|creation| (creation, index.entry_offset("discipline.dat"))),
             contract_edits: BTreeMap::new(),
             loan_edits: BTreeMap::new(),
             release_queue,
@@ -639,6 +801,7 @@ impl Session {
             release_edits: BTreeMap::new(),
             accepted_offers,
             transfer_edits: BTreeMap::new(),
+            scheduled_transfer_edits: BTreeMap::new(),
             new_loan_edits: BTreeMap::new(),
             general_links,
             history,
@@ -646,6 +809,7 @@ impl Session {
             history_edits: BTreeMap::new(),
             people,
             people_lookup,
+            club_staff_contracts,
         })
     }
 
@@ -832,10 +996,43 @@ impl Session {
         start: usize,
         limit: usize,
     ) -> Page<&Player> {
+        self.players_in_squad(query, club_id, None, start, limit)
+    }
+
+    pub fn players_in_squad(
+        &self,
+        query: &str,
+        club_id: Option<i32>,
+        squad: Option<u8>,
+        start: usize,
+        limit: usize,
+    ) -> Page<&Player> {
         let query = fold_search(query);
         page(
             self.players.iter().filter(|p| {
-                club_id.is_none_or(|id| p.club_id == Some(id)) && matches_query(&p.search, &query)
+                club_id.is_none_or(|id| self.prepared_player_club(p) == Some(id))
+                    && squad.is_none_or(|team| self.club_team(p) == team)
+                    && matches_query(&p.search, &query)
+            }),
+            start,
+            limit,
+        )
+    }
+
+    pub fn transfer_exchange_players(
+        &self,
+        target_id: i32,
+        buyer_id: i32,
+        query: &str,
+        start: usize,
+        limit: usize,
+    ) -> Page<&Player> {
+        let query = fold_search(query);
+        page(
+            self.players.iter().filter(|player| {
+                player.club_id == Some(buyer_id)
+                    && matches_query(&player.search, &query)
+                    && self.can_exchange_player(player, target_id, buyer_id)
             }),
             start,
             limit,
@@ -963,6 +1160,150 @@ impl Session {
 
     pub fn current_date(&self) -> Option<String> {
         self.current_date.map(Date::iso)
+    }
+
+    pub(crate) fn transfer_installments(
+        &self,
+        club: i32,
+    ) -> Option<&[crate::transfers::PendingInstallment]> {
+        self.release_queue.as_ref()?.0.installments(club)
+    }
+
+    pub fn club_transfer_clauses(
+        &self,
+        club: i32,
+        start: usize,
+        limit: usize,
+    ) -> Option<Page<ClubTransferClause>> {
+        self.club(club).filter(|club| club.indexed)?;
+        let rows = self.release_queue.as_ref()?.0.completed_clauses()?;
+        let option = |club: &Club| ClubOption {
+            id: club.id,
+            label: club.name.clone(),
+            detail: None,
+        };
+        let clauses = rows.iter().filter_map(|row| {
+            let person = self.person(row.staff)?;
+            let recipient = self.club(row.recipient).filter(|club| club.indexed)?;
+            let payer = row
+                .buyer
+                .or_else(|| self.transfer_clause_contract_club(row.staff));
+            let payer = payer
+                .and_then(|id| self.club(id))
+                .filter(|club| club.indexed);
+            (recipient.id == club || payer.is_some_and(|payer| payer.id == club))
+                .then_some((row, person, recipient, payer))
+        });
+        let page = page(clauses, start, limit);
+        Some(Page {
+            total: page.total,
+            items: page
+                .items
+                .into_iter()
+                .map(|(row, person, recipient, payer)| {
+                    let pending = self.club_profiles.completed_clause_terms(row.offset);
+                    let terms = pending.unwrap_or(row.terms);
+                    let editable = self.editable_transfer_clause_payer(*row).is_some();
+                    let appearances = editable
+                        .then(|| self.transfer_clause_appearances(*row))
+                        .flatten();
+                    let mut games_options: Vec<u8> = appearances
+                        .into_iter()
+                        .flat_map(transfer_clause_milestones)
+                        .collect();
+                    if let Some(original) = row.terms.games()
+                        && (!games_options.is_empty() || terms.games() != Some(original))
+                        && !games_options.contains(&original)
+                    {
+                        games_options.insert(0, original);
+                    }
+                    ClubTransferClause {
+                        id: row.offset,
+                        player: person.name.clone(),
+                        recipient: option(recipient),
+                        payer: payer.map(option),
+                        terms,
+                        appearances,
+                        games_options,
+                        editable,
+                        pending: pending.is_some(),
+                    }
+                })
+                .collect(),
+        })
+    }
+
+    fn transfer_clause_contract_club(&self, staff: i32) -> Option<i32> {
+        let player = self.player(self.person(staff)?.record_player?).ok()?;
+        player.contracts.primary.map(|contract| contract.club)
+    }
+
+    fn transfer_clause_appearances(
+        &self,
+        row: crate::transfers::CompletedTransferClause,
+    ) -> Option<i16> {
+        use crate::transfers::CompletedTransferTerms;
+        if !self.club_profiles.uses_official_club_names()
+            && !self.club_profiles.uses_installation_club_names()
+        {
+            return None;
+        }
+        let player = self.player(self.person(row.staff)?.record_player?).ok()?;
+        if self.release_edits.contains_key(&player.id) {
+            return None;
+        }
+        match row.terms {
+            CompletedTransferTerms::LeagueAppearances { .. }
+                if player.contracts.loan.is_none()
+                    && !self.new_loan_edits.contains_key(&player.id) =>
+            {
+                let appearances = player.contracts.primary?.league_appearances;
+                (appearances >= 0).then_some(appearances)
+            }
+            CompletedTransferTerms::InternationalAppearances { .. } => {
+                let (original, pending) = self.international(player);
+                pending
+                    .unwrap_or(original)
+                    .caps
+                    .checked_sub(row.international_baseline?)
+                    .map(i16::from)
+            }
+            _ => None,
+        }
+    }
+
+    fn validate_transfer_clause_games(
+        &self,
+        row: crate::transfers::CompletedTransferClause,
+        revised: crate::transfers::CompletedTransferTerms,
+    ) -> Result<()> {
+        if let Some(games) = revised.games()
+            && Some(games) != row.terms.games()
+            && !self
+                .transfer_clause_appearances(row)
+                .is_some_and(|appearances| {
+                    transfer_clause_milestones(appearances).any(|milestone| milestone == games)
+                })
+        {
+            return Err(invalid(
+                "Escolha um marco disponível acima do número de partidas já disputadas.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn editable_transfer_clause_payer(
+        &self,
+        row: crate::transfers::CompletedTransferClause,
+    ) -> Option<i32> {
+        let payer = self.transfer_clause_contract_club(row.staff)?;
+        (row.active
+            && payer != row.recipient
+            && row.buyer.is_none_or(|buyer| buyer == payer)
+            && [payer, row.recipient]
+                .into_iter()
+                .all(|id| self.club(id).is_some_and(|club| club.indexed)))
+        .then_some(payer)
     }
 
     pub fn has_country_catalog(&self) -> bool {
@@ -1101,7 +1442,7 @@ impl Session {
             let club_squad = if self.new_loan_edits.contains_key(&id) {
                 CLUB_FIRST_TEAM
             } else {
-                player.squad_flags & CLUB_SQUAD_MASK
+                self.club_team(player)
             };
             patches.push(Patch::bytes(
                 offset + STAFF_SQUAD_OFFSET as u64,
@@ -1277,12 +1618,45 @@ impl Session {
         Ok(())
     }
 
-    fn person(&self, id: i32) -> Option<&Person> {
+    pub(super) fn person(&self, id: i32) -> Option<&Person> {
         self.people_lookup
             .get(&id)
             .copied()
             .flatten()
             .map(|i| &self.people[i])
+    }
+
+    fn record_staff_id(&self, player: &Player) -> Option<i32> {
+        self.person(player.staff_id)
+            .filter(|person| person.record_player == Some(player.id) && player.editable)
+            .map(|person| person.id)
+    }
+
+    pub fn club_record_players(&self, query: &str, start: usize, limit: usize) -> Page<ClubOption> {
+        let query = fold_search(query);
+        let players = page(
+            self.players
+                .iter()
+                .filter(|player| matches_query(&player.search, &query))
+                .filter_map(|player| Some((self.record_staff_id(player)?, player))),
+            start,
+            limit,
+        );
+        Page {
+            total: players.total,
+            items: players
+                .items
+                .into_iter()
+                .map(|(id, player)| ClubOption {
+                    id,
+                    label: player.name.clone(),
+                    detail: player
+                        .club_id
+                        .and_then(|id| self.club(id))
+                        .map(|club| club.name.clone()),
+                })
+                .collect(),
+        }
     }
 
     fn preference_target(&self, list: usize, id: i32) -> Option<PreferenceTarget> {
@@ -1356,6 +1730,14 @@ impl Session {
         };
         let club = player.club_id.and_then(|id| self.club(id));
         let manager = club.and_then(|club| {
+            if let Some(manager) = self
+                .club_profiles
+                .managers
+                .as_ref()
+                .and_then(|market| market.incoming_manager(club.id))
+            {
+                return self.person(manager);
+            }
             self.person(club.manager)
                 .filter(|person| person.club == Some(club.id) && matches!(person.job, 5 | 12))
         });
@@ -1416,6 +1798,13 @@ impl Session {
 
     pub fn squad_state(&self, player: &Player) -> SquadState {
         SquadState {
+            club_team: self
+                .linked_team_assignment(player)
+                .map(|(side, _, _)| side)
+                .or_else(|| {
+                    self.club_team_edit_offset(player)
+                        .map(|_| player.squad_flags & CLUB_SQUAD_MASK)
+                }),
             morale: player.morale,
             fitness: player.fitness.map(|record| record.values[0]),
             match_fitness: player.fitness.map(|record| record.values[1]),
@@ -1428,6 +1817,7 @@ impl Session {
                 .contracts
                 .primary
                 .and_then(ContractState::transfer_status),
+            asking_price: player.club_id.map(|_| player.asking_price),
             injury: player
                 .fitness
                 .and_then(|record| record.injury)
@@ -1437,6 +1827,323 @@ impl Session {
 
     pub fn pending_squad_state(&self, player: &Player) -> Option<SquadState> {
         self.squad_edits.get(&player.id).copied()
+    }
+
+    fn club_team(&self, player: &Player) -> u8 {
+        if player
+            .club_id
+            .is_some_and(|id| self.linked_team(id).is_some())
+        {
+            return player.squad_flags & CLUB_SQUAD_MASK;
+        }
+        self.pending_squad_state(player)
+            .and_then(|state| state.club_team)
+            .unwrap_or(player.squad_flags & CLUB_SQUAD_MASK)
+    }
+
+    fn linked_team_assignment(&self, player: &Player) -> Option<(u8, &Club, u64)> {
+        let origin = self.club(player.club_id?)?;
+        let link = self.linked_team(origin.id)?;
+        let partner = self.club(link.partner)?;
+        let senior = if link.is_senior {
+            origin.id
+        } else {
+            partner.id
+        };
+        let queue = &self.release_queue.as_ref()?.0;
+        if !player.editable
+            || !player.no_loan_link
+            || !player
+                .contracts
+                .primary
+                .is_some_and(|contract| contract.club == senior)
+            || queue.has_agreed_deal(player.staff_id)
+            || queue.contains(player.staff_id)
+            || origin
+                .roster
+                .iter()
+                .filter(|&&staff| staff == player.staff_id)
+                .count()
+                != 1
+            || partner.roster.contains(&player.staff_id)
+        {
+            return None;
+        }
+        let tactics = self.club_tactics.as_ref()?;
+        let selection = selection_offset(tactics.selections, origin.id as u64)?;
+        let side = if link.is_senior {
+            CLUB_FIRST_TEAM
+        } else {
+            LINKED_RESERVES
+        };
+        Some((side, partner, selection))
+    }
+
+    pub fn can_move_between_linked_teams(&self, player: &Player) -> bool {
+        self.linked_team_assignment(player).is_some()
+    }
+
+    fn pending_linked_destination(&self, player: &Player) -> Option<i32> {
+        let pending = self.pending_squad_state(player)?.club_team?;
+        let (current, destination, _) = self.linked_team_assignment(player)?;
+        (pending != current).then_some(destination.id)
+    }
+
+    pub fn prepared_player_club(&self, player: &Player) -> Option<i32> {
+        self.pending_linked_destination(player).or(player.club_id)
+    }
+
+    fn alternate_club_team(&self, player: &Player, original: Option<u8>) -> Option<u8> {
+        match original {
+            Some(CLUB_FIRST_TEAM) if self.can_move_between_linked_teams(player) => {
+                Some(LINKED_RESERVES)
+            }
+            Some(CLUB_FIRST_TEAM) => Some(CLUB_RESERVES),
+            Some(CLUB_RESERVES | LINKED_RESERVES) => Some(CLUB_FIRST_TEAM),
+            _ => None,
+        }
+    }
+
+    pub fn roster_team_destination(&self, player: &Player) -> Option<u8> {
+        let original = self.squad_state(player).club_team;
+        let destination = if self
+            .pending_squad_state(player)
+            .is_some_and(|pending| pending.club_team != original)
+        {
+            original
+        } else {
+            self.alternate_club_team(player, original)
+        }?;
+        self.validate_club_team_change(player, original, Some(destination), false, false)
+            .ok()?;
+        Some(destination)
+    }
+
+    pub fn stage_roster_team_move(&mut self, id: i32, club: i32, destination: u8) -> Result<()> {
+        let player = self.player(id)?;
+        if self.prepared_player_club(player) != Some(club)
+            || self.roster_team_destination(player) != Some(destination)
+        {
+            return Err(invalid(
+                "Este remanejamento está indisponível no elenco atual.",
+            ));
+        }
+        let original = self.squad_state(player);
+        let mut state = self.pending_squad_state(player).unwrap_or(original);
+        state.club_team = Some(destination);
+        self.set_squad_edit(id, original, state);
+        Ok(())
+    }
+
+    fn set_squad_edit(&mut self, id: i32, original: SquadState, state: SquadState) {
+        if state == original {
+            self.squad_edits.remove(&id);
+        } else {
+            self.squad_edits.insert(id, state);
+        }
+    }
+
+    fn validate_club_team_change(
+        &self,
+        player: &Player,
+        original: Option<u8>,
+        target: Option<u8>,
+        new_loan: bool,
+        new_transfer_or_release: bool,
+    ) -> Result<()> {
+        if target == original {
+            return Ok(());
+        }
+        let id = player.id;
+        if new_loan || self.new_loan_edits.contains_key(&id) {
+            return Err(invalid(
+                "Remova o remanejamento ou o empréstimo pendente antes de preparar a outra ação.",
+            )
+            .at("squad-club_team"));
+        }
+        if let Some((_, destination, _)) = self.linked_team_assignment(player) {
+            if new_transfer_or_release
+                || self.transfer_edits.contains_key(&id)
+                || self.release_edits.contains_key(&id)
+                || self.pending_exchange_for(player, None).is_some()
+            {
+                return Err(invalid(
+                    "Desfaça a outra movimentação de clube para remanejar o jogador.",
+                )
+                .at("squad-club_team"));
+            }
+            let reserved = self.linked_roster_reservations(destination.id, id)
+                + self
+                    .new_loan_edits
+                    .values()
+                    .filter(|loan| loan.destination == destination.id)
+                    .count();
+            if destination
+                .roster
+                .iter()
+                .filter(|&&member| member == -1)
+                .count()
+                <= reserved
+            {
+                return Err(
+                    invalid("O elenco vinculado de destino está sem vagas.").at("squad-club_team")
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn linked_roster_reservations(&self, club: i32, excluding: i32) -> usize {
+        self.squad_edits
+            .keys()
+            .filter(|&&id| {
+                id != excluding
+                    && self.pending_linked_destination(&self.players[self.player_lookup[&id]])
+                        == Some(club)
+            })
+            .count()
+    }
+
+    fn club_team_edit_offset(&self, player: &Player) -> Option<u64> {
+        let club = self.club(player.club_id?)?;
+        let tactics = self.club_tactics.as_ref()?;
+        let from = player.squad_flags & CLUB_SQUAD_MASK;
+        if !player.editable
+            || !player.no_loan_link
+            || !club.indexed
+            || club.has_linked_team
+            || !matches!(from, CLUB_FIRST_TEAM | CLUB_RESERVES)
+            || !player
+                .contracts
+                .primary
+                .is_some_and(|contract| contract.club == club.id)
+            || !self
+                .countries
+                .iter()
+                .any(|country| country.id == club.nation && country.has_reserve_squad)
+            || club
+                .roster
+                .iter()
+                .filter(|&&member| member == player.staff_id)
+                .count()
+                != 1
+        {
+            return None;
+        }
+        let mut row = u64::try_from(club.id).ok()?;
+        if from == CLUB_RESERVES
+            && let Ok(manager) = u64::try_from(club.manager)
+            && (tactics.staff_count.saturating_sub(HUMAN_MANAGER_SLOTS)..tactics.staff_count)
+                .contains(&manager)
+        {
+            row = tactics
+                .club_count
+                .checked_add(tactics.staff_count - manager - 1)?;
+        }
+        selection_offset(tactics.selections, row)
+    }
+
+    fn club_team_patches(
+        &mut self,
+        edits: &mut Vec<Patch>,
+        roster_slots: &mut HashSet<(i32, usize)>,
+    ) -> Result<()> {
+        let mut removals: BTreeMap<u64, Vec<i32>> = BTreeMap::new();
+        for (&id, state) in &self.squad_edits {
+            let player = self.player(id)?;
+            if let Some((side, destination, selection)) = self.linked_team_assignment(player) {
+                if state.club_team.is_some_and(|team| team != side) {
+                    if self.new_loan_edits.contains_key(&id)
+                        || self.transfer_edits.contains_key(&id)
+                        || self.release_edits.contains_key(&id)
+                        || self.pending_exchange_for(player, None).is_some()
+                    {
+                        return Err(invalid(
+                            "O jogador tem outra movimentação de clube preparada.",
+                        ));
+                    }
+                    let origin = self.club(player.club_id.unwrap()).unwrap();
+                    let source_slot = origin
+                        .roster
+                        .iter()
+                        .position(|&staff| staff == player.staff_id)
+                        .unwrap();
+                    let target_slot = destination
+                        .roster
+                        .iter()
+                        .enumerate()
+                        .find(|&(slot, &staff)| {
+                            staff == -1 && roster_slots.insert((destination.id, slot))
+                        })
+                        .ok_or_else(|| invalid("O elenco vinculado de destino está sem vagas."))?
+                        .0;
+                    let position = |club: &Club, slot| {
+                        club.offset + CLUB_ROSTER_OFFSET as u64 + 4 * slot as u64
+                    };
+                    let owner = player.staff_id as u32;
+                    edits.extend([
+                        Patch::number(
+                            player.staff_offset + STAFF_CLUB_OFFSET as u64,
+                            origin.id as u32,
+                            destination.id as u32,
+                        ),
+                        Patch::number(position(origin, source_slot), owner, u32::MAX),
+                        Patch::number(position(destination, target_slot), u32::MAX, owner),
+                    ]);
+                    removals.entry(selection).or_default().push(player.staff_id);
+                }
+                continue;
+            }
+            let Some(team) = state
+                .club_team
+                .filter(|&team| team != player.squad_flags & CLUB_SQUAD_MASK)
+            else {
+                continue;
+            };
+            if self.new_loan_edits.contains_key(&id) {
+                return Err(invalid(
+                    "Desfaça o empréstimo ou o remanejamento de equipe antes de exportar.",
+                ));
+            }
+            let offset = self
+                .club_team_edit_offset(player)
+                .ok_or_else(|| invalid("Escalação indisponível para o remanejamento de equipe."))?;
+            removals.entry(offset).or_default().push(player.staff_id);
+            // The call-up plan writes both parts of the squad byte.
+            if !self.call_up_edits.contains_key(&id) {
+                edits.push(Patch::bytes(
+                    player.staff_offset + STAFF_SQUAD_OFFSET as u64,
+                    [player.squad_flags],
+                    [(player.squad_flags & !CLUB_SQUAD_MASK) | team],
+                ));
+            }
+        }
+        for (offset, staff) in removals {
+            clear_from_selection(&mut self.source, offset, &staff, edits)?;
+        }
+        Ok(())
+    }
+
+    pub fn can_add_injury(&self, player: &Player) -> bool {
+        player.editable
+            && self.current_date.is_some()
+            && !self.vacant_injuries.is_empty()
+            && player.fitness.is_some_and(|record| record.can_add_injury)
+    }
+
+    pub fn suspension_authorities(&self, player: &Player) -> Vec<u8> {
+        self.discipline_creation
+            .as_ref()
+            .filter(|(layout, _)| {
+                player.editable
+                    && self.current_date.is_some()
+                    && layout.bans.size / (BAN_SIZE as u64) < i16::MAX as u64
+            })
+            .map_or_else(Vec::new, |(layout, _)| layout.authorities(player.staff_id))
+    }
+
+    pub fn pending_new_suspension(&self, player: &Player) -> Option<NewSuspension> {
+        self.new_suspensions.get(&player.id).copied()
     }
 
     pub fn suspensions<'a>(&'a self, player: &'a Player) -> impl Iterator<Item = Suspension> + 'a {
@@ -1503,6 +2210,7 @@ impl Session {
         player.editable
             && player.no_loan_link
             && self.current_date.is_some()
+            && self.pending_exchange_for(player, None).is_none()
             && player.contracts.primary.is_some_and(|contract| {
                 player.club_id == Some(contract.club) && contract.duration_available()
             })
@@ -1578,6 +2286,13 @@ impl Session {
     }
 
     pub fn release_status(&self, player: &Player) -> Option<(bool, Option<i32>)> {
+        self.pending_exchange_for(player, None)
+            .is_none()
+            .then(|| self.release_status_in_source(player))
+            .flatten()
+    }
+
+    fn release_status_in_source(&self, player: &Player) -> Option<(bool, Option<i32>)> {
         let (queue, _) = self.release_queue.as_ref()?;
         if queue.contains(player.staff_id) {
             return Some((true, None));
@@ -1603,10 +2318,28 @@ impl Session {
             .as_ref()
             .and_then(|offers| offers.agreed_terms(player.staff_id, club.id, deal.slot));
         Some(FutureTransfer {
+            kind: Self::scheduled_transfer_kind(player, deal),
             club_id: deal.destination,
             club: &club.name,
             date: deal.date.iso(),
             fee: deal.fee,
+            conditions: deal.conditions,
+            exchanges: deal
+                .exchange_owners
+                .iter()
+                .filter_map(|&staff| {
+                    let participant = self.players.iter().find(|p| p.staff_id == staff)?;
+                    let terms = self.accepted_offers.as_ref().and_then(|offers| {
+                        offers.agreed_terms(staff, player.contracts.primary?.club, deal.slot)
+                    });
+                    Some(TransferParticipant {
+                        player_id: participant.id,
+                        name: &participant.name,
+                        wage: terms.and_then(|terms| terms.wage),
+                        contract_end: terms.and_then(|terms| terms.fixed_end).map(Date::iso),
+                    })
+                })
+                .collect(),
             wage: terms.and_then(|terms| terms.wage),
             contract_end: terms
                 .and_then(|terms| terms.fixed_end)
@@ -1616,32 +2349,475 @@ impl Session {
     }
 
     pub fn pending_transfer(&self, player: &Player) -> Option<FutureTransfer<'_>> {
-        let deal = self.transfer_edits.get(&player.id)?;
+        self.planned_transfer_details(self.transfer_edits.get(&player.id)?)
+    }
+
+    fn planned_transfer_details(&self, deal: &PlannedTransfer) -> Option<FutureTransfer<'_>> {
         let club = self.club(deal.destination)?;
         Some(FutureTransfer {
+            kind: deal.kind,
             club_id: deal.destination,
             club: &club.name,
             date: deal.date.iso(),
             fee: deal.fee,
+            conditions: deal.conditions,
+            exchanges: deal
+                .exchange
+                .and_then(|exchange| {
+                    let participant = self.players.iter().find(|p| p.staff_id == exchange.owner)?;
+                    Some(TransferParticipant {
+                        player_id: participant.id,
+                        name: &participant.name,
+                        wage: Some(exchange.wage),
+                        contract_end: Some(exchange.contract_end.iso()),
+                    })
+                })
+                .into_iter()
+                .collect(),
             wage: Some(deal.wage),
             contract_end: Some(deal.contract_end.iso()),
         })
     }
 
-    pub fn can_schedule_transfer(&self, player: &Player) -> bool {
-        matches!(self.release_status(player), Some((false, _)))
+    fn scheduled_transfer_links(&self, player: &Player) -> Option<ScheduledTransferLinks<'_>> {
+        if !player.editable {
+            return None;
+        }
+        let (queue, _) = self.release_queue.as_ref()?;
+        let deal = queue.editable_future(player.staff_id)?;
+        let offers = self.accepted_offers.as_ref()?;
+        let terms_for = |staff, club| {
+            offers
+                .unique_agreed_terms(staff, club, deal.slot)
+                .filter(|terms| terms.reference == deal.contract_reference)
+        };
+        let terms = terms_for(player.staff_id, deal.destination)?;
+        let exchange = match deal.exchange_owners.as_slice() {
+            [] => None,
+            [staff] => {
+                let seller = player.contracts.primary?.club;
+                let participant = self.players.iter().find(|p| {
+                    p.staff_id == *staff
+                        && p.editable
+                        && p.contracts
+                            .primary
+                            .is_some_and(|contract| contract.club == deal.destination)
+                })?;
+                Some((participant, terms_for(*staff, seller)?))
+            }
+            _ => return None,
+        };
+        Some(ScheduledTransferLinks {
+            deal,
+            terms,
+            exchange,
+        })
+    }
+
+    fn scheduled_transfer_kind(player: &Player, deal: &FutureDeal) -> TransferKind {
+        if deal.free && deal.fee == 0 && deal.exchange_owners.is_empty() {
+            if player.without_club && player.contracts.primary.is_none() {
+                return TransferKind::FreeAgent;
+            }
+            if let Some(contract) = player.contracts.primary
+                && contract.club != deal.destination
+                && contract.unflagged_fixed_term()
+                && contract
+                    .ends_on
+                    .is_some_and(|end| deal.date == end || end.next_day() == Some(deal.date))
+            {
+                return TransferKind::PreContract;
+            }
+        }
+        TransferKind::Transfer
+    }
+
+    fn validate_pre_contract_expiry(
+        &self,
+        player: &Player,
+        terms: [u8; TERMS_SIZE],
+        change: Option<&ExistingTransferChange>,
+    ) -> Result<()> {
+        if !change.is_some_and(|change| change.update.is_none())
+            && self
+                .release_queue
+                .as_ref()
+                .and_then(|(queue, _)| queue.future_deal(player.staff_id))
+                .is_some_and(|deal| {
+                    Self::scheduled_transfer_kind(player, deal) == TransferKind::PreContract
+                })
+            && Date::decode(terms[33..41].try_into().unwrap())
+                != player
+                    .contracts
+                    .primary
+                    .and_then(|contract| contract.ends_on)
+        {
+            return Err(invalid(
+                "Cancele o pré-contrato antes de alterar o vencimento do vínculo atual.",
+            )
+            .at("contract-ends_on"));
+        }
+        Ok(())
+    }
+
+    pub fn can_cancel_scheduled_transfer(&self, player: &Player) -> bool {
+        self.scheduled_transfer_links(player).is_some()
+    }
+
+    pub fn can_edit_scheduled_transfer(&self, player: &Player) -> bool {
+        self.current_date.is_some()
+            && self
+                .scheduled_transfer_links(player)
+                .is_some_and(|links| links.editable())
+    }
+
+    pub fn pending_scheduled_transfer(
+        &self,
+        player: &Player,
+    ) -> Option<Option<FutureTransfer<'_>>> {
+        let change = self.scheduled_transfer_edits.get(&player.id)?;
+        Some(
+            change
+                .update
+                .as_ref()
+                .and_then(|deal| self.planned_transfer_details(deal)),
+        )
+    }
+
+    fn prepare_scheduled_transfer(
+        &self,
+        player: &Player,
+        request: ScheduledTransferRequest<'_>,
+    ) -> Result<Option<ExistingTransferChange>> {
+        if matches!(request, ScheduledTransferRequest::Keep) {
+            return Ok(None);
+        }
+        let links = self.scheduled_transfer_links(player).ok_or_else(|| {
+            invalid("Os vínculos deste acordo não permitem alterações.").at("transfer-fields")
+        })?;
+        let original = links.deal;
+        let terms = links.terms;
+        let kind = Self::scheduled_transfer_kind(player, original);
+        let update = match request {
+            ScheduledTransferRequest::Keep => unreachable!(),
+            ScheduledTransferRequest::Cancel => None,
+            ScheduledTransferRequest::Update(input) => {
+                if !links.editable() || self.current_date.is_none() {
+                    return Err(invalid(
+                        "Os termos deste acordo estão disponíveis apenas para consulta.",
+                    )
+                    .at("transfer-fields"));
+                }
+                let today = self.current_date.unwrap();
+                let date = Date::parse(input.date).map_err(|_| {
+                    invalid("Informe uma data válida para a transferência.").at("transfer-date")
+                })?;
+                if kind != TransferKind::Transfer
+                    && (date != original.date || input.fee != original.fee)
+                {
+                    return Err(invalid(
+                        "A data e a taxa deste acordo são definidas pelo tipo de contratação.",
+                    )
+                    .at("transfer-date"));
+                }
+                let end = Date::parse(input.contract_end).map_err(|_| {
+                    invalid("Informe uma data válida para o término do novo contrato.")
+                        .at("transfer-end")
+                })?;
+                let (exchange, exchange_changed) = if let Some((participant, accepted)) =
+                    links.exchange
+                {
+                    if input.club_id != original.destination {
+                        return Err(invalid(
+                            "O clube comprador está vinculado ao jogador da troca.",
+                        )
+                        .at("transfer-fields"));
+                    }
+                    if date != original.date
+                        && [player, participant]
+                            .into_iter()
+                            .any(|p| !self.contract_covers_transfer(p, date))
+                    {
+                        return Err(invalid("Os dois jogadores precisam ter vínculo com os clubes atuais na nova data.").at("transfer-date"));
+                    }
+                    let original_wage = accepted.wage.unwrap();
+                    let original_end = accepted.fixed_end.unwrap();
+                    let (wage, end) = match input.exchange {
+                        Some(input) if input.player_id == participant.id => (
+                            input.wage,
+                            Date::parse(input.contract_end).map_err(|_| {
+                                invalid("Informe o término do contrato do jogador da troca.")
+                                    .at("transfer-exchange-end")
+                            })?,
+                        ),
+                        None => (original_wage, original_end),
+                        _ => {
+                            return Err(invalid("O jogador está vinculado à troca já acertada.")
+                                .at("transfer-fields"));
+                        }
+                    };
+                    Self::validate_exchange_terms(wage, end, date, Some(original_wage))?;
+                    (
+                        Some(PlannedTransferContract {
+                            owner: participant.staff_id,
+                            destination: player.contracts.primary.unwrap().club,
+                            wage,
+                            contract_end: end,
+                        }),
+                        (wage, end) != (original_wage, original_end),
+                    )
+                } else {
+                    if input.exchange.is_some() {
+                        return Err(invalid(
+                            "Inclua o jogador da troca ao agendar a transferência.",
+                        )
+                        .at("transfer-fields"));
+                    }
+                    (None, false)
+                };
+                let mut conditions = input.conditions.unwrap_or(original.conditions);
+                if conditions != original.conditions || input.fee != original.fee {
+                    conditions = conditions.validate(input.fee)?;
+                }
+                if input.club_id == original.destination
+                    && input.fee == original.fee
+                    && conditions == original.conditions
+                    && date == original.date
+                    && Some(input.wage) == terms.wage
+                    && Some(end) == terms.fixed_end
+                    && !exchange_changed
+                {
+                    return Ok(None);
+                }
+                if input.club_id != original.destination
+                    && (player.club_id == Some(input.club_id)
+                        || !self.club(input.club_id).is_some_and(|club| club.indexed))
+                {
+                    return Err(
+                        invalid("Escolha um clube de destino diferente do clube atual.")
+                            .at("transfer-club"),
+                    );
+                }
+                if input.fee < 0 && input.fee != original.fee {
+                    return Err(invalid(
+                        "Informe um valor de transferência igual ou superior a zero.",
+                    )
+                    .at("transfer-fee"));
+                }
+                if !(0..=MAX_WAGE).contains(&input.wage) && Some(input.wage) != terms.wage {
+                    return Err(
+                        invalid("O salário informado excede o limite do jogo.").at("transfer-wage")
+                    );
+                }
+                if date != original.date
+                    && !(1..=i32::from(i16::MAX)).contains(&date.days_since(today))
+                {
+                    return Err(invalid(
+                        "Escolha uma data de transferência posterior à data da carreira.",
+                    )
+                    .at("transfer-date"));
+                }
+                if !(1..=i32::from(i16::MAX)).contains(&end.days_since(date)) {
+                    return Err(invalid("O novo contrato deve terminar depois da transferência e dentro de 32.767 dias.").at("transfer-end"));
+                }
+                Some(PlannedTransfer {
+                    kind,
+                    owner: player.staff_id,
+                    destination: input.club_id,
+                    booked_on: today,
+                    date,
+                    fee: input.fee,
+                    conditions,
+                    exchange,
+                    wage: input.wage,
+                    contract_end: end,
+                })
+            }
+        };
+        let contract_link =
+            |person: &Player, destination, terms: AgreedTerms| ExistingContractLink {
+                owner: person.staff_id,
+                destination,
+                position: terms.position,
+                reference: terms.reference,
+                active_link: person
+                    .contracts
+                    .primary
+                    .filter(|contract| contract.scheduled_slot == Some(original.slot))
+                    .map(|contract| contract.offset + SCHEDULED_SLOT_OFFSET),
+            };
+        Ok(Some(ExistingTransferChange {
+            main: contract_link(player, original.destination, terms),
+            exchange: links.exchange.map(|(participant, terms)| {
+                contract_link(participant, player.contracts.primary.unwrap().club, terms)
+            }),
+            slot: original.slot,
+            original_date: original.date,
+            update,
+        }))
+    }
+
+    fn transfer_available(&self, player: &Player) -> bool {
+        matches!(self.release_status_in_source(player), Some((false, _)))
             && player
                 .club_id
                 .and_then(|id| self.club(id))
                 .is_some_and(|club| club.indexed)
-            && self
-                .release_queue
-                .as_ref()
-                .is_some_and(|(queue, _)| !queue.has_existing_offer(player.staff_id))
-            && self
-                .accepted_offers
-                .as_ref()
-                .is_some_and(|offers| !offers.contains(player.staff_id))
+            && self.no_transfer_commitment(player)
+    }
+
+    fn no_transfer_commitment(&self, player: &Player) -> bool {
+        self.release_queue.as_ref().is_some_and(|(queue, _)| {
+            !queue.contains(player.staff_id)
+                && !queue.has_agreed_deal(player.staff_id)
+                && !queue.has_existing_offer(player.staff_id)
+        }) && self
+            .accepted_offers
+            .as_ref()
+            .is_some_and(|offers| !offers.contains(player.staff_id))
+    }
+
+    pub fn can_schedule_transfer(&self, player: &Player) -> bool {
+        self.transfer_available(player) && self.pending_exchange_for(player, None).is_none()
+    }
+
+    pub fn free_signing_date(&self, player: &Player) -> Option<String> {
+        self.free_agent_arrival(player).map(Date::iso)
+    }
+
+    pub fn pre_contract_date(&self, player: &Player) -> Option<String> {
+        if !self.can_schedule_transfer(player) {
+            return None;
+        }
+        self.pre_contract_arrival(player, self.contract_edits.get(&player.id).copied())
+            .map(Date::iso)
+    }
+
+    fn free_agent_arrival(&self, player: &Player) -> Option<Date> {
+        if !player.editable
+            || !player.without_club
+            || !player.no_loan_link
+            || player.contracts.primary.is_some()
+            || player.contracts.current.is_some()
+            || !self.no_transfer_commitment(player)
+        {
+            return None;
+        }
+        self.current_date?.next_day()
+    }
+
+    fn pre_contract_arrival(
+        &self,
+        player: &Player,
+        staged: Option<[u8; TERMS_SIZE]>,
+    ) -> Option<Date> {
+        let primary = player.contracts.primary?;
+        let end = match staged {
+            Some(bytes) if !ContractRecord::terms(bytes).rolling => {
+                Date::decode(bytes[33..41].try_into().unwrap())?
+            }
+            Some(_) => return None,
+            None => primary.ends_on?,
+        };
+        let today = self.current_date?;
+        let date = end.next_day()?;
+        (end > today && date.days_since(today) <= i32::from(i16::MAX)).then_some(date)
+    }
+
+    fn pending_exchange_for(
+        &self,
+        player: &Player,
+        excluding: Option<i32>,
+    ) -> Option<&PlannedTransfer> {
+        self.transfer_edits.iter().find_map(|(&target, deal)| {
+            (Some(target) != excluding
+                && deal
+                    .exchange
+                    .is_some_and(|exchange| exchange.owner == player.staff_id))
+            .then_some(deal)
+        })
+    }
+
+    fn can_exchange_player(&self, player: &Player, target_id: i32, buyer_id: i32) -> bool {
+        player.id != target_id
+            && player.club_id == Some(buyer_id)
+            && self.club(buyer_id).is_some_and(|club| {
+                club.roster
+                    .iter()
+                    .filter(|&&staff| staff == player.staff_id)
+                    .count()
+                    == 1
+            })
+            && self.transfer_available(player)
+            && self.pending_exchange_for(player, Some(target_id)).is_none()
+            && self.pending_linked_destination(player).is_none()
+            && !self.transfer_edits.contains_key(&player.id)
+            && !self.new_loan_edits.contains_key(&player.id)
+            && !self.release_edits.contains_key(&player.id)
+    }
+
+    fn contract_covers_transfer(&self, player: &Player, date: Date) -> bool {
+        player
+            .contracts
+            .primary
+            .and_then(|contract| contract.ends_on)
+            .is_some_and(|end| end > date)
+            && self.contract_edits.get(&player.id).is_none_or(|&bytes| {
+                !ContractRecord::terms(bytes).rolling
+                    && Date::decode(bytes[33..41].try_into().unwrap()).is_some_and(|end| end > date)
+            })
+    }
+
+    fn validate_exchange_terms(
+        wage: i32,
+        end: Date,
+        date: Date,
+        before: Option<i32>,
+    ) -> Result<()> {
+        if !(0..=MAX_WAGE).contains(&wage) && before != Some(wage) {
+            return Err(
+                invalid("Informe um salário semanal válido para o jogador da troca.")
+                    .at("transfer-exchange-wage"),
+            );
+        }
+        if !(1..=i32::from(i16::MAX)).contains(&end.days_since(date)) {
+            return Err(invalid("O novo contrato do jogador da troca deve terminar depois da transferência e dentro de 32.767 dias.").at("transfer-exchange-end"));
+        }
+        Ok(())
+    }
+
+    fn prepare_exchange(
+        &self,
+        target: &Player,
+        buyer_id: i32,
+        date: Date,
+        input: TransferExchangeRequest<'_>,
+    ) -> Result<PlannedTransferContract> {
+        let candidate = self
+            .player(input.player_id)
+            .ok()
+            .filter(|player| self.can_exchange_player(player, target.id, buyer_id))
+            .ok_or_else(|| {
+                invalid("Escolha um jogador disponível do clube comprador.")
+                    .at("transfer-exchange-player")
+            })?;
+        if !self.contract_covers_transfer(candidate, date) {
+            return Err(invalid(
+                "O jogador da troca precisa ter contrato com o comprador na data da transferência.",
+            )
+            .at("transfer-exchange-player"));
+        }
+        let end = Date::parse(input.contract_end).map_err(|_| {
+            invalid("Informe o término do novo contrato do jogador da troca.")
+                .at("transfer-exchange-end")
+        })?;
+        Self::validate_exchange_terms(input.wage, end, date, None)?;
+        Ok(PlannedTransferContract {
+            owner: candidate.staff_id,
+            destination: target.club_id.unwrap(),
+            wage: input.wage,
+            contract_end: end,
+        })
     }
 
     pub fn can_create_loan(&self, player: &Player) -> bool {
@@ -1765,8 +2941,9 @@ impl Session {
         else {
             return Ok(());
         };
-        if rules.restricted_division == Some(destination.division)
-            && origin.division == destination.division
+        let destination_division = self.effective_club_division(destination);
+        if rules.restricted_division == Some(destination_division)
+            && self.effective_club_division(origin) == destination_division
         {
             return Err(invalid(
                 "Esta versão do jogo veta empréstimos entre clubes da primeira divisão inglesa.",
@@ -1833,7 +3010,8 @@ impl Session {
             self.english_loan_count_change(destination, reserved + 1)?;
         }
         if destination.roster.contains(&player.staff_id)
-            || destination.roster.iter().filter(|&&id| id == -1).count() <= reserved
+            || destination.roster.iter().filter(|&&id| id == -1).count()
+                <= reserved + self.linked_roster_reservations(destination.id, player.id)
         {
             return Err(
                 invalid("O elenco de destino está sem vagas para o empréstimo.")
@@ -1876,14 +3054,44 @@ impl Session {
         input: TransferRequest<'_>,
         staged_contract: Option<[u8; TERMS_SIZE]>,
     ) -> Result<PlannedTransfer> {
-        if !self.can_schedule_transfer(player) {
+        let kind = input.kind;
+        if kind != TransferKind::FreeAgent && !self.can_schedule_transfer(player) {
             return Err(invalid(
                 "A transferência está indisponível para este jogador.",
             ));
         }
+        let arrival = match kind {
+            TransferKind::Transfer => None,
+            TransferKind::FreeAgent => Some(self.free_agent_arrival(player).ok_or_else(|| {
+                invalid("A contratação de jogador livre está indisponível nesta ficha.")
+            })?),
+            TransferKind::PreContract => Some(
+                self.pre_contract_arrival(player, staged_contract)
+                    .ok_or_else(|| {
+                        invalid("O pré-contrato exige um contrato atual com vencimento definido.")
+                            .at("transfer-kind")
+                    })?,
+            ),
+        };
+        if arrival.is_some()
+            && (input.fee != 0
+                || input.exchange.is_some()
+                || input
+                    .conditions
+                    .is_some_and(|terms| terms != TransferConditions::default()))
+        {
+            return Err(invalid(
+                "Informe apenas o clube, o salário e o vencimento para este tipo de contratação.",
+            ));
+        }
         let offers = self.accepted_offers.as_ref().unwrap();
-        let others =
-            self.transfer_edits.len() - usize::from(self.transfer_edits.contains_key(&player.id));
+        let others = self
+            .transfer_edits
+            .iter()
+            .filter(|&(&id, _)| id != player.id)
+            .map(|(_, deal)| deal.contract_count())
+            .sum::<usize>()
+            + usize::from(input.exchange.is_some());
         if !offers.has_room(others) {
             return Err(invalid(
                 "O catálogo de ofertas contratuais atingiu o limite do jogo.",
@@ -1910,9 +3118,12 @@ impl Session {
             .at("transfer-wage"));
         }
         let today = self.current_date.unwrap();
-        let date = Date::parse(input.date).map_err(|_| {
-            invalid("Informe uma data válida para a transferência.").at("transfer-date")
-        })?;
+        let date = match arrival {
+            Some(date) => date,
+            None => Date::parse(input.date).map_err(|_| {
+                invalid("Informe uma data válida para a transferência.").at("transfer-date")
+            })?,
+        };
         let contract_end = Date::parse(input.contract_end).map_err(|_| {
             invalid("Informe uma data válida para o término do novo contrato.").at("transfer-end")
         })?;
@@ -1924,8 +3135,9 @@ impl Session {
                     .primary
                     .and_then(|contract| contract.ends_on)
             });
-        if !(1..=i32::from(i16::MAX)).contains(&date.days_since(today))
-            || current_end.is_none_or(|end| date >= end)
+        if kind == TransferKind::Transfer
+            && (!(1..=i32::from(i16::MAX)).contains(&date.days_since(today))
+                || current_end.is_none_or(|end| date >= end))
         {
             return Err(invalid(
                 "A transferência deve ocorrer depois da data da carreira e antes do fim do contrato atual.",
@@ -1939,19 +3151,47 @@ impl Session {
             )
             .at("transfer-end"));
         }
+        let exchange = input
+            .exchange
+            .map(|exchange| self.prepare_exchange(player, input.club_id, date, exchange))
+            .transpose()?;
         Ok(PlannedTransfer {
+            kind,
             owner: player.staff_id,
             destination: input.club_id,
             booked_on: today,
             date,
             fee: input.fee,
+            conditions: input.conditions.unwrap_or_default().validate(input.fee)?,
+            exchange,
             wage: input.wage,
             contract_end,
         })
     }
 
     pub fn stage_player_profile(&mut self, id: i32, input: ProfileEdit<'_>) -> Result<()> {
+        self.stage_profile_with_schedule(id, input, None)
+    }
+
+    pub fn stage_player_profile_with_transfer(
+        &mut self,
+        id: i32,
+        input: ProfileEdit<'_>,
+        scheduled: ScheduledTransferRequest<'_>,
+    ) -> Result<()> {
+        self.stage_profile_with_schedule(id, input, Some(scheduled))
+    }
+
+    fn stage_profile_with_schedule(
+        &mut self,
+        id: i32,
+        mut input: ProfileEdit<'_>,
+        scheduled: Option<ScheduledTransferRequest<'_>>,
+    ) -> Result<()> {
         let player = self.player(id)?;
+        let scheduled = scheduled
+            .map(|request| self.prepare_scheduled_transfer(player, request))
+            .transpose()?;
         let original_international = player.international;
         let current_international = self
             .international_edits
@@ -2028,6 +3268,10 @@ impl Session {
             return Err(invalid("Escolha uma movimentação por jogador.").at("profile-contract"));
         }
         if let Some(compensation) = input.release_compensation {
+            if self.pending_exchange_for(player, None).is_some() {
+                return Err(invalid("Este jogador faz parte de uma troca preparada.")
+                    .at("release-compensation"));
+            }
             if compensation < 0 {
                 return Err(
                     invalid("Informe uma indenização em libras igual ou superior a zero.")
@@ -2045,6 +3289,13 @@ impl Session {
             }
         }
         let original_squad = self.squad_state(player);
+        if let Some(state) = &mut input.squad_state {
+            state.club_team = state.club_team.or_else(|| {
+                self.pending_squad_state(player)
+                    .and_then(|pending| pending.club_team)
+                    .or(original_squad.club_team)
+            });
+        }
         if input.trial_end.is_some() && (input.contract.is_some() || !self.can_edit_trial(player)) {
             return Err(
                 invalid("O período de teste está indisponível para edição.").at("trial-end")
@@ -2083,6 +3334,21 @@ impl Session {
                 .ok_or_else(|| invalid("O contrato de teste está indisponível.").at("trial-end"))?;
             let bytes = record.prepare_trial_end(end, self.current_date)?;
             contract = Some((bytes != record.raw).then_some(bytes));
+        }
+        if let Some(Some(terms)) = contract {
+            let change = scheduled
+                .as_ref()
+                .map(Option::as_ref)
+                .unwrap_or_else(|| self.scheduled_transfer_edits.get(&id));
+            self.validate_pre_contract_expiry(player, terms, change)?;
+        }
+        if let (Some(deal), Some(Some(bytes))) = (self.pending_exchange_for(player, None), contract)
+            && Date::decode(bytes[33..41].try_into().unwrap()).is_none_or(|end| end <= deal.date)
+        {
+            return Err(invalid(
+                "O contrato atual deve continuar válido até a transferência preparada.",
+            )
+            .at("contract-ends_on"));
         }
         let new_loan = input
             .new_loan
@@ -2171,21 +3437,74 @@ impl Session {
             .suspensions
             .map(|changes| Self::prepare_suspensions(player, changes))
             .transpose()?;
+        if let Some(new) = input.new_suspension {
+            if !self.suspension_authorities(player).contains(&new.authority) {
+                return Err(
+                    invalid("Este órgão disciplinar está indisponível para inclusão.")
+                        .at("new-suspension-authority"),
+                );
+            }
+            new.row(self.current_date.unwrap())?;
+            let existing = self.discipline_creation.as_ref().unwrap().0.bans.size / BAN_SIZE as u64;
+            let pending =
+                self.new_suspensions.len() - usize::from(self.new_suspensions.contains_key(&id));
+            if existing + pending as u64 >= i16::MAX as u64 {
+                return Err(invalid("A tabela de suspensões está sem vagas.")
+                    .at("new-suspension-authority"));
+            }
+        }
         if let Some(state) = input.squad_state {
+            let alternate = self.alternate_club_team(player, original_squad.club_team);
             state
-                .validate(original_squad)
+                .validate(original_squad, alternate)
                 .map_err(|error| error.at("profile-squad"))?;
             if state.injury != original_squad.injury {
                 let record = player.fitness.and_then(|record| record.injury);
-                let (Some(record), Some(recovery)) = (record, state.injury) else {
-                    return Err(invalid(
-                        "O save não oferece uma lesão ativa disponível para edição.",
-                    ));
-                };
-                record
-                    .days_bytes(recovery)
-                    .map_err(|error| error.at("injury-full_days"))?;
+                match (record, state.injury) {
+                    (Some(record), Some(recovery)) => {
+                        record
+                            .days_bytes(recovery)
+                            .map_err(|error| error.at("injury-full_days"))?;
+                    }
+                    (Some(_), None) => {}
+                    (None, Some(recovery)) if self.can_add_injury(player) => {
+                        recovery.new_record(self.current_date.unwrap())?;
+                        let pending = self
+                            .squad_edits
+                            .iter()
+                            .filter(|&(&owner, state)| {
+                                owner != id
+                                    && state.injury.is_some()
+                                    && self.players[self.player_lookup[&owner]]
+                                        .fitness
+                                        .is_some_and(|record| record.injury.is_none())
+                            })
+                            .count();
+                        if pending >= self.vacant_injuries.len() {
+                            return Err(invalid("A tabela de lesões está sem vagas.")
+                                .at("injury-full_days"));
+                        }
+                    }
+                    _ => {
+                        return Err(
+                            invalid("A inclusão de lesão está indisponível nesta ficha.")
+                                .at("profile-squad"),
+                        );
+                    }
+                }
             }
+        }
+        if let Some(state) = input
+            .squad_state
+            .or_else(|| self.pending_squad_state(player))
+        {
+            self.validate_club_team_change(
+                player,
+                original_squad.club_team,
+                state.club_team,
+                new_loan.is_some(),
+                transfer.is_some() || input.release_compensation.is_some(),
+            )?;
         }
         let preferences = match input.preferences {
             Some(lists) => Some(
@@ -2219,17 +3538,20 @@ impl Session {
             None => {}
         }
         if let Some(state) = input.squad_state {
-            if state == original_squad {
-                self.squad_edits.remove(&id);
-            } else {
-                self.squad_edits.insert(id, state);
-            }
+            self.set_squad_edit(id, original_squad, state);
         }
         if let Some(edits) = suspensions {
             if edits.is_empty() {
                 self.suspension_edits.remove(&id);
             } else {
                 self.suspension_edits.insert(id, edits);
+            }
+        }
+        if input.suspensions.is_some() || input.new_suspension.is_some() {
+            if let Some(new) = input.new_suspension {
+                self.new_suspensions.insert(id, new);
+            } else {
+                self.new_suspensions.remove(&id);
             }
         }
         match contract {
@@ -2260,6 +3582,13 @@ impl Session {
         } else {
             self.transfer_edits.remove(&id);
         }
+        if let Some(scheduled) = scheduled {
+            if let Some(change) = scheduled {
+                self.scheduled_transfer_edits.insert(id, change);
+            } else {
+                self.scheduled_transfer_edits.remove(&id);
+            }
+        }
         if let Some(loan) = new_loan {
             self.new_loan_edits.insert(id, loan);
         } else {
@@ -2279,10 +3608,12 @@ impl Session {
             .chain(self.preference_edits.keys())
             .chain(self.squad_edits.keys())
             .chain(self.suspension_edits.keys())
+            .chain(self.new_suspensions.keys())
             .chain(self.contract_edits.keys())
             .chain(self.loan_edits.keys())
             .chain(self.release_edits.keys())
             .chain(self.transfer_edits.keys())
+            .chain(self.scheduled_transfer_edits.keys())
             .chain(self.new_loan_edits.keys())
             .chain(self.history_edits.keys())
             .copied()
@@ -2324,6 +3655,7 @@ impl Session {
     }
 
     pub fn discard(&mut self) {
+        self.club_profiles.discard();
         self.edits.clear();
         self.name_edits.clear();
         self.identity_edits.clear();
@@ -2333,17 +3665,129 @@ impl Session {
         self.preference_edits.clear();
         self.squad_edits.clear();
         self.suspension_edits.clear();
+        self.new_suspensions.clear();
         self.contract_edits.clear();
         self.loan_edits.clear();
         self.release_edits.clear();
         self.transfer_edits.clear();
+        self.scheduled_transfer_edits.clear();
         self.new_loan_edits.clear();
         self.history_edits.clear();
+    }
+
+    fn write_new_suspensions(
+        &mut self,
+        output: &mut File,
+        length: u64,
+        edits: &mut Vec<Patch>,
+    ) -> Result<u64> {
+        let (layout, entry) = self.discipline_creation.as_ref().unwrap();
+        let today = self.current_date.unwrap();
+        let bans = layout.bans;
+        let mut count = u16::try_from(bans.size / BAN_SIZE as u64)
+            .map_err(|_| invalid("A tabela de suspensões excede o limite do save."))?;
+        let original_count = count;
+        let mut insertions = BTreeMap::<u64, Vec<u8>>::new();
+        let mut group_counts = BTreeMap::<u64, (u32, u32)>::new();
+        for (&id, &new) in &self.new_suspensions {
+            if count == i16::MAX as u16 {
+                return Err(invalid("A tabela de suspensões está sem vagas."));
+            }
+            let owner = self.player(id)?.staff_id;
+            let link = layout
+                .link(owner, new.authority)
+                .ok_or_else(|| invalid("Vínculo disciplinar indisponível para exportação."))?;
+            match link {
+                SuspensionLink::Existing(offset) => {
+                    edits.push(Patch::bytes(offset, [u8::MAX; 2], count.to_le_bytes()));
+                }
+                SuspensionLink::New { entries, slot } => {
+                    let (_, next) = group_counts.entry(entries.offset - 4).or_insert_with(|| {
+                        let original = (entries.size / DISCIPLINE_ENTRY_SIZE as u64) as u32;
+                        (original, original)
+                    });
+                    let rows = insertions.entry(entries.offset + entries.size).or_default();
+                    if layout.ordinal_is_used(owner, *next) {
+                        let mut unused = [0; DISCIPLINE_ENTRY_SIZE];
+                        unused[..4].fill(u8::MAX);
+                        unused[6..8].fill(u8::MAX);
+                        while layout.ordinal_is_used(owner, *next) {
+                            rows.extend_from_slice(&unused);
+                            *next += 1;
+                        }
+                    }
+                    let mut member = [0; DISCIPLINE_ENTRY_SIZE];
+                    member[..4].copy_from_slice(&owner.to_le_bytes());
+                    member[6..8].copy_from_slice(&count.to_le_bytes());
+                    rows.extend_from_slice(&member);
+                    let mut link = [new.authority; 5];
+                    link[1..].copy_from_slice(&next.to_le_bytes());
+                    edits.push(Patch::bytes(slot, [u8::MAX; 5], link));
+                    *next += 1;
+                }
+            }
+            insertions
+                .entry(bans.offset + bans.size)
+                .or_default()
+                .extend_from_slice(&new.row(today)?);
+            count += 1;
+        }
+        for (offset, (before, after)) in group_counts {
+            edits.push(Patch::number(offset, before, after));
+        }
+        edits.push(Patch::bytes(
+            bans.offset - 2,
+            original_count.to_le_bytes(),
+            count.to_le_bytes(),
+        ));
+
+        let block = layout.block;
+        let size = insertions
+            .values()
+            .try_fold(block.size, |size, bytes| {
+                size.checked_add(bytes.len() as u64)
+            })
+            .and_then(|size| u32::try_from(size).ok())
+            .ok_or_else(|| invalid("O bloco disciplinar excede o limite do save."))?;
+        let start = u32::try_from(length)
+            .map_err(|_| invalid("O bloco disciplinar ficaria fora do limite do índice."))?;
+        self.source.seek(SeekFrom::Start(block.offset))?;
+        output.seek(SeekFrom::Start(length))?;
+        let mut position = block.offset;
+        for (&offset, bytes) in &insertions {
+            if io::copy(&mut (&mut self.source).take(offset - position), output)?
+                != offset - position
+            {
+                return Err(invalid("O bloco disciplinar de origem mudou."));
+            }
+            output.write_all(bytes)?;
+            position = offset;
+        }
+        let remainder = block.offset + block.size - position;
+        if io::copy(&mut (&mut self.source).take(remainder), output)? != remainder {
+            return Err(invalid("O bloco disciplinar de origem mudou."));
+        }
+        for edit in edits
+            .iter_mut()
+            .filter(|edit| (block.offset..block.offset + block.size).contains(&edit.offset))
+        {
+            let shift: u64 = insertions
+                .range(..=edit.offset)
+                .map(|(_, bytes)| bytes.len() as u64)
+                .sum();
+            edit.offset = length + (edit.offset - block.offset) + shift;
+        }
+        edits.extend([
+            Patch::number(*entry, block.offset as u32, start),
+            Patch::number(*entry + 4, block.size as u32, size),
+        ]);
+        Ok(length + u64::from(size))
     }
 
     fn build_new_loans(
         &self,
         edits: &mut Vec<Patch>,
+        roster_slots: &mut HashSet<(i32, usize)>,
     ) -> Result<Vec<[u8; crate::contracts::CONTRACT_SIZE]>> {
         if self.new_loan_edits.is_empty() {
             return Ok(Vec::new());
@@ -2351,7 +3795,6 @@ impl Session {
         let offers = self.accepted_offers.as_ref().unwrap();
         let links = self.general_links.unwrap();
         let today = self.current_date.unwrap();
-        let mut reserved = HashSet::new();
         let mut rows = Vec::new();
         for (&id, &loan) in &self.new_loan_edits {
             let player = self.player(id)?;
@@ -2369,7 +3812,7 @@ impl Session {
                 .roster
                 .iter()
                 .enumerate()
-                .find(|&(slot, &owner)| owner == -1 && reserved.insert((destination.id, slot)))
+                .find(|&(slot, &owner)| owner == -1 && roster_slots.insert((destination.id, slot)))
                 .map(|(slot, _)| slot)
                 .ok_or_else(|| invalid("O elenco de destino está sem vagas para o empréstimo."))?;
             let index = offers.loan_index(rows.len())?;
@@ -2413,9 +3856,10 @@ impl Session {
     }
 
     pub fn export(&mut self, destination: &Path) -> Result<()> {
-        if self.changed_players().next().is_none() {
+        if self.changed_players().next().is_none() && !self.club_profiles.has_changes() {
             return Err(invalid("Prepare ao menos uma alteração antes de exportar."));
         }
+        self.validate_completed_clause_edits()?;
         let filename = destination
             .file_name()
             .ok_or_else(|| invalid("Escolha um nome para a cópia."))?;
@@ -2434,6 +3878,40 @@ impl Session {
         let destination = directory.join(filename);
         if destination.symlink_metadata().is_ok() {
             return Err(Error::DestinationExists);
+        }
+        for (&id, change) in &self.scheduled_transfer_edits {
+            if let Some(deal) = change.update
+                && let Some(exchange) = deal.exchange
+                && deal.date != change.original_date
+                && (!self.contract_covers_transfer(self.player(id)?, deal.date)
+                    || !self
+                        .players
+                        .iter()
+                        .find(|player| player.staff_id == exchange.owner)
+                        .is_some_and(|player| self.contract_covers_transfer(player, deal.date)))
+            {
+                return Err(invalid(
+                    "Os contratos atuais dos dois jogadores da troca devem cobrir a nova data da transferência.",
+                ));
+            }
+        }
+        for (&id, deal) in &self.transfer_edits {
+            if deal.kind == TransferKind::PreContract
+                && self
+                    .pre_contract_arrival(self.player(id)?, self.contract_edits.get(&id).copied())
+                    != Some(deal.date)
+            {
+                return Err(invalid(
+                    "O vencimento do contrato atual mudou. Prepare novamente o pré-contrato para atualizar a data de chegada.",
+                ));
+            }
+        }
+        for (&id, &terms) in &self.contract_edits {
+            self.validate_pre_contract_expiry(
+                self.player(id)?,
+                terms,
+                self.scheduled_transfer_edits.get(&id),
+            )?;
         }
         let mut league_totals = BTreeMap::new();
         for (&id, history) in &self.history_edits {
@@ -2460,7 +3938,10 @@ impl Session {
             })
             .collect();
         let call_ups = self.call_up_plan(&self.call_up_edits.clone())?;
+        edits.extend(self.club_profiles.patches());
         edits.extend(call_ups.patches);
+        let mut roster_slots = HashSet::new();
+        self.club_team_patches(&mut edits, &mut roster_slots)?;
         if let Some(history) = &self.history {
             for rows in self.history_edits.values() {
                 for (&id, &stats) in rows.range(..ACTIVE_FIRST) {
@@ -2477,7 +3958,11 @@ impl Session {
                 let Some(&after) = changes.get(&record.id) else {
                     continue;
                 };
-                if record.by_matches {
+                if after == 0 {
+                    edits.extend(record.removable_links.iter().map(|&offset| {
+                        Patch::bytes(offset, record.id.to_le_bytes(), [u8::MAX; 2])
+                    }));
+                } else if record.by_matches {
                     edits.push(Patch::bytes(
                         record.offset,
                         [record.total as u8],
@@ -2529,6 +4014,7 @@ impl Session {
                 ));
             }
         }
+        let mut vacant_injuries = self.vacant_injuries.iter();
         for (&id, &after) in &self.squad_edits {
             let player = self.player(id)?;
             let before = self.squad_state(player);
@@ -2536,7 +4022,49 @@ impl Session {
                 let offset = player.offset + MORALE_OFFSET - PLAYER_ABILITIES_OFFSET as u64;
                 edits.push(Patch::bytes(offset, [before.morale], [after.morale]));
             }
+            if let (Some(before), Some(after)) = (before.asking_price, after.asking_price)
+                && before != after
+            {
+                edits.push(Patch::bytes(
+                    player.staff_offset + ASKING_PRICE_OFFSET as u64,
+                    before.to_le_bytes(),
+                    after.to_le_bytes(),
+                ));
+            }
             if let Some(record) = player.fitness {
+                match (record.injury, after.injury) {
+                    (Some(injury), None) => {
+                        edits.push(Patch::number(
+                            record.offset + INJURY_LINK_OFFSET,
+                            record.injury_index as u32,
+                            u32::MAX,
+                        ));
+                        edits.push(Patch::bytes(
+                            injury.offset,
+                            [injury.recovery.kind],
+                            [u8::MAX],
+                        ));
+                    }
+                    (None, Some(recovery)) => {
+                        let slot = vacant_injuries
+                            .next()
+                            .ok_or_else(|| invalid("A tabela de lesões está sem vagas."))?;
+                        let today = self
+                            .current_date
+                            .ok_or_else(|| invalid("Data da carreira indisponível."))?;
+                        edits.push(Patch::number(
+                            record.offset + INJURY_LINK_OFFSET,
+                            u32::MAX,
+                            slot.index as u32,
+                        ));
+                        edits.push(Patch::bytes(
+                            slot.offset,
+                            slot.bytes,
+                            recovery.new_record(today)?,
+                        ));
+                    }
+                    _ => {}
+                }
                 if let (Some(injury), Some(recovery)) = (record.injury, after.injury)
                     && recovery != injury.recovery
                 {
@@ -2720,6 +4248,12 @@ impl Session {
             }
         }
         let mut length = self.length;
+        length = self
+            .club_profiles
+            .write_club_honours(&mut output, length, &mut edits)?;
+        if !self.new_suspensions.is_empty() {
+            length = self.write_new_suspensions(&mut output, length, &mut edits)?;
+        }
         if let Some(teams) = &self.national_teams {
             length = teams.write_club_counts(
                 &mut self.source,
@@ -2754,11 +4288,19 @@ impl Session {
                 &mut edits,
             )?;
         }
-        let loans = self.build_new_loans(&mut edits)?;
+        let loans = self.build_new_loans(&mut edits, &mut roster_slots)?;
         let mut deals: Vec<_> = self.transfer_edits.values().copied().collect();
         deals.sort_unstable_by_key(|deal| deal.owner);
+        let existing: Vec<_> = self.scheduled_transfer_edits.values().copied().collect();
+        for change in existing.iter().filter(|change| change.update.is_none()) {
+            for (link, _) in change.contracts() {
+                if let Some(position) = link.active_link {
+                    edits.push(Patch::number(position, change.slot, u32::MAX));
+                }
+            }
+        }
         let mut club_info_position = None;
-        if !self.release_edits.is_empty() || !deals.is_empty() {
+        if !self.release_edits.is_empty() || !deals.is_empty() || !existing.is_empty() {
             let releases = self
                 .release_edits
                 .iter()
@@ -2773,6 +4315,7 @@ impl Session {
                 TransferBatch {
                     deals: &deals,
                     releases: &releases,
+                    existing: &existing,
                 },
             )?;
             club_info_position = Some(position);
@@ -2790,7 +4333,14 @@ impl Session {
             ]);
             length = block.offset + block.size;
         }
-        if !deals.is_empty() || !loans.is_empty() {
+        if let Some((queue, _)) = &self.release_queue {
+            self.club_profiles.transfer_finance_patches(
+                queue.club_info_position,
+                club_info_position.unwrap_or(queue.club_info_position),
+                &mut edits,
+            )?;
+        }
+        if !deals.is_empty() || !loans.is_empty() || !existing.is_empty() {
             let (queue, _) = self.release_queue.as_ref().unwrap();
             let position = club_info_position.unwrap_or(queue.club_info_position);
             let mut counts = BTreeMap::new();
@@ -2810,9 +4360,12 @@ impl Session {
                 &mut self.source,
                 &mut output,
                 length,
-                queue.first_new_slot(),
-                &deals,
-                &loans,
+                ContractExpansion {
+                    first_slot: queue.first_new_slot(),
+                    deals: &deals,
+                    loans: &loans,
+                    existing: &existing,
+                },
             )?;
             // The relocated active table keeps every original row at its relative offset.
             for edit in &mut edits {
@@ -2859,6 +4412,52 @@ impl Session {
         }
         output.seek(SeekFrom::Start(0))?;
         let index = Index::read(BufReader::new(&mut output), length)?;
+        self.club_profiles
+            .verify_club_honours(&mut output, &index)?;
+        if !self.new_suspensions.is_empty()
+            || self
+                .suspension_edits
+                .values()
+                .any(|changes| changes.values().any(|&value| value == 0))
+        {
+            let mut verification = BufReader::new(output.try_clone()?);
+            let discipline = read_suspensions(
+                &mut verification,
+                index.block("discipline.dat")?,
+                index.block("staff.dat")?.size / STAFF_SIZE as u64,
+            )?;
+            if discipline.creation.is_none() {
+                return Err(invalid(
+                    "O bloco disciplinar exportado ficou irreconhecível.",
+                ));
+            }
+            for (&id, &pending) in &self.new_suspensions {
+                let records = discipline.records.get(&(self.player(id)?.staff_id as u32));
+                if !records.into_iter().flatten().any(|record| {
+                    let suspension = record.view(record.total);
+                    suspension.authorities == [pending.authority]
+                        && suspension.by_matches == pending.by_matches
+                        && suspension.original == pending.total
+                }) {
+                    return Err(invalid(
+                        "A nova suspensão não foi localizada na cópia exportada.",
+                    ));
+                }
+            }
+            for (&id, changes) in &self.suspension_edits {
+                if discipline
+                    .records
+                    .get(&(self.player(id)?.staff_id as u32))
+                    .into_iter()
+                    .flatten()
+                    .any(|record| changes.get(&record.id) == Some(&0))
+                {
+                    return Err(invalid(
+                        "A suspensão removida ainda consta na cópia exportada.",
+                    ));
+                }
+            }
+        }
         if let Some(active) = &self.active_stats {
             active.verify(&mut output, &index, &self.history_edits, &league_totals)?;
         }
@@ -3102,6 +4701,8 @@ fn read_countries(
                 english_work_permits: english_loan_rules && row[118] == 14,
                 eu_nationality: row[127] == 2,
                 swiss_nationality: &row[83..86] == b"SUI",
+                has_reserve_squad: row[83..86].iter().all(u8::is_ascii_uppercase)
+                    && !matches!(&row[83..86], b"GER" | b"ESP" | b"POR"),
             });
         }
         Ok(())
@@ -3257,6 +4858,12 @@ fn matches_query(text: &str, query: &str) -> bool {
     query.split_whitespace().all(|word| text.contains(word))
 }
 
+fn transfer_clause_milestones(appearances: i16) -> impl Iterator<Item = u8> {
+    [1, 10, 20, 30, 40, 50]
+        .into_iter()
+        .filter(move |&games| i16::from(games) > appearances)
+}
+
 fn page<T>(matches: impl Iterator<Item = T>, start: usize, limit: usize) -> Page<T> {
     let mut total = 0;
     let mut items = Vec::new();
@@ -3267,4 +4874,35 @@ fn page<T>(matches: impl Iterator<Item = T>, start: usize, limit: usize) -> Page
         total += 1;
     }
     Page { total, items }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publication_preserves_a_destination_created_during_export() {
+        let directory = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let (temporary, mut output) = Temporary::create(&directory).unwrap();
+        output.write_all(b"validated copy").unwrap();
+        output.sync_all().unwrap();
+        drop(output);
+
+        let (destination, mut other) = Temporary::create(&directory).unwrap();
+        other.write_all(b"another export").unwrap();
+        drop(other);
+
+        let failure = publish(&temporary.0, &destination.0).unwrap_err();
+        assert_eq!(failure.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&destination.0).unwrap(), b"another export");
+        assert_eq!(fs::read(&temporary.0).unwrap(), b"validated copy");
+
+        let abandoned = temporary.0.clone();
+        drop(temporary);
+        assert_eq!(
+            fs::symlink_metadata(abandoned).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(fs::read(&destination.0).unwrap(), b"another export");
+    }
 }

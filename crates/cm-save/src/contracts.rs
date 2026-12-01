@@ -3,11 +3,11 @@ use crate::{
     date::Date,
     i32_at, invalid,
     session::visit_rows,
-    transfers::{PlannedTransfer, copy_bytes},
+    transfers::{ExistingTransferChange, PlannedTransfer, copy_bytes, copy_until},
     u32_at,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs::File,
     io::{BufReader, Read, Seek, SeekFrom, Write},
 };
@@ -20,6 +20,7 @@ pub(crate) const CONTRACT_FLAGS_OFFSET: u64 = 53;
 pub(crate) const SHIRT_OFFSET: u64 = 58;
 pub(crate) const TRANSFER_OFFSET: u64 = 78;
 pub(crate) const ROLE_OFFSET: u64 = 79;
+pub(crate) const SCHEDULED_SLOT_OFFSET: u64 = 74;
 const PART_TIME: u8 = 0x80;
 const CONTRACT_AUXILIARY: u8 = 0x40;
 const CONTRACT_KIND: u8 = 0x3f;
@@ -41,6 +42,9 @@ const NEGOTIATION_VALUE: usize = 93;
 pub(crate) struct AgreedTerms {
     pub wage: Option<i32>,
     pub fixed_end: Option<Date>,
+    pub position: u64,
+    pub native: bool,
+    pub reference: u32,
 }
 
 pub(crate) struct AcceptedOffers {
@@ -48,9 +52,16 @@ pub(crate) struct AcceptedOffers {
     pub entry_offset: u64,
     count_position: u64,
     count: u16,
-    owners: HashSet<i32>,
+    owners: HashMap<i32, usize>,
     agreed_terms: HashMap<(i32, i32, u32), Option<AgreedTerms>>,
     active: Block,
+}
+
+pub(crate) struct ContractExpansion<'a> {
+    pub first_slot: u32,
+    pub deals: &'a [PlannedTransfer],
+    pub loans: &'a [[u8; CONTRACT_SIZE]],
+    pub existing: &'a [ExistingTransferChange],
 }
 
 pub struct NewLoanRequest<'a> {
@@ -95,7 +106,7 @@ impl AcceptedOffers {
             return Ok(None);
         };
         input.seek(SeekFrom::Start(count_position))?;
-        let mut owners = HashSet::new();
+        let mut owners = HashMap::new();
         let mut agreed_terms = HashMap::new();
         let mut counts = [0; 2];
         for (catalog, count) in counts.iter_mut().enumerate() {
@@ -112,12 +123,13 @@ impl AcceptedOffers {
                 return Ok(None);
             }
             let mut row = [0; NEGOTIATION_SIZE];
-            for _ in 0..*count {
+            for index in 0..*count {
                 input.read_exact(&mut row)?;
-                owners.insert(i32_at(&row, 0));
+                *owners.entry(i32_at(&row, 0)).or_default() += 1;
                 if catalog == 0
-                    && let Some((owner, club, slot, terms)) = accepted_terms(&row)
+                    && let Some((owner, club, slot, mut terms)) = accepted_terms(&row)
                 {
+                    terms.position = position + 2 + u64::from(index) * NEGOTIATION_SIZE as u64;
                     agreed_terms
                         .entry((owner, club, slot))
                         .and_modify(|terms| *terms = None)
@@ -140,13 +152,19 @@ impl AcceptedOffers {
     }
 
     pub fn contains(&self, staff: i32) -> bool {
-        self.owners.contains(&staff)
+        self.owners.contains_key(&staff)
     }
 
     pub fn agreed_terms(&self, staff: i32, club: i32, slot: u32) -> Option<AgreedTerms> {
         self.agreed_terms
             .get(&(staff, club, slot))
             .copied()
+            .flatten()
+    }
+
+    pub fn unique_agreed_terms(&self, staff: i32, club: i32, slot: u32) -> Option<AgreedTerms> {
+        (self.owners.get(&staff) == Some(&1))
+            .then(|| self.agreed_terms(staff, club, slot))
             .flatten()
     }
 
@@ -167,19 +185,40 @@ impl AcceptedOffers {
         source: &mut BufReader<File>,
         output: &mut File,
         offset: u64,
-        first_slot: u32,
-        deals: &[PlannedTransfer],
-        loans: &[[u8; CONTRACT_SIZE]],
+        expansion: ContractExpansion<'_>,
     ) -> Result<Block> {
-        let size = self.block.size
-            + deals.len() as u64 * NEGOTIATION_SIZE as u64
-            + loans.len() as u64 * CONTRACT_SIZE as u64;
+        let ContractExpansion {
+            first_slot,
+            deals,
+            loans,
+            existing,
+        } = expansion;
+        let removed = existing
+            .iter()
+            .filter(|change| change.update.is_none())
+            .map(|change| 1 + usize::from(change.exchange.is_some()))
+            .sum::<usize>();
+        let added = deals
+            .iter()
+            .map(PlannedTransfer::contract_count)
+            .sum::<usize>();
+        let size = self
+            .block
+            .size
+            .checked_sub(removed as u64 * NEGOTIATION_SIZE as u64)
+            .and_then(|size| {
+                size.checked_add(
+                    added as u64 * NEGOTIATION_SIZE as u64
+                        + loans.len() as u64 * CONTRACT_SIZE as u64,
+                )
+            })
+            .ok_or_else(|| invalid("Tamanho inválido para o bloco de contratos."))?;
         if offset > u64::from(u32::MAX) || size > u64::from(u32::MAX) {
             return Err(invalid(
                 "O bloco de contratos ficaria fora dos limites do índice.",
             ));
         }
-        let count = usize::from(self.count) + deals.len();
+        let count = usize::from(self.count) - removed + added;
         if count > i16::MAX as usize {
             return Err(invalid(
                 "O catálogo de ofertas contratuais atingiu o limite do jogo.",
@@ -200,24 +239,63 @@ impl AcceptedOffers {
         let position = source.stream_position()?;
         copy_bytes(source, output, self.count_position - position)?;
         output.write_all(&(count as u16).to_le_bytes())?;
-        let existing = u64::from(self.count) * NEGOTIATION_SIZE as u64;
+        let entries_end = self.count_position + 2 + u64::from(self.count) * NEGOTIATION_SIZE as u64;
         source.seek(SeekFrom::Start(self.count_position + 2))?;
-        copy_bytes(source, output, existing)?;
+        let mut by_position: Vec<_> = existing
+            .iter()
+            .flat_map(|change| {
+                change
+                    .contracts()
+                    .map(move |(link, update)| (link, update, change))
+            })
+            .collect();
+        by_position.sort_unstable_by_key(|(link, _, _)| link.position);
+        for &(link, update, change) in &by_position {
+            copy_until(source, output, link.position)?;
+            let mut row = [0; NEGOTIATION_SIZE];
+            source.read_exact(&mut row)?;
+            if !accepted_terms(&row).is_some_and(|(owner, club, slot, terms)| {
+                owner == link.owner
+                    && club == link.destination
+                    && slot == change.slot
+                    && terms.reference == link.reference
+            }) {
+                return Err(invalid("O contrato acertado de origem mudou."));
+            }
+            if let Some(deal) = change.update {
+                let terms = update
+                    .ok_or_else(|| invalid("O acordo atualizado está sem um dos contratos."))?;
+                row[4..8].copy_from_slice(&terms.destination.to_le_bytes());
+                row[12..16].copy_from_slice(&terms.wage.to_le_bytes());
+                if deal.date != change.original_date {
+                    row[37..45].copy_from_slice(&deal.date.encode());
+                }
+                if Date::decode(row[45..53].try_into().unwrap()) != Some(terms.contract_end) {
+                    row[45..53].copy_from_slice(&terms.contract_end.encode());
+                }
+                output.write_all(&row)?;
+            }
+        }
+        copy_until(source, output, entries_end)?;
         let inserted = output.stream_position()?;
         for (index, deal) in deals.iter().enumerate() {
-            output.write_all(&accepted_record(deal, first_slot + index as u32))?;
+            for row in accepted_records(deal, first_slot + index as u32) {
+                output.write_all(&row)?;
+            }
         }
         copy_bytes(
             source,
             output,
-            self.block.offset + self.block.size - self.count_position - 2 - existing,
+            self.block.offset + self.block.size - entries_end,
         )?;
         output.seek(SeekFrom::Start(inserted))?;
         for (index, deal) in deals.iter().enumerate() {
-            let mut row = [0; NEGOTIATION_SIZE];
-            output.read_exact(&mut row)?;
-            if row != accepted_record(deal, first_slot + index as u32) {
-                return Err(invalid("A verificação dos novos contratos falhou."));
+            for expected in accepted_records(deal, first_slot + index as u32) {
+                let mut row = [0; NEGOTIATION_SIZE];
+                output.read_exact(&mut row)?;
+                if row != expected {
+                    return Err(invalid("A verificação dos novos contratos falhou."));
+                }
             }
         }
         output.seek(SeekFrom::Start(inserted_loans))?;
@@ -228,7 +306,31 @@ impl AcceptedOffers {
                 return Err(invalid("A verificação dos novos empréstimos falhou."));
             }
         }
-        Ok(Block { offset, size })
+        let block = Block { offset, size };
+        if !existing.is_empty() {
+            let verified = Self::read(
+                &mut BufReader::new(output.try_clone()?),
+                block,
+                self.entry_offset,
+            )?
+            .ok_or_else(|| invalid("A verificação dos contratos acertados falhou."))?;
+            for (link, update, change) in by_position {
+                let valid = match update {
+                    Some(terms_after) => verified
+                        .unique_agreed_terms(link.owner, terms_after.destination, change.slot)
+                        .is_some_and(|terms| {
+                            terms.reference == link.reference
+                                && terms.wage == Some(terms_after.wage)
+                                && terms.fixed_end == Some(terms_after.contract_end)
+                        }),
+                    None => !verified.contains(link.owner),
+                };
+                if !valid {
+                    return Err(invalid("A verificação dos contratos acertados falhou."));
+                }
+            }
+        }
+        Ok(block)
     }
 }
 
@@ -249,6 +351,24 @@ pub(crate) fn loan_record(owner: i32, today: Date, loan: PlannedLoan) -> [u8; CO
     row[78] = 4;
     row[79] = 10;
     row
+}
+
+fn accepted_records(
+    deal: &PlannedTransfer,
+    slot: u32,
+) -> impl Iterator<Item = [u8; NEGOTIATION_SIZE]> {
+    std::iter::once(accepted_record(deal, slot)).chain(deal.exchange.map(|exchange| {
+        accepted_record(
+            &PlannedTransfer {
+                owner: exchange.owner,
+                destination: exchange.destination,
+                wage: exchange.wage,
+                contract_end: exchange.contract_end,
+                ..*deal
+            },
+            slot,
+        )
+    }))
 }
 
 fn accepted_record(deal: &PlannedTransfer, slot: u32) -> [u8; NEGOTIATION_SIZE] {
@@ -285,11 +405,11 @@ fn accepted_terms(row: &[u8; NEGOTIATION_SIZE]) -> Option<(i32, i32, u32, Agreed
         .flatten();
     // Older editor exports stored this date and both matching integers one byte early.
     let legacy_slot = u32_at(row, NEGOTIATION_SLOT - 1);
-    let slot = if row[96] == 0
+    let legacy = row[96] == 0
         && legacy_slot == u32_at(row, NEGOTIATION_VALUE - 1)
         && row[80..88] == row[37..45]
-        && Date::decode(row[80..88].try_into().unwrap()).is_some()
-    {
+        && Date::decode(row[80..88].try_into().unwrap()).is_some();
+    let slot = if legacy {
         legacy_slot
     } else {
         u32_at(row, NEGOTIATION_SLOT)
@@ -301,6 +421,16 @@ fn accepted_terms(row: &[u8; NEGOTIATION_SIZE]) -> Option<(i32, i32, u32, Agreed
         AgreedTerms {
             wage: (wage >= 0).then_some(wage),
             fixed_end,
+            position: 0,
+            native: !legacy,
+            reference: u32_at(
+                row,
+                if legacy {
+                    NEGOTIATION_VALUE - 1
+                } else {
+                    NEGOTIATION_VALUE
+                },
+            ),
         },
     ))
 }
@@ -343,6 +473,8 @@ pub(crate) struct ContractState {
     pub terms: Option<ContractRecord>,
     pub ends_on: Option<Date>,
     pub flags: u8,
+    pub league_appearances: i16,
+    pub scheduled_slot: Option<u32>,
     pub loan_period: Option<LoanPeriod>,
 }
 
@@ -741,6 +873,8 @@ pub(crate) fn read_contracts(input: &mut BufReader<File>, block: Block) -> Resul
                 terms,
                 ends_on,
                 flags: row[53],
+                league_appearances: i16::from_le_bytes([row[59], row[60]]),
+                scheduled_slot: (row[73] != 0).then(|| u32_at(row, SCHEDULED_SLOT_OFFSET as usize)),
                 loan_period,
             }));
         } else {
@@ -758,11 +892,14 @@ mod tests {
     #[test]
     fn recognizes_the_link_in_current_and_older_agreed_contracts() {
         let deal = PlannedTransfer {
+            kind: Default::default(),
             owner: 12,
             destination: 17,
             booked_on: Date::parse("2002-05-22").unwrap(),
             date: Date::parse("2002-05-23").unwrap(),
             fee: 4_000,
+            conditions: Default::default(),
+            exchange: None,
             wage: 1_500,
             contract_end: Date::parse("2005-06-30").unwrap(),
         };

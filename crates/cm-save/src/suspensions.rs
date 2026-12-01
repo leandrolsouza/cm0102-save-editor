@@ -6,8 +6,8 @@ use std::{
 };
 
 const STAFF_SIZE: usize = 29;
-const ENTRY_SIZE: usize = 14;
-const BAN_SIZE: usize = 20;
+pub(crate) const ENTRY_SIZE: usize = 14;
+pub(crate) const BAN_SIZE: usize = 20;
 const MAX_BODIES: usize = 255;
 
 #[derive(Clone, Debug)]
@@ -19,9 +19,41 @@ pub struct Suspension {
     pub served: u8,
     pub original: u16,
     pub value: u16,
+    pub can_remove: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct NewSuspension {
+    pub authority: u8,
+    pub by_matches: bool,
+    pub total: u16,
+}
+
+impl NewSuspension {
+    pub(crate) fn row(self, date: Date) -> Result<[u8; BAN_SIZE]> {
+        let mut row = [0; BAN_SIZE];
+        let days = if self.by_matches && (1..=127).contains(&self.total) {
+            row[0] = self.total as u8;
+            -1_i16
+        } else if !self.by_matches && (1..=32767).contains(&self.total) {
+            row[0] = u8::MAX;
+            self.total as i16
+        } else {
+            return Err(
+                invalid("Informe de 1 a 127 jogos ou de 1 a 32767 dias de suspensão.")
+                    .at("new-suspension-total"),
+            );
+        };
+        row[2..4].copy_from_slice(&days.to_le_bytes());
+        row[4..12].copy_from_slice(&date.encode());
+        row[12..16].fill(u8::MAX);
+        row[if self.authority == 0 { 15 } else { 14 }] = self.authority;
+        row[16..].copy_from_slice(&[2, 1, 0, 4]);
+        Ok(row)
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct SuspensionRecord {
     pub id: u16,
     pub offset: u64,
@@ -30,10 +62,11 @@ pub(crate) struct SuspensionRecord {
     pub by_matches: bool,
     served: u8,
     pub total: u16,
+    pub removable_links: Vec<u64>,
 }
 
 impl SuspensionRecord {
-    pub fn view(self, value: u16) -> Suspension {
+    pub fn view(&self, value: u16) -> Suspension {
         Suspension {
             id: self.id,
             authorities: self
@@ -46,10 +79,14 @@ impl SuspensionRecord {
             served: self.served,
             original: self.total,
             value,
+            can_remove: !self.removable_links.is_empty(),
         }
     }
 
-    pub fn validate(self, value: u16) -> Result<()> {
+    pub fn validate(&self, value: u16) -> Result<()> {
+        if value == 0 && !self.removable_links.is_empty() {
+            return Ok(());
+        }
         if self.by_matches {
             if !(u16::from(self.served) + 1..=127).contains(&value) {
                 return Err(invalid(format!(
@@ -70,26 +107,91 @@ struct DisciplinedMember {
     id: u32,
     ordinal: u32,
     ban: u16,
+    link_offset: u64,
 }
 
 struct RuleGroup {
     authority: Option<u8>,
     members: Vec<DisciplinedMember>,
+    inactive: Vec<(u32, u32, u64)>,
+    entries: Block,
+    pending: u16,
+}
+
+#[derive(Default)]
+pub(crate) struct Discipline {
+    pub records: HashMap<u32, Vec<SuspensionRecord>>,
+    pub creation: Option<DisciplineCreation>,
+}
+
+pub(crate) struct DisciplineCreation {
+    pub block: Block,
+    pub bans: Block,
+    groups: HashMap<u8, RuleGroup>,
+    rows: Vec<[[u8; 5]; 4]>,
+    held_owners: HashSet<u32>,
+}
+
+pub(crate) enum SuspensionLink {
+    Existing(u64),
+    New { entries: Block, slot: u64 },
+}
+
+impl DisciplineCreation {
+    pub fn link(&self, owner: i32, authority: u8) -> Option<SuspensionLink> {
+        let row = self.rows.get(usize::try_from(owner).ok()?)?;
+        if self.held_owners.contains(&(owner as u32)) {
+            return None;
+        }
+        let group = self.groups.get(&authority)?;
+        if row.iter().any(|slot| slot[0] == authority) {
+            return group.inactive.iter().find_map(|&(id, ordinal, offset)| {
+                (id == owner as u32
+                    && row
+                        .iter()
+                        .any(|slot| slot[0] == authority && i32_at(slot, 1) == ordinal as i32))
+                .then_some(SuspensionLink::Existing(offset))
+            });
+        }
+        let slot = row.iter().position(|slot| *slot == [u8::MAX; 5])?;
+        Some(SuspensionLink::New {
+            entries: group.entries,
+            slot: self.block.offset + owner as u64 * STAFF_SIZE as u64 + slot as u64 * 5,
+        })
+    }
+
+    pub fn authorities(&self, owner: i32) -> Vec<u8> {
+        let mut ids: Vec<_> = self
+            .groups
+            .keys()
+            .copied()
+            .filter(|&id| self.link(owner, id).is_some())
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    pub fn ordinal_is_used(&self, owner: i32, ordinal: u32) -> bool {
+        self.rows[owner as usize]
+            .iter()
+            .any(|slot| slot[0] != u8::MAX && i32_at(slot, 1) == ordinal as i32)
+    }
 }
 
 pub(crate) fn read_suspensions(
     input: &mut BufReader<File>,
     block: Block,
     staff_count: u64,
-) -> Result<HashMap<u32, Vec<SuspensionRecord>>> {
+) -> Result<Discipline> {
     let Some(prefix) = staff_count
         .checked_mul(STAFF_SIZE as u64)
         .filter(|&size| size <= block.size)
     else {
-        return Ok(HashMap::new());
+        return Ok(Discipline::default());
     };
     let mut slots = Slots::new();
     let mut expected = HashMap::<u8, usize>::new();
+    let mut rows = Vec::new();
     visit_rows::<STAFF_SIZE>(
         input,
         Block {
@@ -98,6 +200,7 @@ pub(crate) fn read_suspensions(
         },
         |offset, row| {
             let owner = ((offset - block.offset) / STAFF_SIZE as u64) as u32;
+            rows.push(row[..20].as_chunks::<5>().0.try_into().unwrap());
             for slot in row[..20].as_chunks::<5>().0 {
                 let authority = slot[0];
                 if authority != u8::MAX
@@ -117,8 +220,42 @@ pub(crate) fn read_suspensions(
     let mut cursor = prefix;
     let mut groups = Vec::new();
     for _ in 0..=MAX_BODIES {
-        if let Some(bans) = suspension_table(input, block, cursor)? {
-            return join_suspensions(input, bans, &groups, &slots);
+        if let Some((bans, held)) = suspension_table(input, block, cursor)? {
+            let mut held_owners = HashSet::new();
+            let mut recognized = true;
+            visit_rows::<10>(input, held, |_, row| {
+                let owner = i32_at(row, 0);
+                recognized &= u64::try_from(owner).is_ok_and(|id| id < staff_count);
+                held_owners.insert(owner as u32);
+                Ok(())
+            })?;
+            let can_create =
+                recognized && groups.iter().all(|group: &RuleGroup| group.pending == 0);
+            let Some(records) =
+                join_suspensions(input, bans, &groups, &slots, can_create, &held_owners)?
+            else {
+                return Ok(Discipline::default());
+            };
+            let creation = can_create.then(|| {
+                let mut occurrences = HashMap::<u8, usize>::new();
+                for id in groups.iter().filter_map(|group| group.authority) {
+                    *occurrences.entry(id).or_default() += 1;
+                }
+                DisciplineCreation {
+                    block,
+                    bans,
+                    rows,
+                    held_owners,
+                    groups: groups
+                        .into_iter()
+                        .filter_map(|group| {
+                            let id = group.authority?;
+                            (occurrences[&id] == 1).then_some((id, group))
+                        })
+                        .collect(),
+                }
+            });
+            return Ok(Discipline { records, creation });
         }
         let Some(next) = read_rule_group(input, block, cursor, staff_count, &slots, &expected)?
         else {
@@ -127,7 +264,7 @@ pub(crate) fn read_suspensions(
         cursor = next.0;
         groups.push(next.1);
     }
-    Ok(HashMap::new())
+    Ok(Discipline::default())
 }
 
 fn read_at<const N: usize>(
@@ -151,7 +288,7 @@ fn suspension_table(
     input: &mut BufReader<File>,
     block: Block,
     start: u64,
-) -> Result<Option<Block>> {
+) -> Result<Option<(Block, Block)>> {
     let Some(count) = read_at::<2>(input, block, start)?
         .map(i16::from_le_bytes)
         .filter(|&count| count >= 0)
@@ -171,10 +308,16 @@ fn suspension_table(
         return Ok(None);
     };
     Ok(
-        (held_offset + 2 + u64::from(held) * 10 == block.size).then_some(Block {
-            offset: block.offset + start + 2,
-            size,
-        }),
+        (held_offset + 2 + u64::from(held) * 10 == block.size).then_some((
+            Block {
+                offset: block.offset + start + 2,
+                size,
+            },
+            Block {
+                offset: block.offset + held_offset + 2,
+                size: u64::from(held) * 10,
+            },
+        )),
     )
 }
 
@@ -204,6 +347,7 @@ fn read_rule_group(
     };
     let mut hits = HashMap::<u8, usize>::new();
     let mut members = Vec::new();
+    let mut inactive = Vec::new();
     let mut valid = true;
     visit_rows::<ENTRY_SIZE>(input, entries, |offset, row| {
         let owner = i32_at(row, 0);
@@ -222,7 +366,10 @@ fn read_rule_group(
                 id: owner,
                 ordinal,
                 ban,
+                link_offset: offset + 6,
             });
+        } else if ban == -1 {
+            inactive.push((owner, ordinal, offset + 6));
         }
         Ok(())
     })?;
@@ -231,7 +378,16 @@ fn read_rule_group(
         .filter(|(authority, count)| expected[authority] == *count);
     let first = candidates.next().map(|(authority, _)| authority);
     let authority = first.filter(|_| candidates.next().is_none());
-    Ok(valid.then_some((end, RuleGroup { authority, members })))
+    Ok(valid.then_some((
+        end,
+        RuleGroup {
+            authority,
+            members,
+            inactive,
+            entries,
+            pending,
+        },
+    )))
 }
 
 fn join_suspensions(
@@ -239,14 +395,16 @@ fn join_suspensions(
     table: Block,
     groups: &[RuleGroup],
     slots: &Slots,
-) -> Result<HashMap<u32, Vec<SuspensionRecord>>> {
+    removable: bool,
+    held_owners: &HashSet<u32>,
+) -> Result<Option<HashMap<u32, Vec<SuspensionRecord>>>> {
     let mut found = HashSet::<u8>::new();
     let duplicates: HashSet<_> = groups
         .iter()
         .filter_map(|group| group.authority)
         .filter(|&authority| !found.insert(authority))
         .collect();
-    let mut references = HashMap::<u16, Vec<(u32, Option<u8>)>>::new();
+    let mut references = HashMap::<u16, Vec<(u32, Option<u8>, u64)>>::new();
     for group in groups {
         for member in &group.members {
             let authority = group.authority.filter(|authority| {
@@ -256,12 +414,13 @@ fn join_suspensions(
                         .is_some_and(|ids| ids.contains(authority))
             });
             if u64::from(member.ban) >= table.size / BAN_SIZE as u64 {
-                return Ok(HashMap::new());
+                return Ok(None);
             }
-            references
-                .entry(member.ban)
-                .or_default()
-                .push((member.id, authority));
+            references.entry(member.ban).or_default().push((
+                member.id,
+                authority,
+                member.link_offset,
+            ));
         }
     }
     let mut result = HashMap::<u32, Vec<SuspensionRecord>>::new();
@@ -277,12 +436,12 @@ fn join_suspensions(
             .filter(|&id| id != u8::MAX)
             .collect();
         if assigned.is_empty()
-            || owners.iter().any(|(id, authority)| {
+            || owners.iter().any(|(id, authority, _)| {
                 *id != owner || authority.is_none_or(|rule| !assigned.contains(&rule))
             })
             || assigned
                 .iter()
-                .any(|authority| !owners.contains(&(owner, Some(*authority))))
+                .any(|authority| !owners.iter().any(|&(_, id, _)| id == Some(*authority)))
         {
             return Ok(());
         }
@@ -304,8 +463,13 @@ fn join_suspensions(
             by_matches,
             served,
             total,
+            removable_links: if removable && !held_owners.contains(&owner) {
+                owners.iter().map(|entry| entry.2).collect()
+            } else {
+                Vec::new()
+            },
         });
         Ok(())
     })?;
-    Ok(result)
+    Ok(Some(result))
 }

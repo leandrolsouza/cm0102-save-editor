@@ -1,8 +1,10 @@
 use cm_save::{
-    Abilities, Error, Index, InjuryRecovery, InternationalRecord, NewLoanRequest, PreferenceIds,
-    ProfileEdit, Session, SquadState, TransferRequest,
+    Abilities, Error, Index, InjuryRecovery, InternationalRecord, NewLoanRequest, NewSuspension,
+    PreferenceIds, ProfileEdit, ScheduledTransferRequest, Session, SquadState, TransferConditions,
+    TransferExchangeRequest, TransferKind, TransferRequest,
 };
 use std::{
+    collections::BTreeMap,
     fs,
     io::Cursor,
     path::PathBuf,
@@ -30,10 +32,19 @@ impl Drop for FixtureDir {
         for name in [
             "test.sav",
             "copy.sav",
+            "localized.sav",
+            "malformed.sav",
             "recall.sav",
             "loan.sav",
             "closed-window-source.sav",
             "closed-window-copy.sav",
+            "scheduled-edited.sav",
+            "scheduled-cancelled.sav",
+            "exchange.sav",
+            "exchange-edited.sav",
+            "exchange-cancelled.sav",
+            "signings-source.sav",
+            "signings.sav",
             "international-source.sav",
             "international-copy.sav",
             "foreign-loan.sav",
@@ -67,6 +78,1751 @@ fn fixture() -> Vec<u8> {
 }
 
 #[test]
+fn swaps_staff_roles_and_rejects_members_in_multiple_slots() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let mut clubs = [0; 581 * 2];
+    let (club, partner) = clubs.split_at_mut(581);
+    put_text(club, 4, b"FC Bayern M\xfcnchen");
+    put32(club, 83, 74);
+    club[580] = 1;
+    put_text(partner, 4, b"FC Bayern M\xfcnchen Amateure");
+    put32(partner, 0, 1);
+    put32(partner, 83, 74);
+    partner[580] = 1;
+    for slot in (191..=211).step_by(4).chain((415..=471).step_by(4)) {
+        put32(partner, slot, -1);
+    }
+    put32(partner, 435, 2);
+    put32(partner, 439, 6);
+    put32(partner, 463, 5);
+    let mut general = [0; 2024];
+    put_text(&mut general, 2004, b"3.9.68");
+    for slot in (191..=211).step_by(4).chain((415..=471).step_by(4)) {
+        put32(club, slot, -1);
+    }
+    for (slot, staff) in [(211, 0), (415, 1), (435, 2), (463, 3), (439, 4), (467, 4)] {
+        put32(club, slot, staff);
+    }
+    let mut staff = [0; 110 * 7];
+    let mut names = [0; 60 * 6];
+    let mut contracts = [0; 8 + 80 * 6];
+    put32(&mut contracts, 4, 6);
+    for (id, (job, name)) in [
+        (6, "Assistant"),
+        (8, "Coach"),
+        (9, "Scout"),
+        (10, "Physio"),
+        (9, "Duplicate"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let person = &mut staff[110 * id..][..110];
+        put32(person, 0, id as i32);
+        put32(person, 4, id as i32);
+        put32(person, 8, -1);
+        put32(person, 12, -1);
+        person[61] = job;
+        put32(person, 97, -1);
+        put_text(&mut names, 60 * id, name.as_bytes());
+
+        let contract = &mut contracts[8 + 80 * id..][..80];
+        put32(contract, 0, id as i32);
+        put32(contract, 12, 1_500);
+        contract[28] = 1;
+        put32(contract, 37, (2001 << 16) | 181);
+        put32(contract, 45, (2003 << 16) | 181);
+        contract[53] = 2;
+        put32(contract, 74, -1);
+    }
+    let player_staff = &mut staff[110 * 5..];
+    put32(player_staff, 0, 5);
+    put32(player_staff, 8, -1);
+    put32(player_staff, 12, -1);
+    let partner_scout = &mut staff[110 * 6..];
+    put32(partner_scout, 0, 6);
+    put32(partner_scout, 4, 5);
+    put32(partner_scout, 8, -1);
+    put32(partner_scout, 12, -1);
+    put32(partner_scout, 57, 1);
+    partner_scout[61] = 9;
+    put32(partner_scout, 97, -1);
+    put_text(&mut names, 60 * 5, b"Partner Scout");
+    let (local_contracts, partner_contract) = contracts.split_at_mut(8 + 80 * 5);
+    partner_contract.copy_from_slice(&local_contracts[8..88]);
+    put32(partner_contract, 0, 6);
+    put32(partner_contract, 4, 1);
+    let original = container(&[
+        ("club.dat", &clubs),
+        ("general.dat", &general),
+        ("staff.dat", &staff),
+        ("player.dat", &[0; 70]),
+        ("first_names.dat", &names),
+        ("second_names.dat", &[]),
+        ("common_names.dat", &[]),
+        ("contract.dat", &contracts),
+    ]);
+    fs::write(&source, &original).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    let options = save.club_profile(0).unwrap().staff_role_options;
+    assert_eq!(
+        options.iter().map(|option| option.id).collect::<Vec<_>>(),
+        [1, 3]
+    );
+    assert!(save.stage_club_staff_role_swap(0, 4).is_err());
+    assert!(save.stage_club_staff_role_swap(0, 2).is_err());
+    let vacancies = save.club_profile(0).unwrap().staff_role_vacancies;
+    assert!(vacancies.iter().any(|vacancy| vacancy.id == 9));
+    assert!(vacancies.iter().all(|vacancy| vacancy.id != 10));
+    assert!(save.stage_club_staff_role_move(0, 1, 10).is_err());
+    assert!(save.club_changes().is_empty());
+    save.stage_club_staff_role_move(0, 1, 9).unwrap();
+    assert_eq!(save.club_changes()[0].label, "Mudança de cargo");
+    save.undo_club_field(0, "staff_role_swap", None).unwrap();
+    save.stage_club_staff_role_swap(0, 1).unwrap();
+    let change = save.club_changes().pop().unwrap();
+    assert_eq!(
+        change.after,
+        "Auxiliar técnico · Coach\nPreparador físico · Assistant"
+    );
+    save.undo_club_field(0, "staff_role_swap", None).unwrap();
+    assert!(save.club_changes().is_empty());
+    assert!(save.stage_club_staff_role_exchange(0, 1, 1).is_err());
+    assert!(save.stage_club_staff_role_exchange(0, 1, 4).is_err());
+    save.stage_club_staff_role_exchange(0, 1, 3).unwrap();
+    let change = save.club_changes().pop().unwrap();
+    assert_eq!(
+        change.after,
+        "Preparador físico · Physio\nFisioterapeuta · Coach"
+    );
+    save.export(&copy).unwrap();
+    let index = Index::open(&copy).unwrap();
+    let club_offset = index.block("club.dat").unwrap().offset as usize;
+    let staff_offset = index.block("staff.dat").unwrap().offset as usize;
+    assert_eq!(fs::read(&source).unwrap(), original);
+    let mut expected = original.clone();
+    put32(&mut expected, club_offset + 415, 3);
+    put32(&mut expected, club_offset + 463, 1);
+    expected[staff_offset + 110 + 61] = 10;
+    expected[staff_offset + 330 + 61] = 8;
+    assert_eq!(fs::read(copy).unwrap(), expected);
+
+    let linked_dir = FixtureDir::new();
+    let linked_source = linked_dir.0.join("test.sav");
+    let mut linked_bytes = original.clone();
+    put32(&mut linked_bytes, club_offset + 581 + 463, -1);
+    fs::write(&linked_source, &linked_bytes).unwrap();
+    let mut save = Session::open(&linked_source).unwrap();
+    save.stage_club_staff_role_move(1, 6, 10).unwrap();
+    assert!(save.stage_club_staff_role_move(0, 1, 10).is_err());
+    save.stage_club_staff_role_move(0, 1, 9).unwrap();
+    save.undo_club_field(1, "staff_role_swap", None).unwrap();
+    assert_eq!(save.club_changes().len(), 1);
+    save.undo_club_field(0, "staff_role_swap", None).unwrap();
+    save.stage_club_staff_role_move(0, 1, 10).unwrap();
+    assert!(save.stage_club_staff_role_move(1, 6, 10).is_err());
+
+    let standalone_dir = FixtureDir::new();
+    let standalone = standalone_dir.0.join("test.sav");
+    let moved = standalone_dir.0.join("copy.sav");
+    let mut standalone_bytes = original;
+    standalone_bytes[club_offset + 580] = 0;
+    fs::write(&standalone, &standalone_bytes).unwrap();
+    let mut save = Session::open(&standalone).unwrap();
+    assert!(save.stage_club_staff_role_move(0, 1, 6).is_err());
+    assert!(save.stage_club_staff_role_move(0, 1, 8).is_err());
+    save.stage_club_staff_role_move(0, 1, 10).unwrap();
+    let change = save.club_changes().pop().unwrap();
+    assert_eq!(
+        change.after,
+        "Preparador físico · Vaga livre\nFisioterapeuta · Coach"
+    );
+    assert_eq!(
+        save.club_profile(0)
+            .unwrap()
+            .staff
+            .iter()
+            .find(|row| row.id == 1)
+            .unwrap()
+            .role,
+        "Fisioterapeuta"
+    );
+    save.undo_club_field(0, "staff_role_swap", None).unwrap();
+    assert!(save.club_changes().is_empty());
+    save.stage_club_staff_role_move(0, 1, 10).unwrap();
+    save.export(&moved).unwrap();
+    assert_eq!(fs::read(&standalone).unwrap(), standalone_bytes);
+    put32(&mut standalone_bytes, club_offset + 415, -1);
+    put32(&mut standalone_bytes, club_offset + 471, 1);
+    standalone_bytes[staff_offset + 110 + 61] = 10;
+    assert_eq!(fs::read(moved).unwrap(), standalone_bytes);
+}
+
+#[test]
+fn swaps_chairman_with_a_director_and_preserves_the_director_job_code() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let mut club = [0; 581];
+    put_text(&mut club, 4, b"Clube A");
+    for slot in (191..=211).step_by(4).chain((415..=471).step_by(4)) {
+        put32(&mut club, slot, -1);
+    }
+    for (slot, id) in [(191, 0), (195, 1), (199, 2), (203, 2)] {
+        put32(&mut club, slot, id);
+    }
+    let mut general = [0; 2024];
+    put_text(&mut general, 2004, b"3.9.68");
+    let mut names = [0; 60 * 3];
+    let mut staff = [0; 110 * 4];
+    for (id, (name, job)) in [("Chair", 1), ("Director", 4), ("Duplicate", 2)]
+        .into_iter()
+        .enumerate()
+    {
+        put_text(&mut names, id * 60, name.as_bytes());
+        let row = &mut staff[id * 110..][..110];
+        put32(row, 0, id as i32);
+        put32(row, 4, id as i32);
+        put32(row, 8, -1);
+        put32(row, 12, -1);
+        row[61] = job;
+        put32(row, 97, -1);
+    }
+    let player = &mut staff[110 * 3..];
+    put32(player, 0, 3);
+    put32(player, 8, -1);
+    put32(player, 12, -1);
+    let original = container(&[
+        ("club.dat", &club),
+        ("general.dat", &general),
+        ("staff.dat", &staff),
+        ("player.dat", &[0; 70]),
+        ("first_names.dat", &names),
+        ("second_names.dat", &[]),
+        ("common_names.dat", &[]),
+        ("contract.dat", &[0; 8]),
+    ]);
+    fs::write(&source, &original).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    let options = save.club_profile(0).unwrap().chairman_swap_options;
+    assert_eq!(
+        options.iter().map(|option| option.id).collect::<Vec<_>>(),
+        [1]
+    );
+    assert!(save.stage_club_chairman_swap(0, 2).is_err());
+    save.stage_club_chairman_swap(0, 1).unwrap();
+    assert!(save.stage_club_chairman_swap(0, 1).is_err());
+    let change = save.club_changes().pop().unwrap();
+    assert_eq!(change.after, "Presidente · Director\nDiretor · Chair");
+    assert!(
+        save.club_profile(0)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| { field.key == "chairman" && field.display == "Director" })
+    );
+    save.undo_club_field(0, "chairman_swap", None).unwrap();
+    assert!(save.club_changes().is_empty());
+    save.stage_club_chairman_swap(0, 1).unwrap();
+    save.export(&copy).unwrap();
+    assert_eq!(fs::read(source).unwrap(), original);
+    let index = Index::open(&copy).unwrap();
+    let club = index.block("club.dat").unwrap().offset as usize;
+    let staff = index.block("staff.dat").unwrap().offset as usize;
+    let mut expected = original;
+    put32(&mut expected, club + 191, 1);
+    put32(&mut expected, club + 195, 0);
+    expected[staff + 61] = 4;
+    expected[staff + 110 + 61] = 1;
+    assert_eq!(fs::read(copy).unwrap(), expected);
+}
+
+#[test]
+fn protects_executable_club_names_and_resolves_official_linked_teams() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let mut clubs = [0; 4 * 581];
+    put_text(&mut clubs, 4, b"Arsenal");
+    put_text(&mut clubs, 56, b"Arsenal");
+    put32(&mut clubs, 581, 1);
+    put_text(&mut clubs, 581 + 4, b"Fulham");
+    for (id, name) in [
+        (2, b"FC Bayern M\xfcnchen".as_slice()),
+        (3, b"FC Bayern M\xfcnchen Amateure".as_slice()),
+    ] {
+        let club = &mut clubs[id * 581..][..581];
+        put32(club, 0, id as i32);
+        put_text(club, 4, name);
+        put32(club, 83, 74);
+        club[580] = 1;
+    }
+    let mut general = [0; 2024];
+    put_text(&mut general, 2004, b"3.9.68");
+    let mut staff = [0; 110];
+    put32(&mut staff, 8, -1);
+    put32(&mut staff, 12, -1);
+    let mut first_name = [0; 60];
+    put_text(&mut first_name, 0, b"Jogador");
+    let original = container(&[
+        ("club.dat", &clubs),
+        ("general.dat", &general),
+        ("staff.dat", &staff),
+        ("player.dat", &[0; 70]),
+        ("first_names.dat", &first_name),
+        ("second_names.dat", &[]),
+        ("common_names.dat", &[]),
+    ]);
+    fs::write(&source, &original).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    let rename = |field: &str, name: &str| BTreeMap::from([(field.into(), name.into())]);
+    let profile = save.club_profile(0).unwrap();
+    assert!(
+        profile
+            .fields
+            .iter()
+            .any(|field| { field.key == "name" && !field.editable && field.detail.is_some() })
+    );
+    assert!(
+        save.stage_club(0, &rename("name", "Arsenal União"))
+            .is_err()
+    );
+    assert!(save.stage_club(1, &rename("name", "  arsenal ")).is_err());
+    assert!(
+        save.stage_club(1, &rename("name", "VÉLEZ SARSFIELD"))
+            .is_err()
+    );
+    assert!(save.club_changes().is_empty());
+    for (id, partner, relation) in [(2, 3, "Equipe vinculada"), (3, 2, "Clube principal")] {
+        let profile = save.club_profile(id).unwrap();
+        assert!(!profile.linked_team_unresolved);
+        let link = profile.linked_team.unwrap();
+        assert_eq!(link.id, partner);
+        assert_eq!(link.detail.as_deref(), Some(relation));
+    }
+    assert!(
+        save.stage_club(1, &rename("name", "1.FC Köln U23"))
+            .is_err()
+    );
+    save.stage_club(0, &rename("short_name", "Arsenal União"))
+        .unwrap();
+    save.stage_club(1, &rename("name", "Fulham União")).unwrap();
+    save.export(&copy).unwrap();
+    let index = Index::open(&copy).unwrap();
+    let offset = index.block("club.dat").unwrap().offset as usize;
+    let mut expected = original.clone();
+    put_text(&mut expected, offset + 56, b"Arsenal Uni\xe3o");
+    put_text(&mut expected, offset + 581 + 4, b"Fulham Uni\xe3o");
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert_eq!(fs::read(copy).unwrap(), expected);
+
+    let localized_path = dir.0.join("localized.sav");
+    for (id, name) in [
+        (2, b"FC Bayern Munique".as_slice()),
+        (3, b"FC Bayern Munique (A)".as_slice()),
+    ] {
+        let start = offset + id * 581 + 4;
+        expected[start..][..52].fill(0);
+        put_text(&mut expected, start, name);
+    }
+    fs::write(&localized_path, expected).unwrap();
+    let mut localized = Session::open(&localized_path).unwrap();
+    for (id, partner) in [(2, 3), (3, 2)] {
+        assert_eq!(
+            localized.club_profile(id).unwrap().linked_team.unwrap().id,
+            partner
+        );
+    }
+    assert!(localized.stage_club(2, &rename("name", "Bayern")).is_err());
+}
+
+#[test]
+fn reorders_edited_competition_years_and_preserves_record_identity() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let data = fixture();
+    let index = Index::read(Cursor::new(&data), data.len() as u64).unwrap();
+    let mut blocks: Vec<_> = index
+        .blocks()
+        .filter(|(name, _)| !matches!(*name, "club.dat" | "general.dat"))
+        .map(|(name, block)| (name, &data[block.offset as usize..][..block.size as usize]))
+        .collect();
+    let mut clubs = [0; 3 * 581];
+    for (id, name) in [b"Clube A", b"Clube B", b"Clube C"].into_iter().enumerate() {
+        let row = &mut clubs[id * 581..][..581];
+        put32(row, 0, id as i32);
+        put_text(row, 4, name);
+    }
+    let mut competitions = [0; 2 * 107];
+    let mut general = [0; 4000];
+    put32(&mut general, 3944, 2003 << 16);
+    put_text(&mut competitions, 4, b"Liga");
+    put32(&mut competitions, 107, 1);
+    put_text(&mut competitions, 111, b"Copa");
+    let mut history = [255; 3 * 26];
+    for (i, (id, competition, year, places, host)) in [
+        (35, 0, 2002_i16, [0, 1, 2], 1),
+        (47, 0, 2000_i16, [1, 0, -1], 2),
+        (72, 1, 2004_i16, [1, 0, -1], 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let row = &mut history[i * 26..][..26];
+        put32(row, 0, id);
+        put32(row, 4, competition);
+        put_text(row, 8, &year.to_le_bytes());
+        for (place, club) in places.into_iter().enumerate() {
+            put32(row, 10 + 4 * place, club);
+        }
+        put32(row, 22, host);
+    }
+    blocks.extend([
+        ("club.dat", &clubs[..]),
+        ("general.dat", &general),
+        ("club_comp.dat", &competitions),
+        ("club_comp_history.dat", &history),
+    ]);
+    let original = container(&blocks);
+    fs::write(&source, &original).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    assert_eq!(save.club_podium(0, 1).unwrap().year_max, 2003);
+    assert_eq!(
+        save.stage_club_podium(0, 1, 2004, [1, 0, -1])
+            .unwrap_err()
+            .field(),
+        Some("honour-year")
+    );
+    let legacy = save.club_podium(0, 2).unwrap();
+    assert_eq!((legacy.year, legacy.year_max), (2004, 2003));
+    save.stage_club_podium(0, 2, 2004, [0, 1, -1]).unwrap();
+    save.undo_club_podium(2).unwrap();
+    save.stage_club_podium(0, 2, 2003, [1, 0, -1]).unwrap();
+    save.undo_club_podium(2).unwrap();
+    assert!(save.stage_club_podium(2, 1, 2000, [0, 1, 2]).is_err());
+    assert!(save.stage_club_podium(0, 1, 2000, [1, 1, -1]).is_err());
+    assert!(save.stage_club_podium(0, 1, 2002, [0, -1, 2]).is_err());
+    assert!(save.stage_club_podium(0, 1, 2003, [-1; 3]).is_err());
+    assert!(save.club_changes().is_empty());
+    save.stage_club_podium(0, 1, 2003, [2, -1, 0]).unwrap();
+    let changes = save.club_changes();
+    assert_eq!(changes[0].honour_clubs, ["Clube B", "Clube A", "Clube C"]);
+    assert_eq!(save.club_podium(2, 1).unwrap().clubs[0].label, "Clube C");
+    assert_eq!(
+        save.club_honours(1, 0, 10)
+            .unwrap()
+            .items
+            .iter()
+            .find(|row| row.id == 1)
+            .unwrap()
+            .place,
+        None
+    );
+    save.stage_club_podium(0, 0, 2000, [0, 1, 2]).unwrap();
+    assert!(save.undo_club_podium(1).is_err());
+    save.undo_club_podium(0).unwrap();
+    save.export(&copy).unwrap();
+    assert_eq!(fs::read(&source).unwrap(), original);
+
+    let mut expected = original;
+    let saved = Index::open(&copy).unwrap();
+    let offset = saved.block("club_comp_history.dat").unwrap().offset as usize;
+    expected[offset..][..52].copy_from_slice(&[&history[26..52], &history[..26]].concat());
+    put_text(&mut expected, offset + 8, &2003_i16.to_le_bytes());
+    put32(&mut expected, offset + 10, 2);
+    put32(&mut expected, offset + 14, -1);
+    put32(&mut expected, offset + 18, 0);
+    assert_eq!(fs::read(&copy).unwrap(), expected);
+    let reopened = Session::open(&copy).unwrap();
+    assert!(reopened.club_changes().is_empty());
+    let rows = reopened.club_honours(2, 0, 1).unwrap();
+    assert_eq!(rows.total, 2);
+    assert_eq!((rows.items[0].year, rows.items[0].place), (2003, Some(1)));
+}
+
+#[test]
+fn expands_competition_history_and_synchronizes_both_indexes() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let data = fixture();
+    let index = Index::read(Cursor::new(&data), data.len() as u64).unwrap();
+    let mut blocks: Vec<_> = index
+        .blocks()
+        .filter(|(name, _)| !matches!(*name, "club.dat" | "index.dat" | "general.dat"))
+        .map(|(name, block)| (name, &data[block.offset as usize..][..block.size as usize]))
+        .collect();
+    let mut database = [0; 879];
+    put_text(&mut database, 812, b"club_comp_history.dat");
+    put32(&mut database, 867, 1);
+    let mut general = [0; 4000];
+    put_text(&mut general, 2004, b"3.9.68");
+    put32(&mut general, 3944, 2003 << 16);
+    let mut competition = [0; 107];
+    put_text(&mut competition, 4, b"Liga");
+    let mut club = [0; 581];
+    put_text(&mut club, 4, b"Clube A");
+    let mut history = [255; 26];
+    put32(&mut history, 0, 50);
+    put32(&mut history, 4, 0);
+    put_text(&mut history, 8, &2000_i16.to_le_bytes());
+    put32(&mut history, 10, 0);
+    blocks.extend([
+        ("club.dat", &club[..]),
+        ("index.dat", &database[..]),
+        ("general.dat", &general),
+        ("club_comp.dat", &competition),
+        ("club_comp_history.dat", &history),
+    ]);
+    let original = container(&blocks);
+    fs::write(&source, &original).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    assert_eq!(save.club_honour_competitions(0, "liga", 0, 10).total, 1);
+    assert!(save.stage_new_club_podium(0, 0, 2003, [0, -1, -1]).is_err());
+    assert!(save.stage_new_club_podium(0, 0, 2000, [0, -1, -1]).is_err());
+    save.stage_new_club_podium(0, 0, 2001, [0, -1, -1]).unwrap();
+    let change = save.club_changes().pop().unwrap();
+    assert_eq!(change.before, "Sem registro");
+    assert!(save.club_honours(0, 0, 10).unwrap().items[0].pending);
+    let key = change.honour_id.unwrap();
+    assert_eq!(save.club_podium(0, key).unwrap().year_max, 2002);
+    save.stage_club_podium(0, key, 2002, [0, -1, -1]).unwrap();
+    assert_eq!(save.club_podium(0, key).unwrap().year, 2002);
+    save.undo_club_podium(key).unwrap();
+    assert!(save.club_changes().is_empty());
+    save.stage_new_club_podium(0, 0, 2001, [0, -1, -1]).unwrap();
+    save.stage_club_podium(0, 0, 1999, [0, -1, -1]).unwrap();
+    save.export(&copy).unwrap();
+    assert_eq!(fs::read(&source).unwrap(), original);
+
+    let bytes = fs::read(&copy).unwrap();
+    let index = Index::open(&copy).unwrap();
+    let expansion = index.block("club_comp_history.dat").unwrap();
+    assert_eq!(
+        (expansion.offset as usize, expansion.size),
+        (original.len(), 52)
+    );
+    let rows = &bytes[expansion.offset as usize..];
+    assert_eq!(&rows[..4], &51_i32.to_le_bytes());
+    assert_eq!(&rows[8..10], &2001_i16.to_le_bytes());
+    assert_eq!(&rows[26..30], &50_i32.to_le_bytes());
+    assert_eq!(&rows[34..36], &1999_i16.to_le_bytes());
+    let database = index.block("index.dat").unwrap().offset as usize;
+    assert_eq!(&bytes[database + 867..][..4], &2_i32.to_le_bytes());
+    let reopened = Session::open(&copy).unwrap();
+    assert_eq!(reopened.club_honours(0, 0, 10).unwrap().items.len(), 2);
+
+    save.stage_new_club_podium(0, 0, 2001, [0, -1, -1]).unwrap();
+    save.stage_club_podium(0, 0, 1999, [0, -1, -1]).unwrap();
+    save.stage_club_podium_removal(0, 0).unwrap();
+    let removal = save
+        .club_changes()
+        .into_iter()
+        .find(|change| change.field == "podium_removal")
+        .unwrap();
+    assert_eq!(removal.after, "Sem registro");
+    assert_eq!(removal.honour_clubs, ["Clube A"]);
+    assert!(save.club_honours(0, 0, 10).unwrap().items[1].removal_pending);
+    assert!(save.stage_club_podium(0, 0, 1998, [0, -1, -1]).is_err());
+    assert!(save.stage_new_club_podium(0, 0, 1999, [0, -1, -1]).is_err());
+    save.undo_club_podium(0).unwrap();
+    assert_eq!(save.club_podium(0, 0).unwrap().year, 1999);
+    save.stage_club_podium_removal(0, 0).unwrap();
+    let removed = FixtureDir::new();
+    let resized = removed.0.join("copy.sav");
+    save.export(&resized).unwrap();
+    let reopened = Session::open(&resized).unwrap();
+    let page = reopened.club_honours(0, 0, 10).unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].year, 2001);
+
+    let mut save = Session::open(&source).unwrap();
+    save.stage_club_podium_removal(0, 0).unwrap();
+    let empty = FixtureDir::new();
+    let empty_copy = empty.0.join("copy.sav");
+    save.export(&empty_copy).unwrap();
+    assert_eq!(
+        Index::open(&empty_copy)
+            .unwrap()
+            .block("club_comp_history.dat")
+            .unwrap()
+            .size,
+        0
+    );
+    assert_eq!(
+        Session::open(&empty_copy)
+            .unwrap()
+            .club_honours(0, 0, 10)
+            .unwrap()
+            .total,
+        0
+    );
+}
+
+#[test]
+fn exports_club_and_player_together_without_changing_other_records() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let mut clubs = [0; 2 * 581];
+    put_text(&mut clubs, 4, b"Clube A");
+    put_text(&mut clubs, 56, b"A");
+    clubs[55] = 3;
+    clubs[95] = 6;
+    put32(&mut clubs, 96, 2);
+    clubs[100] = 1;
+    clubs[114] = 3;
+    clubs[155..179].fill(255);
+    put32(&mut clubs, 167, 0);
+    clubs[179..191].fill(255);
+    put32(&mut clubs, 581, 1);
+    put_text(&mut clubs, 585, b"Clube B");
+    put32(&mut clubs, 581 + 87, 1);
+    put32(&mut clubs, 581 + 91, -1);
+    put32(&mut clubs, 581 + 96, -1);
+    clubs[581 + 95] = 12;
+    put32(&mut clubs, 581 + 105, 1);
+    clubs[581 + 130] = 255;
+    clubs[581 + 179..581 + 191].fill(255);
+    clubs[580] = 1;
+    clubs[581 + 580] = 1;
+    let mut stadiums = [0; 2 * 78];
+    put_text(&mut stadiums, 4, b"Campo A");
+    put32(&mut stadiums, 60, 900);
+    put32(&mut stadiums, 78, 1);
+    put_text(&mut stadiums, 82, b"Campo B");
+    put32(&mut stadiums, 78 + 60, 1000);
+    put32(&mut stadiums, 78 + 64, 800);
+    put32(&mut stadiums, 78 + 68, -1);
+    put32(&mut stadiums, 78 + 72, 0);
+    stadiums[76] = 1;
+    let mut cities = [0; 2 * 56];
+    put_text(&mut cities, 4, b"S\xe3o Jo\xe3o");
+    put32(&mut cities, 31, -1);
+    put32(&mut cities, 56, 1);
+    put_text(&mut cities, 60, b"Ribeir\xe3o Novo");
+    let mut nation = [0; 290];
+    put_text(&mut nation, 4, b"Brasil");
+    let mut staff = [0; 110];
+    put32(&mut staff, 8, -1);
+    put32(&mut staff, 12, -1);
+    staff[94] = 5;
+    let mut player = [0; 70];
+    player[5] = 110;
+    let mut name = [0; 60];
+    put_text(&mut name, 0, b"Jogador");
+    let mut finances = [0; 2 * 359];
+    for (offset, amount) in [(112, 13_i64), (120, 84), (272, 505), (280, 807)] {
+        put_text(&mut finances, offset, &amount.to_le_bytes());
+    }
+    put_text(&mut finances, 40, &17_i64.to_le_bytes());
+    put32(&mut finances, 16, 40);
+    put32(&mut finances, 20, 60);
+    put32(&mut finances, 24, 100);
+    put32(&mut finances, 160, 171);
+    put32(&mut finances, 328, 84);
+    put32(&mut finances, 228, 23);
+    let mut competition = [0; 3 * 107];
+    put_text(&mut competition, 4, b"Liga");
+    put32(&mut competition, 107, 1);
+    put_text(&mut competition, 107 + 4, b"Liga 2");
+    put32(&mut competition, 214, 2);
+    put_text(&mut competition, 214 + 4, b"Copa");
+    let mut general = [0; 2024];
+    put_text(&mut general, 2004, b"3.9.68");
+    let original = container(&[
+        ("club.dat", &clubs),
+        ("club_comp.dat", &competition),
+        ("general.dat", &general),
+        ("nat_club.dat", &[]),
+        ("finance.dat", &finances),
+        ("stadium.dat", &stadiums),
+        ("city.dat", &cities),
+        ("nation.dat", &nation),
+        ("staff.dat", &staff),
+        ("player.dat", &player),
+        ("first_names.dat", &name),
+        ("second_names.dat", &[]),
+        ("common_names.dat", &[]),
+        ("Opaque.dat", b"preserve all bytes"),
+    ]);
+    fs::write(&source, &original).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    assert_eq!(save.players_in_squad("", Some(0), Some(1), 0, 10).total, 1);
+    assert_eq!(save.players_in_squad("", Some(0), Some(2), 0, 10).total, 0);
+    assert!(save.club_profile(0).unwrap().alternate_ground.is_none());
+    let stage = |save: &mut Session, input: &[(&str, &str)]| {
+        save.stage_club(
+            0,
+            &input
+                .iter()
+                .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+                .collect::<BTreeMap<_, _>>(),
+        )
+    };
+    assert!(stage(&mut save, &[("name", "Nome provisório"), ("rival_1", "0")]).is_err());
+    assert!(save.club_changes().is_empty());
+    assert!(
+        save.club_profile(0)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| field.key == "ground_covered"
+                && !field.editable
+                && field.display == "Indefinido")
+    );
+    assert!(stage(&mut save, &[("ground_covered", "1")]).is_err());
+    assert!(save.club_profile(0).unwrap().linked_team_unresolved);
+    fs::write(dir.0.join("clubs_9cf.cfg"), "0x14;Clube A\n0X18;Clube B\n").unwrap();
+    let links = dir.0.join("main_b_team_links.cfg");
+    fs::write(&links, "0x14;0x18 // par").unwrap();
+    assert_eq!(save.load_club_links(&dir.0).unwrap(), 1);
+    assert_eq!(save.club_profile(0).unwrap().linked_team.unwrap().id, 1);
+    assert_eq!(save.club_profile(1).unwrap().linked_team.unwrap().id, 0);
+    fs::write(&links, "0x14;0x18\n0x18;0x14").unwrap();
+    assert!(save.load_club_links(&dir.0).is_err());
+    assert_eq!(save.club_profile(0).unwrap().linked_team.unwrap().id, 1);
+    assert!(save.club_changes().is_empty());
+    fs::remove_file(dir.0.join("clubs_9cf.cfg")).unwrap();
+    fs::remove_file(links).unwrap();
+    stage(
+        &mut save,
+        &[
+            ("name", "União Atlético"),
+            ("short_name", "União"),
+            ("rival_1", "1"),
+            ("stadium", "1"),
+            ("balance", "-5000"),
+        ],
+    )
+    .unwrap();
+    assert!(stage(&mut save, &[("rival_2", "1")]).is_err());
+    let alternate = save.club_profile(0).unwrap().alternate_ground.unwrap();
+    assert_eq!(alternate.label, "Campo A");
+    assert_eq!(
+        stage(
+            &mut save,
+            &[("capacity", "1300"), ("alternate_seats", "901")],
+        )
+        .unwrap_err()
+        .field(),
+        Some("alternate_seats")
+    );
+    assert!(
+        save.club_changes()
+            .iter()
+            .all(|change| change.ground_id.is_none())
+    );
+    assert_eq!(
+        stage(
+            &mut save,
+            &[("reserve_stadium", "1"), ("alternate_capacity", "950")],
+        )
+        .unwrap_err()
+        .field(),
+        Some("reserve_stadium")
+    );
+    let rival_detail = |save: &mut Session| {
+        save.club_profile(0)
+            .unwrap()
+            .fields
+            .into_iter()
+            .find(|field| field.key == "rival_1")
+            .unwrap()
+            .detail
+            .unwrap()
+    };
+    assert_eq!(
+        rival_detail(&mut save),
+        "Apenas este clube registra a rivalidade."
+    );
+    assert!(
+        save.stage_club_rival_reciprocal(0, "rival_2", 1, true)
+            .is_err()
+    );
+    save.stage_club_rival_reciprocal(0, "rival_1", 1, true)
+        .unwrap();
+    assert_eq!(
+        rival_detail(&mut save),
+        "Os dois clubes registram a rivalidade."
+    );
+    assert!(save.club_changes().iter().any(|change| {
+        change.id == 1 && change.field == "rival_1" && change.after == "Clube A"
+    }));
+    save.undo_club_field(1, "rival_1", None).unwrap();
+    assert_eq!(
+        rival_detail(&mut save),
+        "Apenas este clube registra a rivalidade."
+    );
+    save.stage_club(1, &BTreeMap::from([("rival_3".to_owned(), "0".to_owned())]))
+        .unwrap();
+    save.stage_club_rival_reciprocal(0, "rival_1", 1, false)
+        .unwrap();
+    assert_eq!(
+        rival_detail(&mut save),
+        "Apenas este clube registra a rivalidade."
+    );
+    save.undo_club_field(0, "short_name", None).unwrap();
+    assert!(stage(&mut save, &[("capacity", "600")]).is_err());
+    assert!(stage(&mut save, &[("expansion", "-2")]).is_err());
+    assert!(stage(&mut save, &[("stadium", "0"), ("expansion", "900")]).is_err());
+    stage(&mut save, &[("capacity", "1200"), ("seats", "1100")]).unwrap();
+    assert!(save.undo_club_field(0, "capacity", Some(1)).is_err());
+    save.undo_club_field(0, "seats", Some(1)).unwrap();
+    stage(&mut save, &[("expansion", "900")]).unwrap();
+    save.undo_club_field(0, "expansion", Some(1)).unwrap();
+    assert!(
+        save.club_profile(1)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| field.key == "expansion" && field.value == "-1")
+    );
+    stage(&mut save, &[("expansion", "1500")]).unwrap();
+    let changes = save.club_changes();
+    assert_eq!(changes.len(), 6);
+    assert_eq!(changes.last().unwrap().field, "expansion");
+    assert_eq!(changes.last().unwrap().ground_clubs, ["Clube A", "Clube B"]);
+    assert!(
+        save.club_profile(1)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| field.key == "capacity" && field.value == "1200")
+    );
+    assert!(
+        stage(
+            &mut save,
+            &[
+                ("transfer_income", "4200000000"),
+                ("transfer_income_month", "-1")
+            ],
+        )
+        .is_err()
+    );
+    assert_eq!(save.club_changes().len(), 6);
+    assert_eq!(save.club_cities("ribeirao", 0, 1).items[0].id, 1);
+    let city = save.club_cities("  BRASIL ribeirao  ", 0, 1);
+    assert_eq!(city.total, 1);
+    assert_eq!(city.items[0].detail.as_deref(), Some("Brasil"));
+    assert_eq!(save.club_cities("brasil joao", 0, 1).total, 0);
+    assert!(stage(&mut save, &[("ground_city", "2")]).is_err());
+    stage(&mut save, &[("ground_city", "1")]).unwrap();
+    assert!(stage(&mut save, &[("ground_covered", "255")]).is_err());
+    stage(
+        &mut save,
+        &[("ground_covered", "1"), ("ground_heating", "1")],
+    )
+    .unwrap();
+    assert!(
+        save.club_changes()
+            .iter()
+            .any(|change| change.field == "ground_heating"
+                && change.ground_clubs == ["Clube A", "Clube B"])
+    );
+    save.undo_club_field(1, "ground_heating", Some(1)).unwrap();
+    assert!(
+        save.club_changes()
+            .iter()
+            .all(|change| change.field != "ground_heating")
+    );
+    stage(&mut save, &[("ground_heating", "1")]).unwrap();
+    let change = save
+        .club_changes()
+        .into_iter()
+        .find(|change| change.field == "ground_city")
+        .unwrap();
+    assert_eq!(
+        (change.before.as_str(), change.after.as_str()),
+        ("São João", "Ribeirão Novo")
+    );
+    assert_eq!(change.ground_clubs, ["Clube A", "Clube B"]);
+    assert_eq!(
+        save.club_profile(1)
+            .unwrap()
+            .ground
+            .unwrap()
+            .detail
+            .as_deref(),
+        Some("Ribeirão Novo")
+    );
+    assert_eq!(save.club_stadiums("ribeirao", 0, 10).total, 1);
+    let stadium = save.club_stadiums("novo campo", 0, 1);
+    assert_eq!(stadium.total, 1);
+    assert_eq!(stadium.items[0].id, 1);
+    let next_page = save.club_stadiums("novo campo", 1, 1);
+    assert_eq!(next_page.total, 1);
+    assert!(next_page.items.is_empty());
+    save.undo_club_field(0, "ground_city", Some(1)).unwrap();
+    assert_eq!(save.club_stadiums("ribeirao", 0, 10).total, 0);
+    stage(&mut save, &[("ground_city", "1")]).unwrap();
+    assert!(stage(&mut save, &[("transfer_income", "9223372036854775808")]).is_err());
+    assert!(stage(&mut save, &[("gate_receipts_month", "2147483648")]).is_err());
+    assert!(stage(&mut save, &[("season_ticket_holders", "1201")]).is_err());
+    assert!(
+        stage(
+            &mut save,
+            &[("stadium", "0"), ("season_ticket_holders", "1100")],
+        )
+        .is_err()
+    );
+    assert!(stage(&mut save, &[("wage_ceiling", "-1")]).is_err());
+    assert!(stage(&mut save, &[("top_wage", "-1")]).is_err());
+    assert!(stage(&mut save, &[("top_wage", "2147483647")]).is_err());
+    stage(
+        &mut save,
+        &[("alternate_capacity", "950"), ("alternate_seats", "925")],
+    )
+    .unwrap();
+    assert!(save.undo_club_field(0, "capacity", Some(0)).is_err());
+    save.undo_club_field(0, "seats", Some(0)).unwrap();
+    assert!(save.club_changes().iter().any(|change| {
+        change.field == "capacity"
+            && change.ground_id == Some(0)
+            && change.ground_clubs == ["Clube A", "Clube B"]
+    }));
+    assert!(
+        save.club_profile(1)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| field.key == "alternate_capacity" && field.value == "950")
+    );
+    assert!(stage(&mut save, &[("last_position", "51")]).is_err());
+    assert!(
+        save.stage_club(1, &BTreeMap::from([("last_position".into(), "7".into())]))
+            .is_err()
+    );
+    stage(&mut save, &[("last_position", "7")]).unwrap();
+    assert!(save.club_changes().iter().any(|change| {
+        change.field == "last_position" && change.before == "6" && change.after == "7"
+    }));
+    save.undo_club_field(0, "last_position", None).unwrap();
+    stage(&mut save, &[("last_position", "8")]).unwrap();
+    let profile = save.club_profile(0).unwrap();
+    assert_eq!(
+        profile
+            .last_division_options
+            .iter()
+            .map(|option| option.id)
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    assert!(stage(&mut save, &[("last_division", "2")]).is_err());
+    assert!(stage(&mut save, &[("last_division", "-1")]).is_err());
+    stage(&mut save, &[("last_division", "1")]).unwrap();
+    let change = save
+        .club_changes()
+        .into_iter()
+        .find(|row| row.field == "last_division")
+        .unwrap();
+    assert_eq!(
+        (change.before.as_str(), change.after.as_str()),
+        ("Liga", "Liga 2")
+    );
+    save.undo_club_field(0, "last_division", None).unwrap();
+    assert!(
+        save.club_changes()
+            .iter()
+            .any(|change| change.field == "last_position" && change.after == "8")
+    );
+    stage(&mut save, &[("last_division", "1")]).unwrap();
+    stage(
+        &mut save,
+        &[
+            ("transfer_expenses_month", "15"),
+            ("transfer_income_month", "0"),
+            ("transfer_expenses", "625"),
+            ("transfer_income", "4200000000"),
+            ("transfer_income_last_month", "91"),
+            ("gate_receipts_month", "195"),
+            ("prize_income", "300"),
+            ("dividend_expenses_last_season", "25"),
+            ("season_ticket_holders", "1100"),
+            ("top_wage", "65"),
+            ("wage_ceiling", "145"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        save.undo_club_field(0, "stadium", None)
+            .unwrap_err()
+            .field(),
+        Some("stadium")
+    );
+    let reduce_shared_ground = BTreeMap::from([
+        ("capacity".to_owned(), "1050".to_owned()),
+        ("seats".to_owned(), "1000".to_owned()),
+    ]);
+    let conflict = save.stage_club(1, &reduce_shared_ground).unwrap_err();
+    assert_eq!(conflict.field(), Some("capacity"));
+    assert!(conflict.to_string().contains("Clube A"));
+    assert!(
+        save.club_profile(1)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| { field.key == "seats" && field.value == "800" })
+    );
+    assert_eq!(
+        save.undo_club_field(1, "capacity", Some(1))
+            .unwrap_err()
+            .field(),
+        Some("capacity")
+    );
+    stage(
+        &mut save,
+        &[("capacity", "1050"), ("season_ticket_holders", "1000")],
+    )
+    .unwrap();
+    stage(
+        &mut save,
+        &[("capacity", "1200"), ("season_ticket_holders", "1100")],
+    )
+    .unwrap();
+    save.undo_club_field(0, "transfer_income_month", None)
+        .unwrap();
+    save.undo_club_field(0, "wage_ceiling", None).unwrap();
+    assert!(
+        save.club_changes()
+            .iter()
+            .any(|change| change.field == "top_wage")
+    );
+    save.undo_club_field(0, "top_wage", None).unwrap();
+    stage(&mut save, &[("top_wage", "75")]).unwrap();
+    stage(&mut save, &[("wage_ceiling", "150")]).unwrap();
+    assert!(stage(&mut save, &[("professional_status", "0")]).is_err());
+    assert!(
+        save.stage_club(
+            1,
+            &BTreeMap::from([("professional_status".to_owned(), "1".to_owned())]),
+        )
+        .is_err()
+    );
+    stage(&mut save, &[("professional_status", "3")]).unwrap();
+    save.undo_club_field(0, "professional_status", None)
+        .unwrap();
+    stage(&mut save, &[("professional_status", "2")]).unwrap();
+    assert!(stage(&mut save, &[("public_listing", "255")]).is_err());
+    save.stage_club(
+        1,
+        &BTreeMap::from([("public_listing".to_owned(), "0".to_owned())]),
+    )
+    .unwrap();
+    save.undo_club_field(1, "public_listing", None).unwrap();
+    stage(&mut save, &[("public_listing", "1")]).unwrap();
+    let listing = save
+        .club_changes()
+        .into_iter()
+        .find(|change| change.field == "public_listing")
+        .unwrap();
+    assert_eq!(
+        (listing.before.as_str(), listing.after.as_str()),
+        ("Não", "Sim")
+    );
+    assert!(stage(&mut save, &[("match_day", "2")]).is_err());
+    stage(&mut save, &[("match_day", "255")]).unwrap();
+    save.undo_club_field(0, "match_day", None).unwrap();
+    assert!(
+        save.club_profile(0)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| { field.key == "match_day" && field.display == "Quinta-feira" })
+    );
+    stage(&mut save, &[("match_day", "4")]).unwrap();
+    let change = save
+        .club_changes()
+        .into_iter()
+        .find(|change| change.field == "transfer_income")
+        .unwrap();
+    assert_eq!(
+        (change.before.as_str(), change.after.as_str()),
+        ("807", "4200000000")
+    );
+    assert!(stage(&mut save, &[("favourite_staff_1", "99")]).is_err());
+    assert!(
+        stage(
+            &mut save,
+            &[("favourite_staff_1", "0"), ("favourite_staff_2", "0")],
+        )
+        .is_err()
+    );
+    stage(
+        &mut save,
+        &[("favourite_staff_1", "0"), ("disliked_staff_1", "-1")],
+    )
+    .unwrap();
+    save.undo_club_field(0, "disliked_staff_1", None).unwrap();
+    assert!(save.club_changes().iter().any(|change| {
+        change.field == "favourite_staff_1"
+            && change.before == "Nenhum"
+            && change.after == "Jogador"
+    }));
+    stage(&mut save, &[("disliked_staff_1", "-1")]).unwrap();
+    save.stage(0, Abilities { ca: 111, pa: 155 }).unwrap();
+    save.export(&copy).unwrap();
+    assert!(save.club_changes().is_empty());
+    assert_eq!(fs::read(&source).unwrap(), original);
+
+    let mut reopened = Session::open(&copy).unwrap();
+    let profile = reopened.club_profile(0).unwrap();
+    assert_eq!(profile.name, "União Atlético");
+    assert!(profile.fields.iter().any(|field| {
+        field.key == "secondary_competition" && field.display == "Copa" && !field.editable
+    }));
+    assert!(
+        !reopened
+            .club_profile(1)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| { field.key == "secondary_competition" })
+    );
+    assert_eq!(reopened.player(0).unwrap().abilities.ca, 111);
+    for (key, value) in [
+        ("short_name", "A"),
+        ("professional_status", "Semiprofissional"),
+        ("public_listing", "Sim"),
+        ("match_day", "Sexta-feira"),
+        ("rival_1", "Clube B"),
+        ("favourite_staff_1", "Jogador"),
+        ("disliked_staff_1", "Nenhum"),
+        ("stadium", "Campo B"),
+        ("balance", "-5000"),
+        ("expansion", "1500"),
+        ("ground_covered", "Sim"),
+        ("ground_heating", "Sim"),
+        ("transfer_expenses_month", "15"),
+        ("transfer_income_month", "84"),
+        ("transfer_expenses", "625"),
+        ("transfer_income", "4200000000"),
+        ("transfer_income_last_month", "91"),
+        ("gate_receipts_month", "195"),
+        ("prize_income", "300"),
+        ("dividend_expenses_last_season", "25"),
+        ("top_wage", "75"),
+        ("wage_ceiling", "150"),
+        ("season_ticket_holders", "1100"),
+        ("city", "Ribeirão Novo"),
+        ("last_position", "8"),
+        ("last_division", "Liga 2"),
+    ] {
+        assert!(
+            profile
+                .fields
+                .iter()
+                .any(|field| field.key == key && field.display == value)
+        );
+    }
+
+    let index = Index::open(&source).unwrap();
+    let mut expected = original.clone();
+    let club = index.block("club.dat").unwrap().offset as usize;
+    expected[club + 4..club + 55].fill(0);
+    put_text(&mut expected, club + 4, b"Uni\xe3o Atl\xe9tico");
+    put32(&mut expected, club + 91, 1);
+    expected[club + 95] = 8;
+    expected[club + 100] = 2;
+    expected[club + 114] = 4;
+    expected[club + 130] = 1;
+    put32(&mut expected, club + 105, 1);
+    put32(&mut expected, club + 155, 0);
+    put32(&mut expected, club + 167, -1);
+    put32(&mut expected, club + 179, 1);
+    let finance = index.block("finance.dat").unwrap().offset as usize;
+    put_text(&mut expected, finance, &(-5000_i64).to_le_bytes());
+    for (offset, amount) in [(40, 91_i64), (112, 15), (272, 625), (280, 4_200_000_000)] {
+        put_text(&mut expected, finance + offset, &amount.to_le_bytes());
+    }
+    for (offset, amount) in [
+        (16, 75),
+        (20, 150),
+        (24, 1100),
+        (160, 195),
+        (228, 25),
+        (328, 300),
+    ] {
+        put32(&mut expected, finance + offset, amount);
+    }
+    let stadium = index.block("stadium.dat").unwrap().offset as usize;
+    put32(&mut expected, stadium + 60, 950);
+    put32(&mut expected, stadium + 78 + 60, 1200);
+    put32(&mut expected, stadium + 78 + 68, 1500);
+    put32(&mut expected, stadium + 78 + 56, 1);
+    expected[stadium + 78 + 76..stadium + 78 + 78].copy_from_slice(&[255, 255]);
+    let player = index.block("player.dat").unwrap().offset as usize;
+    put_text(&mut expected, player + 5, &[111, 0, 155, 0]);
+    assert_eq!(fs::read(copy).unwrap(), expected);
+}
+
+#[test]
+fn edits_club_match_records_in_place_and_rejects_shared_rows() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let malformed = dir.0.join("malformed.sav");
+    let mut clubs = [0; 3 * 581];
+    put_text(&mut clubs, 4, b"Clube A");
+    put32(&mut clubs, 581, 1);
+    put_text(&mut clubs, 585, b"Clube B");
+    put32(&mut clubs, 581 + 87, 1);
+    put32(&mut clubs, 1162, 2);
+    put_text(&mut clubs, 1166, b"Clube C");
+    put32(&mut clubs, 1162 + 83, 1);
+    put32(&mut clubs, 1162 + 87, 2);
+    let mut records = [0; 2 * (8 + 907) + 4 + 3 * 106 + 8];
+    for (table, high, low) in [(0, 2500, 1300), (915, 2000, 1500)] {
+        put32(&mut records, table, 50);
+        put32(&mut records, table + 4, 1);
+        records[table + 8] = 3;
+        records[table + 15] = 10;
+        if table == 0 {
+            put_text(&mut records, table + 13, &2001_u16.to_le_bytes());
+            put_text(&mut records, table + 20, &2001_u16.to_le_bytes());
+        }
+        for (field, attendance) in [(14, high), (84, low)] {
+            let offset = table + 8 + field;
+            put32(&mut records, offset, attendance);
+            put_text(&mut records, offset + 4, &[30, 0, 0xd2, 7, 0, 0, 0, 0]);
+            put32(&mut records, offset + 25, 1);
+        }
+        put32(&mut records, table + 8 + 119, 1700);
+        if table == 0 {
+            put_text(&mut records, table + 8 + 123, &2001_u16.to_le_bytes());
+        }
+        let gate = table + 8 + 49;
+        put32(&mut records, gate, 40_000);
+        records.copy_within(table + 8 + 18..table + 8 + 49, gate + 4);
+        let spending = table + 8 + 869;
+        put32(&mut records, spending, 60_000);
+        if table == 0 {
+            put_text(&mut records, spending + 4, &2001_u16.to_le_bytes());
+        }
+        put32(&mut records, spending + 6, -1);
+        for (field, score) in [(125, [4, 1]), (187, [0, 2]), (249, [3, 3])] {
+            let fixture = table + 8 + field;
+            put_text(&mut records, fixture, &[30, 0, 0xd2, 7, 0, 0, 0, 0]);
+            put32(&mut records, fixture + 21, 1);
+            put_text(&mut records, fixture + 25, &score);
+        }
+        for (field, count) in [(280, 4), (320, 6)] {
+            let sequence = table + 8 + field;
+            put32(&mut records, sequence, count);
+            put_text(&mut records, sequence + 4, &[10, 0, 0xd2, 7, 0, 0, 0, 0]);
+            put_text(&mut records, sequence + 12, &[30, 0, 0xd2, 7, 0, 0, 0, 0]);
+        }
+        let scorer = table + 8 + 360;
+        records[scorer] = 7;
+        records[table + 8 + 470] = u8::MAX;
+        put32(&mut records, scorer + 5, -1);
+        put32(&mut records, scorer + 9, -1);
+        put_text(&mut records, scorer + 17, &[4, 0, 0xc6, 7, 0, 0, 0, 0]);
+        put_text(&mut records, scorer + 25, &2002_i16.to_le_bytes());
+        let match_goals = table + 8 + 414;
+        records[match_goals] = 2;
+        records.copy_within(scorer + 1..scorer + 25, match_goals + 1);
+        records.copy_within(table + 8 + 125..table + 8 + 156, match_goals + 25);
+        let discipline = table + 8 + 555;
+        put_text(&mut records, discipline, &[1, 1]);
+        records.copy_within(scorer + 1..scorer + 25, discipline + 2);
+        put_text(&mut records, discipline + 26, &2002_i16.to_le_bytes());
+        let rating = table + 8 + 497;
+        let average = if table == 0 { 8.5_f32 } else { f32::NAN };
+        put_text(&mut records, rating, &average.to_le_bytes());
+        records.copy_within(scorer + 1..scorer + 25, rating + 4);
+        records[rating + 28] = 12;
+        put_text(&mut records, rating + 29, &2002_i16.to_le_bytes());
+        let youngest = table + 8 + 635;
+        records.copy_within(scorer + 17..scorer + 25, youngest);
+        records.copy_within(scorer + 1..scorer + 25, youngest + 8);
+        records.copy_within(table + 8 + 125..table + 8 + 156, youngest + 32);
+        let purchase = table + 8 + 787;
+        put32(&mut records, purchase, 700_000);
+        records.copy_within(scorer + 1..scorer + 25, purchase + 4);
+        put32(&mut records, purchase + 28, 1);
+        put_text(&mut records, purchase + 32, &[20, 0, 0xd2, 7, 0, 0, 0, 0]);
+        records[purchase + 40] = 4;
+        put32(&mut records, table + 8 + 828, -1);
+        let career = table + 8 + 583;
+        put_text(&mut records, career, &733_i16.to_le_bytes());
+        records.copy_within(scorer + 1..scorer + 25, career + 2);
+        put_text(&mut records, table + 8 + 609, &(-1_i16).to_le_bytes());
+    }
+    let links = 1834;
+    put32(&mut records, links - 4, 3);
+    records[links + 17] = 3;
+    put32(&mut records, links + 20, 5102);
+    put32(&mut records, links + 106, -1);
+    put32(&mut records, links + 110, -1);
+    put32(&mut records, links + 212, -1);
+    put32(&mut records, links + 216, -1);
+    put32(&mut records, links + 318, 5);
+    let mut staff = [0; 3 * 110];
+    put32(&mut staff, 8, -1);
+    put32(&mut staff, 12, -1);
+    put_text(&mut staff, 16, &[4, 0, 0xc6, 7, 0, 0, 0, 0]);
+    put32(&mut staff, 110, 1);
+    put32(&mut staff, 110 + 97, -1);
+    put32(&mut staff, 220, 2);
+    put32(&mut staff, 224, 1);
+    put32(&mut staff, 228, -1);
+    put32(&mut staff, 232, -1);
+    put_text(&mut staff, 236, &[8, 0, 0xc7, 7, 0, 0, 0, 0]);
+    put32(&mut staff, 220 + 97, 1);
+    let mut player = [0; 2 * 70];
+    put32(&mut player, 70, 1);
+    let mut name = [0; 2 * 60];
+    put_text(&mut name, 0, b"Jogador");
+    put_text(&mut name, 60, b"\xcdris");
+    let mut general = [0; 3952];
+    put_text(&mut general, 2004, b"3.9.68");
+    put_text(&mut general, 3944, &[39, 0, 0xd2, 7, 0, 0, 0, 0]);
+    let mut competition = [0; 3 * 107];
+    put_text(&mut competition, 4, b"Liga de teste");
+    put32(&mut competition, 107, 1);
+    put_text(&mut competition, 107 + 4, b"Outra divis\xe3o");
+    put32(&mut competition, 214, 2);
+    put_text(&mut competition, 214 + 4, b"Liga estrangeira");
+    put32(&mut competition, 214 + 93, 1);
+    let save_bytes = |records: &[u8]| {
+        container(&[
+            ("club.dat", &clubs),
+            ("nat_club.dat", &[]),
+            ("club_comp.dat", &competition),
+            ("club records.dat", records),
+            ("general.dat", &general),
+            ("staff.dat", &staff),
+            ("player.dat", &player),
+            ("first_names.dat", &name),
+            ("second_names.dat", &[]),
+            ("common_names.dat", &[]),
+        ])
+    };
+    let original = save_bytes(&records);
+    fs::write(&source, &original).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    let fields = save.club_profile(0).unwrap().fields;
+    assert!(fields.iter().any(|field| {
+        field.key == "record_financial_transfer_spent"
+            && field.value == "60000"
+            && field.detail.as_deref() == Some("Temporada de 2001")
+    }));
+    assert!(fields.iter().any(|field| {
+        field.key == "record_player_youngest"
+            && field.display == "Jogador"
+            && field.detail.as_deref() == Some("12 anos · 31/01/2002 · Clube B")
+    }));
+    assert!(
+        fields.iter().any(|field| {
+            field.key == "record_transfer_club_paid" && field.display == "Clube B"
+        })
+    );
+    assert!(fields.iter().any(|field| {
+        field.key == "record_player_rating" && field.value == "8.5" && field.display == "8,5"
+    }));
+    assert!(
+        !fields
+            .iter()
+            .any(|field| field.key == "season_player_rating")
+    );
+    assert!(fields.iter().any(|field| {
+        field.key == "record_player_record_match_goals"
+            && field.value == "2"
+            && field.max == Some(4)
+            && field.detail.as_deref() == Some("31/01/2002 · Clube B")
+    }));
+    assert!(fields.iter().any(|field| {
+        field.key == "record_player_record_career_league_apps" && field.value == "733"
+    }));
+    assert!(fields.iter().any(|field| {
+        field.key == "record_attendance_high"
+            && field.value == "2500"
+            && field.detail.as_deref() == Some("31/01/2002 · Clube B")
+    }));
+    let change = |save: &mut Session, field: &str, value: &str| {
+        save.stage_club(0, &BTreeMap::from([(field.to_owned(), value.to_owned())]))
+    };
+    assert!(fields.iter().any(|field| {
+        field.key == "record_league_place_best"
+            && field.value == "4"
+            && field.detail.as_deref() == Some("Liga de teste · Temporada de 2001")
+    }));
+    assert!(change(&mut save, "record_league_place_best", "12").is_err());
+    let best_competition = "record_league_place_best_competition";
+    assert!(change(&mut save, best_competition, "2").is_err());
+    assert!(change(&mut save, best_competition, "3").is_err());
+    assert!(change(&mut save, "season_league_place_best_competition", "1").is_err());
+    change(&mut save, best_competition, "1").unwrap();
+    change(&mut save, "record_league_place_best", "12").unwrap();
+    assert!(save.undo_club_field(0, best_competition, None).is_err());
+    save.undo_club_field(0, "record_league_place_best", None)
+        .unwrap();
+    save.undo_club_field(0, best_competition, None).unwrap();
+    assert!(change(&mut save, "record_league_place_best_year", "0").is_err());
+    assert!(change(&mut save, "record_league_place_best_year", "2003").is_err());
+    assert!(change(&mut save, "season_league_place_best_year", "2001").is_err());
+    assert!(change(&mut save, "season_league_place_worst", "0").is_err());
+    assert!(change(&mut save, "season_league_place_worst", "257").is_err());
+    change(&mut save, "season_league_place_worst", "13").unwrap();
+    save.undo_club_field(0, "season_league_place_worst", None)
+        .unwrap();
+    assert!(save.club_changes().is_empty());
+    assert!(fields.iter().any(|field| {
+        field.key == "record_attendance_average"
+            && field.detail.as_deref() == Some("Temporada de 2001")
+            && field.editable
+    }));
+    assert!(change(&mut save, "season_attendance_average", "2147483647").is_err());
+    change(&mut save, "season_attendance_average", "1850").unwrap();
+    save.undo_club_field(0, "season_attendance_average", None)
+        .unwrap();
+    assert!(save.club_changes().is_empty());
+    assert!(save.export(&copy).is_err());
+    assert!(!copy.exists());
+    change(&mut save, "record_league_place_best", "5").unwrap();
+    change(&mut save, best_competition, "1").unwrap();
+    change(&mut save, "record_league_place_best_year", "1999").unwrap();
+    change(&mut save, "record_league_place_worst_year", "1998").unwrap();
+    save.undo_club_field(0, "record_league_place_worst_year", None)
+        .unwrap();
+    let profile = save.club_profile(0).unwrap();
+    assert!(profile.fields.iter().any(|field| {
+        field.key == "record_league_place_best"
+            && field.value == "5"
+            && field.detail.as_deref() == Some("Outra divisão · Temporada de 1999")
+    }));
+    assert!(profile.fields.iter().any(|field| {
+        field.key == "record_league_place_worst_year"
+            && field.value == "2001"
+            && field.max == Some(2002)
+    }));
+    change(&mut save, "season_league_place_worst", "13").unwrap();
+    change(&mut save, "season_attendance_average", "1900").unwrap();
+    change(&mut save, "record_attendance_average", "2200").unwrap();
+    assert!(change(&mut save, "record_attendance_average_year", "2003").is_err());
+    assert!(change(&mut save, "record_financial_transfer_received_year", "2000").is_err());
+    assert!(change(&mut save, "season_financial_transfer_spent_year", "2000").is_err());
+    change(&mut save, "record_attendance_average_year", "2000").unwrap();
+    change(&mut save, "record_financial_transfer_spent_year", "1999").unwrap();
+    save.undo_club_field(0, "record_financial_transfer_spent_year", None)
+        .unwrap();
+    change(&mut save, "record_financial_transfer_spent_year", "1998").unwrap();
+    let profile = save.club_profile(0).unwrap();
+    assert!(profile.fields.iter().any(|field| {
+        field.key == "record_attendance_average"
+            && field.value == "2200"
+            && field.detail.as_deref() == Some("Temporada de 2000")
+    }));
+    assert!(change(&mut save, "season_attendance_high", "1499").is_err());
+    assert!(change(&mut save, "record_attendance_low", "-2").is_err());
+    assert!(change(&mut save, "record_score_win", "1-4").is_err());
+    assert!(change(&mut save, "record_score_loss", "2–2").is_err());
+    assert!(change(&mut save, "season_score_league_goals", "128-0").is_err());
+    assert!(change(&mut save, "season_score_league_win", "6-0").is_err());
+    assert!(change(&mut save, "season_score_league_win_date", "2002-02-01").is_err());
+    assert!(change(&mut save, "season_score_league_win_opponent", "2").is_err());
+    for invalid in ["0", "-1", "3"] {
+        assert!(change(&mut save, "record_score_win_opponent", invalid).is_err());
+    }
+    assert!(change(&mut save, "record_score_win_date", "2002-02-29").is_err());
+    assert!(change(&mut save, "record_score_win_date", "2002-02-10").is_err());
+    assert!(change(&mut save, "record_sequence_wins", "0").is_err());
+    assert!(change(&mut save, "record_sequence_wins", "7").is_err());
+    assert!(change(&mut save, "record_sequence_wins_start", "2002-02-01").is_err());
+    assert!(change(&mut save, "record_sequence_wins_end", "2002-02-10").is_err());
+    assert!(change(&mut save, "record_sequence_losses", "4").is_err());
+    assert_eq!(save.club_record_players("iris", 0, 1).items[0].id, 2);
+    assert!(change(&mut save, "record_player_holder_goals", "1").is_err());
+    assert!(change(&mut save, "record_player_record_goals", "128").is_err());
+    assert!(change(&mut save, "season_player_record_match_goals", "5").is_err());
+    assert!(change(&mut save, "record_player_record_match_goals", "0").is_err());
+    assert!(change(&mut save, "record_player_discipline_yellow", "128").is_err());
+    assert!(change(&mut save, "record_player_discipline_red", "-1").is_err());
+    assert!(change(&mut save, "record_player_rating", "10.01").is_err());
+    assert!(change(&mut save, "record_player_rating", "NaN").is_err());
+    assert!(change(&mut save, "record_player_rating_apps", "128").is_err());
+    assert!(change(&mut save, "season_player_holder_rating", "2").is_err());
+    assert!(change(&mut save, "record_transfer_club_paid", "0").is_err());
+    assert!(change(&mut save, "record_transfer_date_paid", "2002-02-12").is_err());
+    assert!(change(&mut save, "record_transfer_fee_received", "100").is_err());
+    assert!(change(&mut save, "record_player_oldest", "2").is_err());
+    assert!(change(&mut save, "record_financial_transfer_received", "20000").is_err());
+    assert!(change(&mut save, "record_financial_gate", "-1").is_err());
+    assert!(change(&mut save, "record_attendance_high_opponent", "0").is_err());
+    assert!(change(&mut save, "record_attendance_low_date", "2002-02-10").is_err());
+    assert!(change(&mut save, "season_financial_gate_opponent", "-1").is_err());
+    assert!(
+        change(
+            &mut save,
+            "record_player_record_career_league_apps",
+            "32768"
+        )
+        .is_err()
+    );
+    assert!(change(&mut save, "record_player_record_career_league_goals", "600").is_err());
+    assert!(change(&mut save, "record_player_record_assists", "5").is_err());
+    change(&mut save, "record_attendance_high", "2600").unwrap();
+    change(&mut save, "record_attendance_high_date", "2002-02-02").unwrap();
+    change(&mut save, "season_attendance_low", "1400").unwrap();
+    save.undo_club_field(0, "season_attendance_low", None)
+        .unwrap();
+    change(&mut save, "season_attendance_low_opponent", "2").unwrap();
+    change(&mut save, "season_attendance_high", "2200").unwrap();
+    change(&mut save, "record_score_win", "5 - 1").unwrap();
+    change(&mut save, "record_score_loss", "1-6").unwrap();
+    change(&mut save, "season_score_league_goals", "4–4").unwrap();
+    save.undo_club_field(0, "record_score_loss", None).unwrap();
+    change(&mut save, "record_score_win_date", "2002-02-01").unwrap();
+    change(&mut save, "season_score_league_goals_date", "2002-01-29").unwrap();
+    save.undo_club_field(0, "season_score_league_goals_date", None)
+        .unwrap();
+    change(&mut save, "season_score_league_goals_date", "2002-02-02").unwrap();
+    change(&mut save, "record_score_win_opponent", "2").unwrap();
+    change(&mut save, "season_score_league_goals_opponent", "2").unwrap();
+    save.undo_club_field(0, "season_score_league_goals_opponent", None)
+        .unwrap();
+    let fields = save.club_profile(0).unwrap().fields;
+    assert!(fields.iter().any(|field| {
+        field.key == "record_score_win"
+            && field.value == "5–1"
+            && field.detail.as_deref() == Some("01/02/2002 · Clube C")
+    }));
+    assert!(fields.iter().any(|field| {
+        field.key == "season_score_league_goals_date"
+            && field.value == "2002-02-02"
+            && field.control == "date"
+    }));
+    change(&mut save, "record_sequence_wins", "5").unwrap();
+    change(&mut save, "record_sequence_wins_start", "2002-01-10").unwrap();
+    change(&mut save, "record_sequence_wins_end", "2002-02-03").unwrap();
+    save.undo_club_field(0, "record_sequence_wins_start", None)
+        .unwrap();
+    change(&mut save, "record_player_holder_goals", "2").unwrap();
+    change(&mut save, "record_player_record_goals", "11").unwrap();
+    change(&mut save, "season_player_holder_goals", "2").unwrap();
+    save.undo_club_field(0, "season_player_holder_goals", None)
+        .unwrap();
+    change(&mut save, "record_player_record_career_league_apps", "812").unwrap();
+    change(&mut save, "record_player_holder_career_league_apps", "2").unwrap();
+    change(&mut save, "season_player_record_match_goals", "3").unwrap();
+    change(&mut save, "season_player_holder_match_goals", "2").unwrap();
+    change(&mut save, "record_player_discipline_yellow", "4").unwrap();
+    change(&mut save, "record_player_discipline_red", "2").unwrap();
+    change(&mut save, "record_player_holder_discipline", "2").unwrap();
+    save.undo_club_field(0, "record_player_discipline_red", None)
+        .unwrap();
+    change(&mut save, "record_player_rating", "9,25").unwrap();
+    change(&mut save, "record_player_rating_apps", "32").unwrap();
+    change(&mut save, "record_player_holder_rating", "2").unwrap();
+    change(&mut save, "record_transfer_fee_paid", "1200000").unwrap();
+    change(&mut save, "record_transfer_holder_paid", "2").unwrap();
+    change(&mut save, "record_transfer_date_paid", "2002-01-22").unwrap();
+    change(&mut save, "record_player_youngest", "2").unwrap();
+    change(&mut save, "record_financial_gate", "50000").unwrap();
+    change(&mut save, "record_financial_gate_opponent", "2").unwrap();
+    change(&mut save, "season_financial_gate_date", "2002-02-03").unwrap();
+    change(&mut save, "season_financial_gate_opponent", "2").unwrap();
+    save.undo_club_field(0, "season_financial_gate_opponent", None)
+        .unwrap();
+    let fields = save.club_profile(0).unwrap().fields;
+    for (key, detail) in [
+        ("record_attendance_high", "02/02/2002 · Clube B"),
+        ("season_attendance_low", "31/01/2002 · Clube C"),
+        ("record_financial_gate", "31/01/2002 · Clube C"),
+        ("season_financial_gate", "03/02/2002 · Clube B"),
+    ] {
+        assert!(
+            fields
+                .iter()
+                .any(|field| field.key == key && field.detail.as_deref() == Some(detail))
+        );
+    }
+    change(&mut save, "season_financial_transfer_spent", "80000").unwrap();
+    let changes = save.club_changes();
+    assert_eq!(changes.len(), 38);
+    assert!(changes.iter().any(|change| {
+        change.field == best_competition
+            && change.before == "Liga de teste"
+            && change.after == "Outra divisão"
+    }));
+    assert!(changes.iter().any(|change| {
+        change.field == "record_league_place_best_year"
+            && change.before == "2001"
+            && change.after == "1999"
+    }));
+    assert!(changes.iter().any(|change| {
+        change.field == "record_score_win" && change.before == "4–1" && change.after == "5–1"
+    }));
+    assert!(changes.iter().any(|change| {
+        change.field == "record_score_win_date"
+            && change.before == "2002-01-31"
+            && change.after == "2002-02-01"
+    }));
+    assert!(changes.iter().any(|change| {
+        change.field == "record_score_win_opponent"
+            && change.before == "Clube B"
+            && change.after == "Clube C"
+    }));
+    assert!(changes.iter().any(|change| {
+        change.field == "record_player_holder_goals"
+            && change.before == "Jogador"
+            && change.after == "Íris"
+    }));
+    save.export(&copy).unwrap();
+    let mut expected = original.clone();
+    let offset = Index::open(&source)
+        .unwrap()
+        .block("club records.dat")
+        .unwrap()
+        .offset as usize;
+    put32(&mut expected, offset + 8 + 14, 2600);
+    put32(&mut expected, offset + 915 + 8 + 14, 2200);
+    put_text(
+        &mut expected,
+        offset + 8 + 18,
+        &[32, 0, 0xd2, 7, 0, 0, 0, 0],
+    );
+    put32(&mut expected, offset + 915 + 8 + 88 + 21, 2);
+    put32(&mut expected, offset + 8 + 53 + 21, 2);
+    put_text(
+        &mut expected,
+        offset + 915 + 8 + 53,
+        &[33, 0, 0xd2, 7, 0, 0, 0, 0],
+    );
+    put_text(&mut expected, offset + 8 + 125 + 25, &[5, 1]);
+    put32(&mut expected, offset + 8 + 125 + 21, 2);
+    put_text(&mut expected, offset + 915 + 8 + 249 + 25, &[4, 4]);
+    put_text(
+        &mut expected,
+        offset + 8 + 125,
+        &[31, 0, 0xd2, 7, 0, 0, 0, 0],
+    );
+    put_text(
+        &mut expected,
+        offset + 915 + 8 + 249,
+        &[32, 0, 0xd2, 7, 0, 0, 0, 0],
+    );
+    put32(&mut expected, offset + 8 + 280, 5);
+    put_text(
+        &mut expected,
+        offset + 8 + 280 + 12,
+        &[33, 0, 0xd2, 7, 0, 0, 0, 0],
+    );
+    expected[offset + 8 + 360] = 11;
+    let career = offset + 8 + 583;
+    put_text(&mut expected, career, &812_i16.to_le_bytes());
+    put_text(&mut expected, career + 2, &staff[224..236]);
+    put32(&mut expected, career + 14, 2);
+    put_text(&mut expected, career + 18, &staff[236..244]);
+    put_text(&mut expected, offset + 8 + 361, &staff[224..236]);
+    put32(&mut expected, offset + 8 + 373, 2);
+    put_text(&mut expected, offset + 8 + 377, &staff[236..244]);
+    let match_goals = offset + 915 + 8 + 414;
+    expected[match_goals] = 3;
+    expected.copy_within(career + 2..career + 26, match_goals + 1);
+    let discipline = offset + 8 + 555;
+    expected[discipline] = 4;
+    expected.copy_within(career + 2..career + 26, discipline + 2);
+    let rating = offset + 8 + 497;
+    put_text(&mut expected, rating, &9.25_f32.to_le_bytes());
+    expected.copy_within(career + 2..career + 26, rating + 4);
+    expected[rating + 28] = 32;
+    let purchase = offset + 8 + 787;
+    put32(&mut expected, purchase, 1_200_000);
+    expected.copy_within(career + 2..career + 26, purchase + 4);
+    expected[purchase + 32] = 21;
+    let youngest = offset + 8 + 635;
+    put_text(&mut expected, youngest, &staff[236..244]);
+    expected.copy_within(career + 2..career + 26, youngest + 8);
+    put32(&mut expected, offset + 8 + 49, 50_000);
+    put32(&mut expected, offset + 915 + 8 + 869, 80_000);
+    put_text(&mut expected, offset + 8 + 123, &2000_u16.to_le_bytes());
+    put_text(&mut expected, offset + 8 + 873, &1998_u16.to_le_bytes());
+    put32(&mut expected, offset + 8 + 119, 2200);
+    put32(&mut expected, offset + 915 + 8 + 119, 1900);
+    put32(&mut expected, offset + links + 20, 5702);
+    expected[offset + 8] = 4;
+    put32(&mut expected, offset + 8 + 1, 1);
+    put_text(&mut expected, offset + 8 + 5, &1999_u16.to_le_bytes());
+    expected[offset + 915 + 15] = 12;
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert_eq!(fs::read(&copy).unwrap(), expected);
+    let mut reopened = Session::open(&copy).unwrap();
+    assert!(
+        reopened
+            .club_profile(0)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| {
+                field.key == "record_financial_transfer_spent_year" && field.value == "1998"
+            })
+    );
+    assert!(
+        reopened
+            .club_profile(0)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| { field.key == "record_league_place_best_year" && field.value == "1999" })
+    );
+    assert!(
+        reopened
+            .club_profile(0)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| {
+                field.key == best_competition
+                    && field.value == "1"
+                    && field.display == "Outra divisão"
+            })
+    );
+    assert!(
+        reopened
+            .club_profile(0)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| {
+                field.key == "season_attendance_average" && field.value == "1900" && field.editable
+            })
+    );
+    assert!(
+        reopened
+            .club_profile(0)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| { field.key == "season_attendance_high" && field.value == "2200" })
+    );
+
+    assert!(
+        reopened
+            .club_profile(0)
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| {
+                field.key == "record_score_win"
+                    && field.value == "5–1"
+                    && field.detail.as_deref() == Some("01/02/2002 · Clube C")
+            })
+    );
+
+    put32(&mut records, links + 106, 0);
+    fs::write(&malformed, save_bytes(&records)).unwrap();
+    let mut rejected = Session::open(&malformed).unwrap();
+    assert!(change(&mut rejected, "record_attendance_high", "2700").is_err());
+    assert!(change(&mut rejected, "record_attendance_high_date", "2002-02-01").is_err());
+    assert!(change(&mut rejected, "record_score_win_date", "2002-02-01").is_err());
+}
+
+#[test]
 fn replaces_a_call_up_and_adds_missing_club_count_during_the_fixture_window() {
     let dir = FixtureDir::new();
     let source = dir.0.join("test.sav");
@@ -75,6 +1831,8 @@ fn replaces_a_call_up_and_adds_missing_club_count_during_the_fixture_window() {
     let match_day = [195, 0, 209, 7, 0, 0, 0, 0];
     let mut clubs = [0; 2 * 581];
     put_text(&mut clubs, 4, b"Clube A");
+    clubs[215..415].fill(255);
+    put32(&mut clubs, 215, 0);
     put32(&mut clubs, 581, 1);
     put_text(&mut clubs, 585, b"Clube B");
     let mut nations = [0; 2 * 290];
@@ -135,8 +1893,17 @@ fn replaces_a_call_up_and_adds_missing_club_count_during_the_fixture_window() {
     let mut tactics = [255; 12 + 6 * 145];
     tactics[..8].fill(0);
     put32(&mut tactics, 8, 6);
-    let mut general = [0; 3952];
+    put32(&mut tactics, 12 + 2, 0);
+    put32(&mut tactics, 12 + 86, 0);
+    put32(&mut tactics, 12 + 90, 1);
+    let mut general = [0; 4007 + 3 * 79];
     put_text(&mut general, 3944, &today);
+    general[4007..].fill(255);
+    put32(&mut general, 4003, 3);
+    put32(&mut general, 4007, 0);
+    let mut contract = [0; 8 + 80];
+    put32(&mut contract, 4, 1);
+    contract[8 + 53] = 2;
     let original = container(&[
         ("club.dat", &clubs),
         ("staff.dat", &staff),
@@ -150,10 +1917,54 @@ fn replaces_a_call_up_and_adds_missing_club_count_during_the_fixture_window() {
         ("fixtures_2001.tmp", &fixtures),
         ("tactics.dat", &tactics),
         ("general.dat", &general),
+        ("contract.dat", &contract),
     ]);
     fs::write(&source, &original).unwrap();
     let mut save = Session::open(&source).unwrap();
     assert!(save.stage_call_up(101, 2).is_err());
+    let player = save.player(100).unwrap();
+    let abilities = player.abilities;
+    let squad = save.squad_state(player);
+    assert_eq!(squad.club_team, Some(1));
+    assert_eq!(save.roster_team_destination(player), Some(2));
+    assert!(save.stage_roster_team_move(100, 1, 2).is_err());
+    assert!(save.stage_roster_team_move(100, 0, 3).is_err());
+    save.stage_player_profile(
+        100,
+        ProfileEdit {
+            abilities,
+            names: ["", "", ""],
+            birth_date: "",
+            nationalities: ["Franca", ""],
+            international: None,
+            attributes: &[],
+            preferences: None,
+            squad_state: Some(SquadState {
+                morale: 10,
+                ..squad
+            }),
+            suspensions: None,
+            new_suspension: None,
+            contract: None,
+            trial_end: None,
+            loan_end: None,
+            loan_recall: false,
+            new_loan: None,
+            release_compensation: None,
+            transfer: None,
+        },
+    )
+    .unwrap();
+    save.stage_roster_team_move(100, 0, 2).unwrap();
+    assert!(save.stage_roster_team_move(100, 0, 2).is_err());
+    let player = save.player(100).unwrap();
+    assert_eq!(save.roster_team_destination(player), Some(1));
+    assert_eq!(save.players_in_squad("", Some(0), Some(2), 0, 50).total, 1);
+    save.stage_roster_team_move(100, 0, 1).unwrap();
+    let player = save.player(100).unwrap();
+    let pending = save.pending_squad_state(player).unwrap();
+    assert_eq!((pending.club_team, pending.morale), (Some(1), 10));
+    save.stage_roster_team_move(100, 0, 2).unwrap();
     save.stage_call_up(100, -1).unwrap();
     save.stage_call_up(101, 2).unwrap();
     save.export(&copy).unwrap();
@@ -173,6 +1984,14 @@ fn replaces_a_call_up_and_adds_missing_club_count_during_the_fixture_window() {
     let index = Index::open(&copy).unwrap();
     let block = index.block("national_teams.dat").unwrap();
     let bytes = fs::read(&copy).unwrap();
+    let staff = index.block("staff.dat").unwrap().offset as usize;
+    assert_eq!(bytes[staff + 94], 2);
+    let tactic_offset = index.block("tactics.dat").unwrap().offset as usize;
+    let mut expected_tactics = tactics;
+    put32(&mut expected_tactics, 12 + 2, -1);
+    put32(&mut expected_tactics, 12 + 86, 1);
+    put32(&mut expected_tactics, 12 + 90, -1);
+    assert_eq!(bytes[tactic_offset..][..tactics.len()], expected_tactics);
     let saved = &bytes[block.offset as usize..][..block.size as usize];
     assert_eq!(&saved[headers_start + 10..records_start], &[3, 1]);
     assert_eq!(&saved[records_start..records_start + 8], &match_day);
@@ -378,6 +2197,247 @@ fn fixture_with_index(index: Option<&[u8]>) -> Vec<u8> {
 
 fn put_text(dest: &mut [u8], offset: usize, value: &[u8]) {
     dest[offset..offset + value.len()].copy_from_slice(value);
+}
+
+#[test]
+fn stadium_changes_validate_saved_and_prepared_tickets() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let mut clubs = [0; 3 * 581];
+    let mut finances = [0; 3 * 359];
+    for (id, name, ground, tickets) in [
+        (0, b"Clube A", 0, 800),
+        (1, b"Clube B", 0, 1100),
+        (2, b"Clube C", 1, 650),
+    ] {
+        let club = id * 581;
+        put32(&mut clubs, club, id as i32);
+        put_text(&mut clubs, club + 4, name);
+        put32(&mut clubs, club + 105, ground);
+        put32(&mut finances, id * 359 + 8, id as i32);
+        put32(&mut finances, id * 359 + 24, tickets);
+    }
+    let mut stadiums = [0; 2 * 78];
+    put_text(&mut stadiums, 4, b"Campo A");
+    put32(&mut stadiums, 60, 1200);
+    put32(&mut stadiums, 78, 1);
+    put_text(&mut stadiums, 82, b"Campo B");
+    put32(&mut stadiums, 78 + 60, 600);
+    let mut staff = [0; 110];
+    put32(&mut staff, 8, -1);
+    put32(&mut staff, 12, -1);
+    let player = [0; 70];
+    let mut name = [0; 60];
+    put_text(&mut name, 0, b"Jogador");
+    let original = container(&[
+        ("club.dat", &clubs),
+        ("nat_club.dat", &[]),
+        ("finance.dat", &finances),
+        ("stadium.dat", &stadiums),
+        ("staff.dat", &staff),
+        ("player.dat", &player),
+        ("first_names.dat", &name),
+        ("second_names.dat", &[]),
+        ("common_names.dat", &[]),
+    ]);
+    fs::write(&source, &original).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    let stage = |save: &mut Session, club, fields: &[(&str, &str)]| {
+        save.stage_club(
+            club,
+            &fields
+                .iter()
+                .map(|&(key, value)| (key.into(), value.into()))
+                .collect(),
+        )
+    };
+    let err = stage(&mut save, 0, &[("capacity", "1000")]).unwrap_err();
+    assert_eq!(err.field(), Some("capacity"));
+    assert!(err.to_string().contains("Clube B"));
+    assert_eq!(
+        stage(&mut save, 0, &[("stadium", "1")])
+            .unwrap_err()
+            .field(),
+        Some("stadium")
+    );
+    assert!(save.club_changes().is_empty());
+
+    stage(
+        &mut save,
+        0,
+        &[("stadium", "1"), ("season_ticket_holders", "550")],
+    )
+    .unwrap();
+    assert!(
+        save.undo_club_field(0, "season_ticket_holders", None)
+            .is_err()
+    );
+    stage(&mut save, 0, &[("capacity", "900")]).unwrap();
+    save.undo_club_field(0, "season_ticket_holders", None)
+        .unwrap();
+    assert!(save.undo_club_field(0, "capacity", Some(1)).is_err());
+    save.undo_club_field(0, "stadium", None).unwrap();
+    save.undo_club_field(0, "capacity", Some(1)).unwrap();
+    assert!(save.club_changes().is_empty());
+
+    stage(&mut save, 2, &[("ground_heating", "1")]).unwrap();
+    assert!(stage(&mut save, 2, &[("capacity", "590")]).is_err());
+    save.undo_club_field(2, "ground_heating", Some(1)).unwrap();
+    assert!(save.club_changes().is_empty());
+    stage(&mut save, 0, &[("capacity", "1150")]).unwrap();
+    let output = dir.0.join("copy.sav");
+    save.export(&output).unwrap();
+    let mut copy = Session::open(&output).unwrap();
+    let fields = copy.club_profile(1).unwrap().fields;
+    assert!(
+        fields
+            .iter()
+            .any(|field| field.key == "capacity" && field.value == "1150")
+    );
+    assert!(
+        fields
+            .iter()
+            .any(|field| field.key == "season_ticket_holders" && field.value == "1100")
+    );
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[test]
+fn edits_the_gate_share_independently_of_season_ticket_sales() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let output = dir.0.join("copy.sav");
+    let mut club = [0; 581];
+    put_text(&mut club, 4, b"Clube A");
+    let mut finance = [0; 359];
+    put_text(&mut finance, 352, &0.125_f32.to_le_bytes());
+    let mut general = [0; 2024];
+    put_text(&mut general, 2004, b"3.9.68");
+    let mut staff = [0; 110];
+    put32(&mut staff, 8, -1);
+    put32(&mut staff, 12, -1);
+    let player = [0; 70];
+    let mut name = [0; 60];
+    put_text(&mut name, 0, b"Jogador");
+    let original = container(&[
+        ("club.dat", &club),
+        ("nat_club.dat", &[]),
+        ("finance.dat", &finance),
+        ("general.dat", &general),
+        ("staff.dat", &staff),
+        ("player.dat", &player),
+        ("first_names.dat", &name),
+        ("second_names.dat", &[]),
+        ("common_names.dat", &[]),
+    ]);
+    fs::write(&source, &original).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    let field = "season_ticket_gate_share";
+    let stage = |save: &mut Session, value: &str| {
+        save.stage_club(0, &BTreeMap::from([(field.into(), value.into())]))
+    };
+    for invalid in ["87.51", "-0.1", "NaN", "inf"] {
+        assert_eq!(stage(&mut save, invalid).unwrap_err().field(), Some(field));
+    }
+    stage(&mut save, "87,5").unwrap();
+    let changes = save.club_changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].before, "12,5%");
+    assert_eq!(changes[0].after, "87,5%");
+    save.undo_club_field(0, field, None).unwrap();
+    assert!(save.club_changes().is_empty());
+    stage(&mut save, "50").unwrap();
+    save.export(&output).unwrap();
+    let fields = Session::open(&output)
+        .unwrap()
+        .club_profile(0)
+        .unwrap()
+        .fields;
+    assert!(
+        fields
+            .iter()
+            .any(|item| item.key == field && item.value == "50")
+    );
+    assert!(
+        fields
+            .iter()
+            .any(|item| item.key == "season_ticket_holders" && item.value == "0")
+    );
+    assert_eq!(fs::read(&source).unwrap(), original);
+    let mut expected = original;
+    let finance_offset = Index::open(&source)
+        .unwrap()
+        .block("finance.dat")
+        .unwrap()
+        .offset as usize;
+    put_text(&mut expected, finance_offset + 352, &0.5_f32.to_le_bytes());
+    assert_eq!(fs::read(&output).unwrap(), expected);
+}
+
+#[test]
+fn posts_an_investment_credit_to_three_finance_fields_atomically() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let output = dir.0.join("copy.sav");
+    let mut club = [0; 581];
+    put_text(&mut club, 4, b"Clube A");
+    let mut finance = [0; 359];
+    put_text(&mut finance, 0, &(-500_i64).to_le_bytes());
+    put32(&mut finance, 180, 200);
+    put32(&mut finance, 340, 600);
+    let mut general = [0; 2024];
+    put_text(&mut general, 2004, b"3.9.68");
+    let mut staff = [0; 110];
+    put32(&mut staff, 8, -1);
+    put32(&mut staff, 12, -1);
+    let player = [0; 70];
+    let mut name = [0; 60];
+    put_text(&mut name, 0, b"Jogador");
+    let original = container(&[
+        ("club.dat", &club),
+        ("nat_club.dat", &[]),
+        ("finance.dat", &finance),
+        ("general.dat", &general),
+        ("staff.dat", &staff),
+        ("player.dat", &player),
+        ("first_names.dat", &name),
+        ("second_names.dat", &[]),
+        ("common_names.dat", &[]),
+    ]);
+    fs::write(&source, &original).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    let credit = |value: &str| BTreeMap::from([("investment_credit".into(), value.into())]);
+    for invalid in ["0", "-10", "2147483647"] {
+        assert_eq!(
+            save.stage_club(0, &credit(invalid)).unwrap_err().field(),
+            Some("investment_credit")
+        );
+        assert!(save.club_changes().is_empty());
+    }
+    save.stage_club(
+        0,
+        &BTreeMap::from([("investment_income".into(), "700".into())]),
+    )
+    .unwrap();
+    let mut mixed = credit("400");
+    mixed.insert("balance".into(), "25".into());
+    assert!(save.stage_club(0, &mixed).is_err());
+    assert_eq!(save.club_changes().len(), 1);
+    save.stage_club(0, &credit("400")).unwrap();
+    assert_eq!(save.club_changes().len(), 3);
+    save.export(&output).unwrap();
+    drop(save);
+    let offset = Index::open(&source)
+        .unwrap()
+        .block("finance.dat")
+        .unwrap()
+        .offset as usize;
+    let mut expected = original.clone();
+    put_text(&mut expected, offset, &(-100_i64).to_le_bytes());
+    put32(&mut expected, offset + 180, 600);
+    put32(&mut expected, offset + 340, 1100);
+    assert_eq!(fs::read(&output).unwrap(), expected);
+    assert_eq!(fs::read(&source).unwrap(), original);
 }
 
 fn put32(dest: &mut [u8], offset: usize, value: i32) {
@@ -666,6 +2726,7 @@ fn appends_a_release_without_replacing_existing_queue_entries() {
                 preferences: None,
                 squad_state: None,
                 suspensions: None,
+                new_suspension: None,
                 contract: None,
                 trial_end: None,
                 loan_end: None,
@@ -817,9 +2878,19 @@ fn exports_a_transfer_with_a_release_and_current_contract_edit() {
     let mut terms = save.contract_terms(save.player(0).unwrap()).unwrap().0;
     terms.wage = 1_600;
     let request = TransferRequest {
+        kind: Default::default(),
         club_id: 1,
         date: "2001-07-16",
         fee: 90_000,
+        exchange: None,
+        conditions: Some(TransferConditions {
+            installments: 12,
+            sell_on_percent: 25,
+            league_bonus: 5_000,
+            league_games: 15,
+            international_bonus: 7_000,
+            international_games: 10,
+        }),
         wage: 2_000,
         contract_end: "2003-06-30",
     };
@@ -833,6 +2904,7 @@ fn exports_a_transfer_with_a_release_and_current_contract_edit() {
         preferences: None,
         squad_state: None,
         suspensions: None,
+        new_suspension: None,
         contract,
         trial_end: None,
         loan_end: None,
@@ -887,6 +2959,7 @@ fn exports_a_transfer_with_a_release_and_current_contract_edit() {
         ("Destino", "2001-07-16", 90_000)
     );
     assert_eq!(deal.wage, Some(2_000));
+    assert_eq!(Some(deal.conditions), request.conditions);
     assert_eq!(deal.contract_end.as_deref(), Some("2003-06-30"));
     assert_eq!(player.club_id, Some(0));
     assert_eq!(reopened.contract_terms(player).unwrap().0.wage, 1_600);
@@ -898,6 +2971,11 @@ fn exports_a_transfer_with_a_release_and_current_contract_edit() {
     let index = Index::open(&copy).unwrap();
     let contract = index.block("contract.dat").unwrap();
     let actual = fs::read(&copy).unwrap();
+    let offer = index.block("transfer.dat").unwrap().offset as usize + 8;
+    assert_eq!(
+        &actual[offer + 53..offer + 65],
+        &[136, 19, 0, 0, 15, 88, 27, 0, 0, 10, 25, 12]
+    );
     let accepted = &actual[contract.offset as usize + 178..][..111];
     let scheduled_staff = index.block("staff.dat").unwrap().offset as usize;
     assert_eq!(actual[scheduled_staff + 109], 2);
@@ -908,6 +2986,306 @@ fn exports_a_transfer_with_a_release_and_current_contract_edit() {
         2_000
     );
     assert_eq!(accepted[98], 1);
+
+    let mut existing = Session::open(&copy).unwrap();
+    let player = existing.player(0).unwrap();
+    let abilities = player.abilities;
+    assert!(existing.can_edit_scheduled_transfer(player));
+    assert!(existing.can_cancel_scheduled_transfer(player));
+    let unchanged_profile = || profile(abilities, None, None, None, ["João", "", ""]);
+    let revised = TransferRequest {
+        date: "2001-07-18",
+        fee: 95_000,
+        wage: 2_500,
+        contract_end: "2004-06-30",
+        conditions: Some(TransferConditions {
+            installments: 0,
+            international_bonus: 0,
+            sell_on_percent: 40,
+            league_games: 20,
+            ..request.conditions.unwrap()
+        }),
+        ..request
+    };
+    assert!(
+        existing
+            .stage_player_profile_with_transfer(
+                0,
+                unchanged_profile(),
+                ScheduledTransferRequest::Update(TransferRequest {
+                    contract_end: "2001-07-17",
+                    ..revised
+                }),
+            )
+            .is_err()
+    );
+    assert_eq!(existing.changed_players().count(), 0);
+    let invalid = existing.stage_player_profile_with_transfer(
+        0,
+        unchanged_profile(),
+        ScheduledTransferRequest::Update(TransferRequest {
+            conditions: Some(TransferConditions {
+                sell_on_percent: 101,
+                ..revised.conditions.unwrap()
+            }),
+            ..revised
+        }),
+    );
+    assert!(invalid.is_err());
+    assert_eq!(existing.changed_players().count(), 0);
+    existing
+        .stage_player_profile_with_transfer(
+            0,
+            unchanged_profile(),
+            ScheduledTransferRequest::Update(TransferRequest { ..revised }),
+        )
+        .unwrap();
+    let edited = dir.0.join("scheduled-edited.sav");
+    existing.export(&edited).unwrap();
+    let mut modified = Session::open(&edited).unwrap();
+    let player = modified.player(0).unwrap();
+    let deal = modified.future_transfer(player).unwrap();
+    assert_eq!(deal.date, revised.date);
+    assert_eq!(deal.fee, revised.fee);
+    assert_eq!(Some(deal.conditions), revised.conditions);
+    assert_eq!(deal.wage, Some(revised.wage));
+    assert_eq!(deal.contract_end.as_deref(), Some(revised.contract_end));
+    assert_eq!(modified.contract_terms(player).unwrap().0.wage, 1_600);
+    modified
+        .stage_player_profile_with_transfer(
+            0,
+            unchanged_profile(),
+            ScheduledTransferRequest::Cancel,
+        )
+        .unwrap();
+    modified.undo_field(0, "scheduled_transfer").unwrap();
+    assert_eq!(modified.changed_players().count(), 0);
+    modified
+        .stage_player_profile_with_transfer(
+            0,
+            unchanged_profile(),
+            ScheduledTransferRequest::Cancel,
+        )
+        .unwrap();
+    let cancelled = dir.0.join("scheduled-cancelled.sav");
+    modified.export(&cancelled).unwrap();
+    let removed = Session::open(&cancelled).unwrap();
+    let player = removed.player(0).unwrap();
+    assert!(removed.future_transfer(player).is_none());
+    assert!(removed.can_schedule_transfer(player));
+    assert_eq!(removed.contract_terms(player).unwrap().0.wage, 1_600);
+    assert_eq!(
+        removed.release_status(removed.player(1).unwrap()),
+        Some((true, None))
+    );
+    assert_eq!(fs::read(&copy).unwrap(), actual);
+    let mut swap = Session::open(&source).unwrap();
+    assert_eq!(
+        swap.transfer_exchange_players(0, 1, "", 0, 50).items[0].id,
+        1
+    );
+    let exchange = TransferExchangeRequest {
+        player_id: 1,
+        wage: 1_750,
+        contract_end: "2004-06-30",
+    };
+    let swap_profile = |exchange| {
+        profile(
+            abilities,
+            None,
+            Some(TransferRequest {
+                exchange: Some(exchange),
+                ..request
+            }),
+            None,
+            ["João", "", ""],
+        )
+    };
+    assert!(
+        swap.stage_player_profile(
+            0,
+            swap_profile(TransferExchangeRequest {
+                player_id: 0,
+                ..exchange
+            })
+        )
+        .is_err()
+    );
+    assert_eq!(swap.changed_players().count(), 0);
+    swap.stage_player_profile(0, swap_profile(exchange))
+        .unwrap();
+    let donor = swap.player(1).unwrap();
+    assert!(!swap.can_schedule_transfer(donor));
+    assert_eq!(swap.release_status(donor), None);
+    let swap_copy = dir.0.join("exchange.sav");
+    swap.export(&swap_copy).unwrap();
+    let mut swap = Session::open(&swap_copy).unwrap();
+    let swap_deal = swap.future_transfer(swap.player(0).unwrap()).unwrap();
+    let [participant] = swap_deal.exchanges.as_slice() else {
+        panic!("expected one exchange player");
+    };
+    assert_eq!(participant.player_id, 1);
+    assert_eq!(participant.wage, Some(exchange.wage));
+    assert_eq!(
+        participant.contract_end.as_deref(),
+        Some(exchange.contract_end)
+    );
+    assert_eq!(swap.player(0).unwrap().club_id, Some(0));
+    assert_eq!(swap.player(1).unwrap().club_id, Some(1));
+    assert_eq!(swap.release_status(swap.player(1).unwrap()), None);
+    assert!(swap.can_edit_scheduled_transfer(swap.player(0).unwrap()));
+    assert!(swap.can_cancel_scheduled_transfer(swap.player(0).unwrap()));
+    let scheduled_swap = |wage, contract_end| {
+        ScheduledTransferRequest::Update(TransferRequest {
+            date: "2001-07-18",
+            fee: 110_000,
+            wage: 2_100,
+            exchange: Some(TransferExchangeRequest {
+                wage,
+                contract_end,
+                ..exchange
+            }),
+            ..request
+        })
+    };
+    assert!(
+        swap.stage_player_profile_with_transfer(
+            0,
+            unchanged_profile(),
+            scheduled_swap(2_250, "2001-07-18")
+        )
+        .is_err()
+    );
+    assert_eq!(swap.changed_players().count(), 0);
+    swap.stage_player_profile_with_transfer(
+        0,
+        unchanged_profile(),
+        scheduled_swap(2_250, "2005-06-30"),
+    )
+    .unwrap();
+    let swap_edited = dir.0.join("exchange-edited.sav");
+    swap.export(&swap_edited).unwrap();
+    let reopened_swap = Session::open(&swap_edited).unwrap();
+    let edited_deal = reopened_swap
+        .future_transfer(reopened_swap.player(0).unwrap())
+        .unwrap();
+    assert_eq!(
+        (edited_deal.date.as_str(), edited_deal.fee, edited_deal.wage),
+        ("2001-07-18", 110_000, Some(2_100))
+    );
+    assert_eq!(
+        (
+            edited_deal.exchanges[0].player_id,
+            edited_deal.exchanges[0].wage,
+            edited_deal.exchanges[0].contract_end.as_deref()
+        ),
+        (1, Some(2_250), Some("2005-06-30"))
+    );
+    swap.stage_player_profile_with_transfer(
+        0,
+        unchanged_profile(),
+        ScheduledTransferRequest::Cancel,
+    )
+    .unwrap();
+    assert!(matches!(
+        swap.pending_scheduled_transfer(swap.player(0).unwrap()),
+        Some(None)
+    ));
+    swap.undo_field(0, "scheduled_transfer").unwrap();
+    assert_eq!(swap.changed_players().count(), 0);
+    swap.stage_player_profile_with_transfer(
+        0,
+        unchanged_profile(),
+        ScheduledTransferRequest::Cancel,
+    )
+    .unwrap();
+    let swap_cancelled = dir.0.join("exchange-cancelled.sav");
+    swap.export(&swap_cancelled).unwrap();
+    let reopened_swap = Session::open(&swap_cancelled).unwrap();
+    assert!(
+        reopened_swap
+            .future_transfer(reopened_swap.player(0).unwrap())
+            .is_none()
+    );
+    for (id, club) in [(0, 0), (1, 1)] {
+        let player = reopened_swap.player(id).unwrap();
+        assert!(reopened_swap.can_schedule_transfer(player));
+        assert_eq!(player.club_id, Some(club));
+        assert_eq!(reopened_swap.contract_terms(player).unwrap().0.wage, 1_500);
+    }
+    let source_index = Index::open(&source).unwrap();
+    let mut signing_bytes = bytes.clone();
+    let offset = |name| source_index.block(name).unwrap().offset as usize;
+    put32(&mut signing_bytes, offset("staff.dat") + 110 + 57, -1);
+    put32(&mut signing_bytes, offset("club.dat") + 581 + 215, -1);
+    put32(&mut signing_bytes, offset("contract.dat") + 8 + 80, -1);
+    put32(&mut signing_bytes, offset("general.dat") + 4007 + 79, -1);
+    let signing_source = dir.0.join("signings-source.sav");
+    fs::write(&signing_source, &signing_bytes).unwrap();
+    let mut signings = Session::open(&signing_source).unwrap();
+    let prepare_signing = |save: &mut Session, id, kind, fee| {
+        let player = save.player(id).unwrap();
+        let names = if id == 0 {
+            ["João", "", ""]
+        } else {
+            ["", "", ""]
+        };
+        save.stage_player_profile(
+            id,
+            profile(
+                player.abilities,
+                None,
+                Some(TransferRequest {
+                    kind,
+                    fee,
+                    conditions: None,
+                    date: "",
+                    ..request
+                }),
+                None,
+                names,
+            ),
+        )
+    };
+    assert!(prepare_signing(&mut signings, 0, TransferKind::FreeAgent, 0).is_err());
+    assert!(prepare_signing(&mut signings, 1, TransferKind::PreContract, 0).is_err());
+    assert!(prepare_signing(&mut signings, 0, TransferKind::PreContract, 1).is_err());
+    assert!(signings.changed_players().next().is_none());
+    prepare_signing(&mut signings, 0, TransferKind::PreContract, 0).unwrap();
+    prepare_signing(&mut signings, 1, TransferKind::FreeAgent, 0).unwrap();
+    let signings_copy = dir.0.join("signings.sav");
+    signings.export(&signings_copy).unwrap();
+    let signings = Session::open(&signings_copy).unwrap();
+    for (id, club, kind, date) in [
+        (0, Some(0), TransferKind::PreContract, "2001-11-01"),
+        (1, None, TransferKind::FreeAgent, "2001-07-15"),
+    ] {
+        let player = signings.player(id).unwrap();
+        assert_eq!(player.club_id, club);
+        let deal = signings.future_transfer(player).unwrap();
+        assert_eq!(
+            (deal.kind, deal.date.as_str(), deal.fee, deal.wage),
+            (kind, date, 0, Some(2_000))
+        );
+        assert!(signings.can_cancel_scheduled_transfer(player));
+    }
+    assert_eq!(fs::read(&signing_source).unwrap(), signing_bytes);
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+    for result in [edited, cancelled] {
+        let result_bytes = fs::read(&result).unwrap();
+        let result_index = Index::open(&result).unwrap();
+        for (name, before) in index
+            .blocks()
+            .filter(|(name, _)| !matches!(*name, "contract.dat" | "transfer.dat"))
+        {
+            let after = result_index.block(name).unwrap();
+            assert_eq!(
+                &actual[before.offset as usize..(before.offset + before.size) as usize],
+                &result_bytes[after.offset as usize..(after.offset + after.size) as usize],
+                "{name}"
+            );
+        }
+    }
 
     let abilities = save.player(0).unwrap().abilities;
     let loan_profile = |wage_share| ProfileEdit {
@@ -1445,6 +3823,7 @@ fn uses_indexed_parent_and_loan_contracts_even_when_a_club_has_another_record() 
                 preferences: None,
                 squad_state: None,
                 suspensions: None,
+                new_suspension: None,
                 contract: Some(contract.clone()),
                 trial_end: None,
                 loan_end: end,
@@ -1492,6 +3871,7 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
     let dir = FixtureDir::new();
     let source = dir.0.join("test.sav");
     let copy = dir.0.join("copy.sav");
+    let lifecycle = dir.0.join("recall.sav");
     let mut base = fixture();
     let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
     let start = index.block("staff.dat").unwrap().offset as usize;
@@ -1535,6 +3915,9 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
     }
     discipline.extend([0; 4]);
     blocks.push(("discipline.dat", &discipline));
+    let mut general = [0; 3952];
+    put32(&mut general, 3944, (2001 << 16) + 15);
+    blocks.push(("general.dat", &general));
     let bytes = container(&blocks);
     fs::write(&source, &bytes).unwrap();
     let mut session = Session::open(&source).unwrap();
@@ -1553,7 +3936,7 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
     assert_eq!((initial[1].by_matches, initial[1].original), (false, 8));
     assert_eq!(initial[1].starts_on, "2001-01-01");
     let abilities = player.abilities;
-    let stage = |session: &mut Session, changes: &[(u16, u16)]| {
+    let stage = |session: &mut Session, changes: &[(u16, u16)], new_suspension| {
         session.stage_player_profile(
             121,
             ProfileEdit {
@@ -1566,6 +3949,7 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
                 preferences: None,
                 squad_state: None,
                 suspensions: Some(changes),
+                new_suspension,
                 contract: None,
                 trial_end: None,
                 loan_end: None,
@@ -1576,10 +3960,10 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
             },
         )
     };
-    stage(&mut session, &[(0, 5), (1, 6)]).unwrap();
-    assert!(stage(&mut session, &[(0, 1)]).is_err());
-    assert!(stage(&mut session, &[(2, 4)]).is_err());
-    assert!(stage(&mut session, &[(0, 4), (0, 5)]).is_err());
+    stage(&mut session, &[(0, 5), (1, 6)], None).unwrap();
+    assert!(stage(&mut session, &[(0, 1)], None).is_err());
+    assert!(stage(&mut session, &[(2, 4)], None).is_err());
+    assert!(stage(&mut session, &[(0, 4), (0, 5)], None).is_err());
     assert_eq!(session.changed_players().count(), 1);
     session.export(&copy).unwrap();
     let reloaded = Session::open(&copy).unwrap();
@@ -1591,10 +3975,74 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
     assert_eq!(fs::read(&source).unwrap(), bytes);
     let index = Index::open(&source).unwrap();
     let start = index.block("discipline.dat").unwrap().offset as usize + ban_offset;
-    let mut expected = bytes;
+    let mut expected = bytes.clone();
     expected[start] = 5;
     put_text(&mut expected, start + 22, &6_i16.to_le_bytes());
     assert_eq!(fs::read(&copy).unwrap(), expected);
+
+    let mut session = Session::open(&source).unwrap();
+    let player = session.player(322).unwrap();
+    assert_eq!(session.suspension_authorities(player), [0]);
+    let add = |session: &mut Session, total| {
+        session.stage_player_profile(
+            322,
+            ProfileEdit {
+                abilities: Abilities { ca: 0, pa: -6 },
+                names: ["", "", ""],
+                birth_date: "",
+                nationalities: ["#0", "#0"],
+                international: None,
+                attributes: &[],
+                preferences: None,
+                squad_state: None,
+                suspensions: None,
+                new_suspension: Some(NewSuspension {
+                    authority: 0,
+                    by_matches: true,
+                    total,
+                }),
+                contract: None,
+                trial_end: None,
+                loan_end: None,
+                loan_recall: false,
+                new_loan: None,
+                release_compensation: None,
+                transfer: None,
+            },
+        )
+    };
+    assert!(add(&mut session, 128).is_err());
+    add(&mut session, 2).unwrap();
+    session.undo_field(322, "new_suspension").unwrap();
+    assert_eq!(session.changed_players().count(), 0);
+    add(&mut session, 2).unwrap();
+    stage(&mut session, &[(0, 0), (1, 6)], None).unwrap();
+    session.undo_field(121, "suspension:0").unwrap();
+    assert_eq!(
+        session
+            .suspensions(session.player(121).unwrap())
+            .next()
+            .unwrap()
+            .value,
+        3
+    );
+    stage(&mut session, &[(0, 0), (1, 6)], None).unwrap();
+    session.export(&lifecycle).unwrap();
+    let reloaded = Session::open(&lifecycle).unwrap();
+    let remaining: Vec<_> = reloaded
+        .suspensions(reloaded.player(121).unwrap())
+        .collect();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!((remaining[0].id, remaining[0].value), (1, 6));
+    let other: Vec<_> = reloaded
+        .suspensions(reloaded.player(322).unwrap())
+        .collect();
+    assert_eq!(other.len(), 2);
+    assert_eq!((other[0].id, other[0].value), (2, 2));
+    assert_eq!((other[1].id, other[1].value), (3, 2));
+    assert_eq!(other[1].authorities, [0]);
+    assert_eq!(other[1].starts_on, "2001-01-16");
+    assert_eq!(fs::read(&source).unwrap(), bytes);
 }
 
 #[test]
@@ -1602,9 +4050,11 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
     let dir = FixtureDir::new();
     let source = dir.0.join("test.sav");
     let copy = dir.0.join("copy.sav");
+    let lifecycle = dir.0.join("recall.sav");
     let mut base = fixture();
     let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
     let staff = index.block("staff.dat").unwrap().offset as usize;
+    put32(&mut base, staff + 82, 750_000);
     put32(&mut base, staff + 110, 1);
     put32(&mut base, staff + 220, 2);
     let mut blocks: Vec<_> = index
@@ -1615,7 +4065,7 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
         })
         .collect();
 
-    let mut fitness = [0; 31 * 3 + 4 + 48 + 10];
+    let mut fitness = [0; 31 * 3 + 4 + 2 * 48 + 10];
     for row in fitness[..31 * 3].as_chunks_mut::<31>().0 {
         put32(row, 0, 2001 << 16);
         put32(row, 4, 0);
@@ -1624,11 +4074,12 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
         put32(row, 14, -1);
     }
     put32(&mut fitness, 14, 0);
-    put32(&mut fitness, 31 * 3, 1);
+    put32(&mut fitness, 31 * 3, 2);
     let injury = &mut fitness[31 * 3 + 4..][..48];
     injury[0] = 26;
     put32(injury, 32, 2001 << 16);
     put_text(injury, 40, &[30, 0, 20, 0, 26, 0, 16, 0]);
+    fitness[31 * 3 + 4 + 48] = u8::MAX;
     let mut contract = [0xC3; 8 + 21 + 80 + 1];
     put32(&mut contract, 0, 1);
     put32(&mut contract, 4, -1);
@@ -1641,9 +4092,12 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
     record[58] = (-7_i8) as u8;
     record[78] = 4;
     record[79] = 0xAA;
+    let mut general = [0; 3952];
+    put32(&mut general, 3944, (2001 << 16) + 15);
     blocks.extend([
         ("injury.dat", &fitness[..]),
         ("contract.dat", &contract[..]),
+        ("general.dat", &general[..]),
     ]);
     let bytes = container(&blocks);
     fs::write(&source, &bytes).unwrap();
@@ -1651,13 +4105,16 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
     let mut session = Session::open(&source).unwrap();
     let player = session.player(121).unwrap();
     let original = SquadState {
+        club_team: None,
         morale: 0,
         fitness: Some(9000),
         match_fitness: Some(-1),
         shirt_number: Some(7),
         squad_status: Some(2),
         transfer_status: Some(0),
+        asking_price: Some(750_000),
         injury: Some(InjuryRecovery {
+            kind: 26,
             full_days: 26,
             light_days: 16,
         }),
@@ -1679,6 +4136,7 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
                 preferences: None,
                 squad_state: Some(squad_state),
                 suspensions: None,
+                new_suspension: None,
                 contract: Some(terms.clone()),
                 trial_end: None,
                 loan_end: None,
@@ -1690,18 +4148,40 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
         )
     };
     let edited = SquadState {
+        club_team: None,
         morale: 20,
         fitness: Some(8000),
         shirt_number: Some(49),
         squad_status: Some(7),
         transfer_status: Some(2),
+        asking_price: Some(475_000),
         injury: Some(InjuryRecovery {
+            kind: 26,
             full_days: 3,
             light_days: 2,
         }),
         ..original
     };
     stage(&mut session, edited).unwrap();
+    session.undo_field(121, "squad:asking_price").unwrap();
+    assert_eq!(
+        session.pending_squad_state(session.player(121).unwrap()),
+        Some(SquadState {
+            asking_price: original.asking_price,
+            ..edited
+        })
+    );
+    stage(&mut session, edited).unwrap();
+    assert!(
+        stage(
+            &mut session,
+            SquadState {
+                asking_price: Some(-1),
+                ..edited
+            }
+        )
+        .is_err()
+    );
     assert!(
         stage(
             &mut session,
@@ -1721,6 +4201,7 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
             &mut session,
             SquadState {
                 injury: Some(InjuryRecovery {
+                    kind: 26,
                     full_days: 3,
                     light_days: 4
                 }),
@@ -1742,12 +4223,14 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
     );
     assert_eq!(fs::read(&source).unwrap(), bytes);
 
-    let mut expected = bytes;
+    let mut expected = bytes.clone();
     let index = Index::open(&source).unwrap();
     let player_start = index.block("player.dat").unwrap().offset as usize;
+    let staff_start = index.block("staff.dat").unwrap().offset as usize;
     let injury_start = index.block("injury.dat").unwrap().offset as usize;
     let contract_start = index.block("contract.dat").unwrap().offset as usize + 29;
     expected[player_start + 69] = 20;
+    put32(&mut expected, staff_start + 82, 475_000);
     put_text(&mut expected, injury_start + 8, &8000_i16.to_le_bytes());
     put_text(
         &mut expected,
@@ -1759,6 +4242,102 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
     expected[contract_start + 78] = 6;
     expected[contract_start + 79] = 0xFA;
     assert_eq!(fs::read(&copy).unwrap(), expected);
+
+    let mut session = Session::open(&source).unwrap();
+    let player = session.player(322).unwrap();
+    assert!(session.can_add_injury(player));
+    let squad = session.squad_state(player);
+    let abilities = player.abilities;
+    let add = |session: &mut Session, injury| {
+        session.stage_player_profile(
+            322,
+            ProfileEdit {
+                abilities,
+                names: ["", "", ""],
+                birth_date: "",
+                nationalities: ["#0", "#0"],
+                international: None,
+                attributes: &[],
+                preferences: None,
+                squad_state: Some(SquadState {
+                    injury: Some(injury),
+                    ..squad
+                }),
+                suspensions: None,
+                new_suspension: None,
+                contract: None,
+                trial_end: None,
+                loan_end: None,
+                loan_recall: false,
+                new_loan: None,
+                release_compensation: None,
+                transfer: None,
+            },
+        )
+    };
+    assert!(
+        add(
+            &mut session,
+            InjuryRecovery {
+                kind: 15,
+                full_days: 2,
+                light_days: 3
+            }
+        )
+        .is_err()
+    );
+    let new_injury = InjuryRecovery {
+        kind: 15,
+        full_days: 10,
+        light_days: 6,
+    };
+    assert!(
+        add(
+            &mut session,
+            InjuryRecovery {
+                kind: 81,
+                ..new_injury
+            }
+        )
+        .is_err()
+    );
+    add(&mut session, new_injury).unwrap();
+    session.undo_field(322, "squad:injury").unwrap();
+    assert_eq!(session.changed_players().count(), 0);
+    add(&mut session, new_injury).unwrap();
+    stage(
+        &mut session,
+        SquadState {
+            injury: None,
+            ..original
+        },
+    )
+    .unwrap();
+    session.undo_field(121, "squad:injury").unwrap();
+    assert!(
+        session
+            .pending_squad_state(session.player(121).unwrap())
+            .is_none()
+    );
+    stage(
+        &mut session,
+        SquadState {
+            injury: None,
+            ..original
+        },
+    )
+    .unwrap();
+    session.export(&lifecycle).unwrap();
+    let reloaded = Session::open(&lifecycle).unwrap();
+    assert_eq!(
+        reloaded.squad_state(reloaded.player(121).unwrap()).injury,
+        None
+    );
+    assert_eq!(
+        reloaded.squad_state(reloaded.player(322).unwrap()).injury,
+        Some(new_injury)
+    );
+    assert_eq!(fs::read(&source).unwrap(), bytes);
 }
 
 #[test]
@@ -1802,6 +4381,12 @@ fn reads_clubs_and_links_players_even_with_missing_references() {
     assert_eq!(session.players("inexistente", None, 0, 1).total, 0);
     assert_eq!(session.player(322).unwrap().name, "Jogador #322");
     assert_eq!(session.player(322).unwrap().club_id, None);
+    assert_eq!(
+        session
+            .squad_state(session.player(322).unwrap())
+            .asking_price,
+        None
+    );
     assert!(session.player(910).is_err());
 }
 
@@ -2015,6 +4600,7 @@ fn exports_international_totals_without_changing_call_up_or_other_records() {
         preferences: None,
         squad_state: None,
         suspensions: None,
+        new_suspension: None,
         contract: None,
         trial_end: None,
         loan_end: None,
@@ -2428,6 +5014,7 @@ fn edits_four_preference_lists_without_touching_other_records() {
                 preferences: Some(preferences),
                 squad_state: None,
                 suspensions: None,
+                new_suspension: None,
                 contract: None,
                 trial_end: None,
                 loan_end: None,

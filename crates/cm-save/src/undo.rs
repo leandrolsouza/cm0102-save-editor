@@ -162,6 +162,9 @@ impl Session {
                     self.suspension_edits.remove(&id);
                 }
             }
+            ["new_suspension"] => {
+                self.new_suspensions.remove(&id).ok_or_else(unknown)?;
+            }
             ["squad", field] => self.undo_squad(id, field)?,
             ["contract", field] => self.undo_contract(id, field)?,
             ["history", row, field] => {
@@ -207,6 +210,11 @@ impl Session {
             ["transfer"] => {
                 self.transfer_edits.remove(&id).ok_or_else(unknown)?;
             }
+            ["scheduled_transfer"] => {
+                self.scheduled_transfer_edits
+                    .remove(&id)
+                    .ok_or_else(unknown)?;
+            }
             ["new_loan"] => {
                 self.new_loan_edits.remove(&id).ok_or_else(unknown)?;
             }
@@ -220,12 +228,15 @@ impl Session {
         let original = self.squad_state(player);
         let mut pending = self.pending_squad_state(player).ok_or_else(unknown)?;
         match field {
+            "club_team" => pending.club_team = original.club_team,
             "morale" => pending.morale = original.morale,
             "fitness" => pending.fitness = original.fitness,
             "match_fitness" => pending.match_fitness = original.match_fitness,
             "shirt_number" => pending.shirt_number = original.shirt_number,
             "squad_status" => pending.squad_status = original.squad_status,
             "transfer_status" => pending.transfer_status = original.transfer_status,
+            "asking_price" => pending.asking_price = original.asking_price,
+            "injury" => pending.injury = original.injury,
             "full_days" | "light_days" => {
                 let before = original.injury.ok_or_else(unknown)?;
                 let injury = pending.injury.as_mut().ok_or_else(unknown)?;

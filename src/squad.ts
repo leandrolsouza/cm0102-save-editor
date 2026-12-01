@@ -1,14 +1,20 @@
+import { copy, displayNumber, pounds, resolveCopy } from "./profile-copy";
+import { injuryName, injuryOptions } from "./injury-types";
+import { mountSearchCombo, searchCombo } from "./search-combo";
+
 export type SquadState = {
+  club_team: number | null;
   morale: number;
   fitness: number | null;
   match_fitness: number | null;
   shirt_number: number | null;
   squad_status: number | null;
   transfer_status: number | null;
+  asking_price: number | null;
   injury: Injury | null;
 };
 
-type Injury = { full_days: number; light_days: number };
+type Injury = { kind: number; full_days: number; light_days: number };
 export type Suspension = {
   id: number;
   authorities: number[];
@@ -17,59 +23,79 @@ export type Suspension = {
   served: number;
   original: number;
   value: number;
+  can_remove: boolean;
+};
+export type NewSuspension = { authority: number; by_matches: boolean; total: number };
+export type SquadAvailability = {
+  linked_club_team: boolean;
+  can_add_injury: boolean;
+  suspensions: Suspension[];
+  suspension_authorities: number[];
+  pending_new_suspension: NewSuspension | null;
 };
 const recoveryFields = [
-  { key: "light_days", label: "Dias até treino leve" },
-  { key: "full_days", label: "Dias até recuperação completa" },
+  { key: "light_days", label: copy("daysUntilLightTraining"), shortLabel: copy("lightTrainingDays") },
+  { key: "full_days", label: copy("daysUntilFullRecovery"), shortLabel: copy("recoveryDays") },
 ] as const;
 
 const roles = {
-  1: "Indispensável",
-  2: "Importante para a equipe principal",
-  3: "Rodízio",
-  4: "Apoio à equipe principal",
-  5: "Excelente perspectiva futura",
-  6: "Jovem com valor",
-  7: "Dispensável",
+  1: copy("indispensable"),
+  2: copy("importantFirstTeamPlayer"),
+  3: copy("rotation"),
+  4: copy("backupToTheFirstTeam"),
+  5: copy("excellentProspect"),
+  6: copy("promisingYoungster"),
+  7: copy("notNeeded"),
 };
-const transfer = { 0: "Indisponível", 1: "Listado para transferência", 2: "Disponível para empréstimo" };
+const transfer = { 0: copy("unavailable"), 1: copy("transferListed"), 2: copy("availableForLoan") };
 const fields: { key: keyof Omit<SquadState, "injury">; label: string; scale?: number; options?: Record<number, string> }[] = [
-  { key: "morale", label: "Moral" },
-  { key: "fitness", label: "Condição física (base)", scale: 100 },
-  { key: "match_fitness", label: "Ritmo de jogo", scale: 100 },
-  { key: "shirt_number", label: "Número da camisa" },
-  { key: "squad_status", label: "Status de elenco", options: roles },
-  { key: "transfer_status", label: "Disponibilidade", options: transfer },
+  { key: "club_team", label: copy("clubSquad"), options: { 1: copy("firstTeam"), 2: copy("reserves"), 3: copy("linkedBTeam") } },
+  { key: "morale", label: copy("morale") },
+  { key: "fitness", label: copy("baseCondition"), scale: 100 },
+  { key: "match_fitness", label: copy("matchFitness"), scale: 100 },
+  { key: "shirt_number", label: copy("shirtNumber") },
+  { key: "squad_status", label: copy("squadStatus"), options: roles },
+  { key: "transfer_status", label: copy("availability"), options: transfer },
+  { key: "asking_price", label: copy("clubAskingPrice") },
 ];
-const percent = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
-
 function format(field: (typeof fields)[number], value: number | null): string {
-  if (value === null) return "Indisponível neste save";
-  if (field.options) return field.options[value] ?? `Código ${value}`;
-  if (field.scale) return `${percent.format(value / field.scale)}%`;
-  if (field.key === "shirt_number" && value === 0) return "Sem número";
+  if (value === null) return copy("unavailableInThisSave");
+  if (field.options) return field.options[value] ?? copy("unknownCode", value);
+  if (field.scale) return `${displayNumber(value / field.scale, 2)}%`;
+  if (field.key === "asking_price") return pounds(value);
+  if (field.key === "shirt_number" && value === 0) return copy("noNumber");
   return String(value);
 }
 
 function suspensionScope(suspension: Suspension): string {
-  if (suspension.authorities.length === 1 && suspension.authorities[0] === 0) return "Internacional";
-  return `${suspension.authorities.length === 1 ? "Órgão" : "Órgãos"} ${suspension.authorities.join(", ")}`;
+  if (suspension.authorities.length === 1 && suspension.authorities[0] === 0) return copy("international");
+  return `${suspension.authorities.length === 1 ? copy("authority") : copy("authorities")} ${suspension.authorities.join(", ")}`;
 }
 
-export function showSquad(original: SquadState, pending: SquadState | null, editable: boolean, suspensions: Suspension[], parentClub: string): string {
+function authorityLabel(id: number): string {
+  return id === 0 ? copy("international") : copy("authorityById", id);
+}
+
+export function showSquad(original: SquadState, pending: SquadState | null, editable: boolean, availability: SquadAvailability, parentClub: string): string {
+  const { can_add_injury: canAdd, suspensions, suspension_authorities: authorities, pending_new_suspension: newSuspension } = availability;
   const state = pending ?? original;
-  const changed = pending || suspensions.some((item) => item.value !== item.original);
-  return `<details class="attribute-group">
-    <summary>Elenco e condição${changed ? ' <span class="pending">· Edição pendente</span>' : ""}</summary>
+  const changed = pending || newSuspension || suspensions.some((item) => item.value !== item.original);
+  const recovery = original.injury || canAdd ? showRecovery(state.injury, original.injury, editable) : "";
+  const discipline = suspensions.length || authorities.length ? showSuspensions(suspensions, editable, authorities, newSuspension) : "";
+  return `<div class="squad-editor">
+    <h2 id="profile-squad-heading" tabindex="-1">${copy("squadAndFitness")}${changed ? ' <small class="pending">' + copy("pendingChange") + '</small>' : ""}</h2>
     <div class="squad-grid">${fields.map((field) => {
       const { key, label, scale, options } = field;
       const id = `squad-${key}`;
       const value = state[key];
       const previous = original[key];
+      if ((key === "asking_price" || key === "club_team") && value === null) return "";
       let control = "";
       if (editable && value !== null) {
         if (options) {
-          const choices = previous !== null && !(previous in options)
+          const choices = key === "club_team"
+            ? Object.fromEntries(Object.entries(options).filter(([code]) => Number(code) !== (availability.linked_club_team ? 2 : 3)))
+            : previous !== null && !(previous in options)
             ? { ...options, [previous]: format(field, previous) }
             : options;
           control = `<select id="${id}" name="${id}" aria-describedby="${id}-saved">
@@ -77,57 +103,161 @@ export function showSquad(original: SquadState, pending: SquadState | null, edit
           </select>`;
         } else {
           control = `<input id="${id}" name="${id}" type="number" step="${scale ? "0.01" : "1"}"
+            ${key === "asking_price" ? `min="${Math.min(0, previous ?? 0)}" max="2147483647"` : ""}
             value="${value / (scale ?? 1)}" required aria-describedby="${id}-saved">`;
         }
       }
-      return `<div class="ability-field">
+      return `<div class="ability-field${options ? " squad-choice" : ""}">
         ${control ? `<label for="${id}">${label}</label>${control}` : `<span>${label}</span>`}
-        <small id="${id}-saved">${value === null ? format(field, value) : `No save: ${format(field, previous)}${value !== previous ? " · Edição pendente" : ""}`}</small>
+        <small id="${id}-saved">${value === null ? format(field, value) : copy("savedWithStatus", format(field, previous), value !== previous ? " " + copy("pendingChange") : "")}</small>
       </div>`;
     }).join("")}</div>
-    ${parentClub ? `<p class="muted">O status de elenco e a disponibilidade se referem ao contrato com ${parentClub}.</p>` : ""}
-    ${editable ? '<p class="muted">Moral de 1 a 20. Condição física e ritmo de jogo de 0% a 100%. Camisa de 1 a 50, ou 0 para liberar o número.</p>' : ""}
-    ${state.injury && original.injury ? `<h3>Recuperação da lesão ativa</h3>
-      <div class="squad-grid">${recoveryFields.map(({ key, label }) => {
-        const value = state.injury![key];
-        const previous = original.injury![key];
-        const id = `injury-${key}`;
-        return `<div class="ability-field">
-          ${editable ? `<label for="${id}">${label}</label>
-            <input id="${id}" name="${id}" type="number" step="1" value="${value}" required aria-describedby="${id}-saved">` : `<span>${label}</span>`}
-          <small id="${id}-saved">No save: ${previous < 0 ? `Prazo atingido há ${-previous} dia(s)` : previous}${value !== previous ? " · Edição pendente" : ""}</small>
-        </div>`;
-      }).join("")}</div>` : ""}
-    ${suspensions.length ? `<h3>Suspensões</h3><div class="squad-grid">${suspensions.map((item) => {
-      const id = `suspension-${item.id}`;
-      const label = `${item.by_matches ? "Total de jogos" : "Total de dias"} · ${suspensionScope(item)}`;
-      const start = item.starts_on.split("-").reverse().join("/");
-      return `<div class="ability-field">
-        ${editable ? `<label for="${id}">${label}</label>
-          <input id="${id}" type="number" data-suspension="${item.id}" value="${item.value}" data-original="${item.original}"
-            step="1" min="${item.served + 1}" max="${item.by_matches ? 127 : 32767}" required aria-describedby="${id}-saved">` : `<span>${label}</span>`}
-        <small id="${id}-saved">No save: ${item.original} · Início em ${start}${item.by_matches ? ` · Cumpridos: ${item.served}` : ""}${item.value !== item.original ? " · Edição pendente" : ""}</small>
-      </div>`;
-    }).join("")}</div>` : ""}
-  </details>`;
+    ${state.club_team !== original.club_team ? '<p class="muted">' + copy("movingThePlayerRemovesThemFromThe") + '</p>' : ""}
+    ${parentClub ? `<p class="muted">${availability.linked_club_team
+      ? copy("contractClubAfterSquadMove", parentClub)
+      : copy("squadStatusAndAvailabilityReferToThe", parentClub)}</p>` : ""}
+    ${state.asking_price !== null ? '<p class="muted">' + copy("cmMayRecalculateThePriceWhenAssessing") + '</p>' : ""}
+    ${editable ? '<p class="muted">' + copy("moraleRangesFrom1To20Condition") + '</p>' : ""}
+    ${recovery || discipline ? `<div class="squad-availability">
+      ${recovery}
+      ${discipline}
+    </div>` : ""}
+  </div>`;
 }
 
-export function suspensionChanges(items: Suspension[]) {
-  return items.filter((item) => item.original !== item.value).map((item) => {
-    const unit = item.by_matches ? "jogo" : "dia";
-    const term = (value: number) => `${value} ${unit}${value === 1 ? "" : "s"}`;
-    return [`Suspensão · ${suspensionScope(item)}`, term(item.original), term(item.value), `suspension:${item.id}`] as const;
+function showRecovery(injury: Injury | null, original: Injury | null, editable: boolean): string {
+  const draft = injury ?? original ?? { full_days: 7, light_days: 3 };
+  const checkbox = original ? "remove-injury" : "create-injury";
+  const checked = original ? !injury : !!injury;
+  return `<section class="squad-panel" aria-labelledby="squad-injury-heading">
+    <h3 id="squad-injury-heading">${copy("injuries")}</h3>
+    ${editable ? `<label class="contract-check"><input name="${checkbox}" type="checkbox"${checked ? " checked" : ""}> ${original ? copy("removeActiveInjury") : copy("addInjury")}</label>` : ""}
+    <fieldset id="injury-fields" class="squad-recovery squad-availability-fields"${injury ? "" : " hidden disabled"}>
+      <legend>${original ? copy("recoveryDates") : copy("injuryDetails")}</legend>
+      ${original ? `<div class="squad-injury-kind"><strong>${injuryName(original.kind)}</strong><input type="hidden" name="injury-kind" value="${original.kind}"></div>`
+        : `<div class="ability-field squad-injury-kind">
+          <label for="injury-kind">${copy("injuryType")}</label>
+          ${searchCombo("injury-kind", { name: "injury-kind", choice: String(injury?.kind ?? ""), value: injury ? injuryName(injury.kind) : "", placeholder: copy("searchForAnInjuryType") })}
+        </div>`}
+      ${recoveryFields.map(({ key, shortLabel }) => {
+      const value = draft[key];
+      const previous = original?.[key];
+      const id = `injury-${key}`;
+      return `<div class="ability-field">
+        ${editable ? `<label for="${id}">${shortLabel}</label>
+          <input id="${id}" name="${id}" type="number" step="1" min="${key === "full_days" ? 1 : Math.min(previous ?? 0, 0)}" max="32767" value="${value}" required${previous === undefined ? "" : ` aria-describedby="${id}-saved"`}>` : `<span>${shortLabel}</span>`}
+        ${previous === undefined ? "" : `<small id="${id}-saved">${copy("savedWithStatus", previous < 0 ? copy("recoveryDaysElapsed", -previous) : previous, value !== previous ? " " + copy("pendingChange") : "")}</small>`}
+      </div>`;
+    }).join("")}</fieldset>
+  </section>`;
+}
+
+function showSuspensions(items: Suspension[], editable: boolean, authorities: number[], pending: NewSuspension | null): string {
+  const removable = editable && items.some((item) => item.can_remove);
+  return `<section class="squad-panel" aria-labelledby="squad-suspensions-heading">
+    <h3 id="squad-suspensions-heading">${copy("suspensions")}</h3>
+    ${items.length ? `<div class="table-frame"><table class="squad-suspensions" aria-labelledby="squad-suspensions-heading">
+      <thead><tr><th scope="col">${copy("scope")}</th><th scope="col">${copy("start")}</th><th scope="col">${copy("totalBan")}</th>${removable ? '<th scope="col">' + copy("remove") + '</th>' : ""}</tr></thead>
+      <tbody>${items.map((item) => {
+      const id = `suspension-${item.id}`;
+      const scope = suspensionScope(item);
+      const unit = item.by_matches ? copy("matchesLowercase") : copy("daysLowercase");
+      const start = item.starts_on.split("-").reverse().join("/");
+      return `<tr>
+        <th scope="row">${scope}${item.by_matches ? `<small id="${id}-served">${copy("banAlreadyServed", item.served)}</small>` : ""}</th>
+        <td class="squad-suspension-date">${start}</td>
+        <td>
+          <div class="squad-suspension-value">
+            ${editable ? `<input id="${id}" type="number" data-suspension="${item.id}" value="${item.value || item.original}" data-original="${item.original}"${item.value === 0 ? " disabled" : ""}
+              step="1" min="${item.served + 1}" max="${item.by_matches ? 127 : 32767}" required
+              aria-label="${copy("totalBanByScope", unit, scope)}" aria-describedby="${id}-saved${item.by_matches ? ` ${id}-served` : ""}">` : item.value}
+            <span>${unit}</span>
+          </div>
+          ${editable || item.value !== item.original ? `<small id="${id}-saved"${item.value !== item.original ? ' class="pending"' : ""}>${copy("savedWithStatus", item.original, item.value === 0 ? " " + copy("pendingRemoval2") : item.value !== item.original ? " " + copy("pendingChange") : "")}</small>` : ""}
+        </td>
+        ${removable ? `<td>${item.can_remove ? `<input name="remove-${id}" type="checkbox" data-remove-suspension="${id}" aria-label="${copy("removeSuspensionForScope", scope)}"${item.value === 0 ? " checked" : ""}>` : ""}</td>` : ""}
+      </tr>`;
+    }).join("")}</tbody></table></div>` : ""}
+    ${authorities.length ? `<label class="contract-check"><input name="create-suspension" type="checkbox"${pending ? " checked" : ""}> ${copy("addSuspension")}</label>
+      <fieldset id="new-suspension-fields" class="squad-recovery squad-availability-fields"${pending ? "" : " hidden disabled"}>
+        <legend>${copy("suspensionDetails")}</legend>
+        <div class="ability-field"><label for="new-suspension-authority">${copy("scope")}</label>
+          <select id="new-suspension-authority" name="new-suspension-authority">${authorities.map((id) => `<option value="${id}"${id === pending?.authority ? " selected" : ""}>${authorityLabel(id)}</option>`).join("")}</select>
+        </div>
+        <div class="ability-field"><label for="new-suspension-unit">${copy("measuredIn")}</label>
+          <select id="new-suspension-unit" name="new-suspension-unit"><option value="matches">${copy("matches")}</option><option value="days"${pending?.by_matches === false ? " selected" : ""}>${copy("days")}</option></select>
+        </div>
+        <div class="ability-field"><label for="new-suspension-total">${copy("totalBan")}</label>
+          <input id="new-suspension-total" name="new-suspension-total" type="number" step="1" min="1" max="${pending?.by_matches === false ? 32767 : 127}" value="${pending?.total ?? 1}" required>
+        </div>
+      </fieldset>` : ""}
+  </section>`;
+}
+
+export function suspensionChanges(items: Suspension[], pending: NewSuspension | null) {
+  const formatTerm = (value: number, byMatches: boolean) => value === 0 ? copy("noSuspension") : `${value} ${byMatches ? "jogo" : "dia"}${value === 1 ? "" : "s"}`;
+  const changes = items.filter((item) => item.original !== item.value).map((item) =>
+    [copy("suspensionForScope", suspensionScope(item)), formatTerm(item.original, item.by_matches), formatTerm(item.value, item.by_matches), `suspension:${item.id}`] as const);
+  return pending ? [...changes, [copy("suspensionForScope", authorityLabel(pending.authority)), copy("noSuspension"), formatTerm(pending.total, pending.by_matches), "new_suspension"] as const] : changes;
+}
+
+export function readNewSuspension(data: FormData): NewSuspension | null {
+  if (!data.has("create-suspension")) return null;
+  return {
+    authority: Number(data.get("new-suspension-authority")),
+    by_matches: data.get("new-suspension-unit") === "matches",
+    total: Number(data.get("new-suspension-total")),
+  };
+}
+
+export function wireAvailability(form: HTMLFormElement): void {
+  const injuryKind = form.querySelector<HTMLInputElement>("#injury-kind");
+  const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const injuryCombo = injuryKind && mountSearchCombo(injuryKind, {
+    minLength: 0,
+    load: async (query) => {
+      const terms = fold(query).split(/\s+/);
+      const items = injuryOptions().filter(({ label }) => {
+        const name = fold(resolveCopy(label));
+        return terms.every((term) => name.includes(term));
+      });
+      return { items, total: items.length };
+    },
   });
+  for (const [name, fieldId, invert] of [
+    ["create-injury", "injury-fields", false],
+    ["remove-injury", "injury-fields", true],
+    ["create-suspension", "new-suspension-fields", false],
+  ] as const) {
+    const toggle = form.querySelector<HTMLInputElement>(`[name="${name}"]`);
+    const fields = form.querySelector<HTMLFieldSetElement>(`#${fieldId}`);
+    if (!toggle || !fields) continue;
+    toggle.addEventListener("change", () => {
+      fields.hidden = fields.disabled = toggle.checked === invert;
+      if (name === "create-injury" && fields.disabled) injuryCombo?.close();
+    });
+  }
+  for (const toggle of form.querySelectorAll<HTMLInputElement>("[data-remove-suspension]")) {
+    const input = form.querySelector<HTMLInputElement>(`#${toggle.dataset.removeSuspension}`)!;
+    toggle.addEventListener("change", () => { input.disabled = toggle.checked; });
+  }
+  const unit = form.querySelector<HTMLSelectElement>("#new-suspension-unit");
+  const total = form.querySelector<HTMLInputElement>("#new-suspension-total");
+  unit?.addEventListener("change", () => { total!.max = unit.value === "matches" ? "127" : "32767"; });
 }
 
 export function readSquad(data: FormData): SquadState {
-  const state: SquadState = { morale: 0, fitness: null, match_fitness: null, shirt_number: null, squad_status: null, transfer_status: null, injury: null };
+  const state: SquadState = { club_team: null, morale: 0, fitness: null, match_fitness: null, shirt_number: null, squad_status: null, transfer_status: null, asking_price: null, injury: null };
   for (const { key, scale } of fields) {
     const text = data.get(`squad-${key}`);
-    if (text !== null) state[key] = Math.round(Number(text) * (scale ?? 1));
+    if (text !== null) state[key] = scale ? Math.round(Number(text) * scale) : Number(text);
   }
   if (data.has("injury-full_days")) {
-    state.injury = { full_days: Number(data.get("injury-full_days")), light_days: Number(data.get("injury-light_days")) };
+    state.injury = {
+      kind: Number(data.get("injury-kind")),
+      full_days: Number(data.get("injury-full_days")),
+      light_days: Number(data.get("injury-light_days")),
+    };
   }
   return state;
 }
@@ -136,6 +266,12 @@ export function squadChanges(original: SquadState | null, pending: SquadState | 
   if (!original || !pending) return [];
   const context = fields.filter(({ key }) => original[key] !== pending[key])
     .map((field) => [field.label, format(field, original[field.key]), format(field, pending[field.key]), `squad:${field.key}`] as const);
+  if (!!original.injury !== !!pending.injury) {
+    const label = (injury: Injury | null) => injury
+      ? copy("injuryRecoverySummary", injuryName(injury.kind), injury.full_days, injury.light_days >= 0 ? " " + copy("lightTrainingSummary", injury.light_days) : "")
+      : copy("noInjury");
+    return [...context, [copy("injury"), label(original.injury), label(pending.injury), "squad:injury"] as const];
+  }
   const recovery = recoveryFields.flatMap(({ key, label }) => {
     const before = original.injury?.[key];
     const after = pending.injury?.[key];

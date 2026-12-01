@@ -8,6 +8,9 @@ pub(crate) struct Date {
 }
 
 impl Date {
+    pub(crate) fn year(self) -> i16 {
+        self.year
+    }
     pub(crate) fn decode(bytes: [u8; 8]) -> Option<Self> {
         let year = i16::from_le_bytes([bytes[2], bytes[3]]);
         let mut ordinal = i16::from_le_bytes([bytes[0], bytes[1]]);
@@ -60,6 +63,12 @@ impl Date {
 
     pub(crate) fn iso(self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+
+    pub(crate) fn month_year_after(self, months: u8) -> Option<String> {
+        let month_index = i16::from(self.month - 1) + i16::from(months);
+        let year = self.year + month_index / 12;
+        (year <= 9999).then(|| format!("{:02}/{year:04}", month_index % 12 + 1))
     }
 
     pub(crate) fn season_year(self, start_ordinal: u16) -> u16 {
@@ -182,6 +191,15 @@ fn month_lengths(leap: bool) -> [u8; 12] {
 #[cfg(test)]
 mod tests {
     use super::Date;
+
+    #[test]
+    fn projected_month_counts_from_the_closing_month() {
+        let date = Date::parse("2028-12-31").unwrap();
+        assert_eq!(date.month_year_after(0).as_deref(), Some("12/2028"));
+        assert_eq!(date.month_year_after(1).as_deref(), Some("01/2029"));
+        let last = Date::parse("9999-12-01").unwrap();
+        assert_eq!(last.month_year_after(1), None);
+    }
 
     #[test]
     fn english_loan_window_follows_the_nearest_weekday_inclusively() {

@@ -7,25 +7,62 @@ use std::{
 
 pub(crate) const FITNESS_SIZE: usize = 31;
 pub(crate) const MORALE_OFFSET: u64 = 69;
+pub(crate) const ASKING_PRICE_OFFSET: usize = 82;
 pub(crate) const FITNESS_OFFSETS: [u64; 2] = [8, 10];
 const INJURY_SIZE: usize = 48;
 pub(crate) const INJURY_DAYS_OFFSET: u64 = 40;
+pub(crate) const INJURY_LINK_OFFSET: u64 = 14;
+
+pub(crate) struct VacantInjury {
+    pub index: i32,
+    pub offset: u64,
+    pub bytes: [u8; INJURY_SIZE],
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SquadState {
+    pub club_team: Option<u8>,
     pub morale: u8,
     pub fitness: Option<i16>,
     pub match_fitness: Option<i16>,
     pub shirt_number: Option<u8>,
     pub squad_status: Option<u8>,
     pub transfer_status: Option<u8>,
+    pub asking_price: Option<i32>,
     pub injury: Option<InjuryRecovery>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InjuryRecovery {
+    pub kind: u8,
     pub full_days: i16,
     pub light_days: i16,
+}
+
+impl InjuryRecovery {
+    pub(crate) fn new_record(self, today: Date) -> Result<[u8; INJURY_SIZE]> {
+        if self.kind > 76 {
+            return Err(
+                invalid("Escolha um tipo de lesão disponível para criação.").at("injury-kind")
+            );
+        }
+        if self.full_days < 1 || !(0..=self.full_days).contains(&self.light_days) {
+            return Err(invalid("Informe pelo menos um dia para recuperação completa e um prazo de treino leve entre zero e esse total.").at("injury-full_days"));
+        }
+        let mut row = [0; INJURY_SIZE];
+        row[0] = self.kind;
+        row[26] = u8::MAX; // No match competition.
+        row[32..40].copy_from_slice(&today.encode());
+        for (field, days) in row[40..].as_chunks_mut::<2>().0.iter_mut().zip([
+            self.full_days,
+            self.light_days,
+            self.full_days,
+            self.light_days,
+        ]) {
+            field.copy_from_slice(&days.to_le_bytes());
+        }
+        Ok(row)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -37,6 +74,11 @@ pub(crate) struct InjuryRecord {
 
 impl InjuryRecord {
     pub fn days_bytes(self, recovery: InjuryRecovery) -> Result<[u8; 8]> {
+        if recovery.kind != self.recovery.kind {
+            return Err(
+                invalid("O tipo só pode ser escolhido ao criar uma lesão.").at("profile-squad")
+            );
+        }
         let full = self.elapsed.checked_add(recovery.full_days);
         let light = self.elapsed.checked_add(recovery.light_days);
         let (Some(full @ 1..), Some(light @ 0..)) = (full, light) else {
@@ -59,7 +101,15 @@ impl InjuryRecord {
 }
 
 impl SquadState {
-    pub(crate) fn validate(self, before: Self) -> Result<()> {
+    pub(crate) fn validate(self, before: Self, alternate: Option<u8>) -> Result<()> {
+        if self.club_team != before.club_team
+            && (alternate.is_none() || self.club_team != alternate)
+        {
+            return Err(
+                invalid("Escolha uma equipe do clube disponível para edição.")
+                    .at("squad-club_team"),
+            );
+        }
         if self.morale != before.morale && !(1..=20).contains(&self.morale) {
             return Err(invalid("A moral deve ficar entre 1 e 20.").at("squad-morale"));
         }
@@ -112,6 +162,17 @@ impl SquadState {
                     .at("squad-squad_status"),
             );
         }
+        if self.asking_price != before.asking_price
+            && !matches!(
+                (before.asking_price, self.asking_price),
+                (Some(_), Some(0..))
+            )
+        {
+            return Err(
+                invalid("Informe um preço pedido válido e maior ou igual a zero.")
+                    .at("squad-asking_price"),
+            );
+        }
         Ok(())
     }
 }
@@ -120,7 +181,8 @@ impl SquadState {
 pub(crate) struct FitnessRecord {
     pub offset: u64,
     pub values: [i16; 2],
-    injury_index: i32,
+    pub injury_index: i32,
+    pub can_add_injury: bool,
     pub injury: Option<InjuryRecord>,
 }
 
@@ -128,12 +190,12 @@ pub(crate) fn read_fitness(
     input: &mut BufReader<File>,
     block: Block,
     count: u64,
-) -> Result<Vec<FitnessRecord>> {
+) -> Result<(Vec<FitnessRecord>, Vec<VacantInjury>)> {
     let Some(size) = count
         .checked_mul(FITNESS_SIZE as u64)
         .filter(|size| *size <= block.size)
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let mut records = Vec::new();
     let mut recognized = true;
@@ -149,18 +211,18 @@ pub(crate) fn read_fitness(
             records.push(FitnessRecord {
                 offset,
                 values,
-                injury_index: i32_at(row, 14),
+                injury_index: i32_at(row, INJURY_LINK_OFFSET as usize),
+                can_add_injury: false,
                 injury: None,
             });
         }
         Ok(())
     })?;
     if !recognized {
-        records.clear();
-    } else {
-        read_recoveries(input, block, size, &mut records)?;
+        return Ok((Vec::new(), Vec::new()));
     }
-    Ok(records)
+    let vacant = read_recoveries(input, block, size, &mut records)?;
+    Ok((records, vacant))
 }
 
 fn read_recoveries(
@@ -168,12 +230,12 @@ fn read_recoveries(
     block: Block,
     prefix_size: u64,
     fitness: &mut [FitnessRecord],
-) -> Result<()> {
+) -> Result<Vec<VacantInjury>> {
     let Some(start) = prefix_size
         .checked_add(4)
         .filter(|start| *start <= block.size)
     else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     input.seek(SeekFrom::Start(block.offset + prefix_size))?;
     let mut count = [0; 4];
@@ -183,13 +245,14 @@ fn read_recoveries(
         .checked_mul(INJURY_SIZE as u64)
         .filter(|size| *size <= block.size - start)
     else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let Some(queued) = recovery_queue(input, block, start + size, fitness.len())? else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let mut owners = HashMap::new();
-    for (ordinal, record) in fitness.iter().enumerate() {
+    for (ordinal, record) in fitness.iter_mut().enumerate() {
+        record.can_add_injury = record.injury_index == -1 && !queued.contains(&ordinal);
         if let Ok(index) = u64::try_from(record.injury_index)
             && index < count
         {
@@ -203,8 +266,17 @@ fn read_recoveries(
         offset: block.offset + start,
         size,
     };
+    let mut vacant = Vec::new();
     visit_rows::<INJURY_SIZE>(input, injuries, |offset, row| {
         let index = (offset - injuries.offset) / INJURY_SIZE as u64;
+        if row[0] == u8::MAX && !owners.contains_key(&index) {
+            vacant.push(VacantInjury {
+                index: index as i32,
+                offset,
+                bytes: *row,
+            });
+            return Ok(());
+        }
         let Some(&Some(owner)) = owners.get(&index) else {
             return Ok(());
         };
@@ -223,13 +295,15 @@ fn read_recoveries(
                 offset,
                 elapsed: elapsed as i16,
                 recovery: InjuryRecovery {
+                    kind: row[0],
                     full_days,
                     light_days,
                 },
             });
         }
         Ok(())
-    })
+    })?;
+    Ok(vacant)
 }
 
 fn recovery_queue(
@@ -274,6 +348,21 @@ fn recovery_queue(
         },
         |_, row| {
             let owner = u32_at(row, 8) as usize;
+            recognized &= owner < staff_count;
+            if recognized {
+                queued.insert(owner);
+            }
+            Ok(())
+        },
+    )?;
+    visit_rows::<6>(
+        input,
+        Block {
+            offset: block.offset + matches + 2,
+            size: block.size - matches - 2,
+        },
+        |_, row| {
+            let owner = u32_at(row, 0) as usize;
             recognized &= owner < staff_count;
             if recognized {
                 queued.insert(owner);

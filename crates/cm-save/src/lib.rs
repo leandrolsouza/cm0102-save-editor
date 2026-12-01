@@ -2,6 +2,8 @@ mod active_stats;
 mod attributes;
 mod call_up_calendar;
 mod club_calendar;
+mod club_honours;
+mod club_records;
 mod contracts;
 mod date;
 mod history;
@@ -11,6 +13,7 @@ mod preferences;
 mod session;
 mod squad;
 mod suspensions;
+mod tactics;
 mod transfers;
 
 pub use attributes::AttributeValue;
@@ -20,12 +23,17 @@ pub use index::{Block, Index};
 pub use national::{CallUp, NationalSquad};
 pub use preferences::{PreferenceIds, PreferenceTarget, Preferences};
 pub use session::{
-    Abilities, Change, Club, FutureTransfer, Identity, InternationalRecord, Page, PendingLoan,
-    Player, ProfileEdit, Session,
+    Abilities, AttributeCopyDraft, AttributeCopyRow, Change, Club, ClubChange, ClubField,
+    ClubFinancialNews, ClubHonour, ClubOption, ClubPodium, ClubProfile, ClubStaffRow,
+    ClubTransferClause, FutureTransfer, Identity, InternationalRecord, Page, PendingLoan, Player,
+    ProfileEdit, Session,
 };
 pub use squad::{InjuryRecovery, SquadState};
-pub use suspensions::Suspension;
-pub use transfers::TransferRequest;
+pub use suspensions::{NewSuspension, Suspension};
+pub use transfers::{
+    CompletedTransferTerms, ScheduledTransferRequest, TransferConditions, TransferExchangeRequest,
+    TransferKind, TransferRequest,
+};
 
 use std::{fmt, fs::File, io, path::Path};
 

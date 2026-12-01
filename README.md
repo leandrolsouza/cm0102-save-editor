@@ -1,32 +1,30 @@
 # CM 01/02 Save Editor
 
-Editor desktop independente para carreiras do Championship Manager 01/02. A versão `2.0.0` inclui a edição da ficha do jogador e tem um instalador local para Windows x64. [Validação da v2.0.0 e matriz de compatibilidade](docs/release-validation.md#v200)
+A standalone desktop save editor for Championship Manager 01/02 careers. Version `2.0.0` supports player profile editing and has a local Windows x64 installer. The current development build is `3.0.0-beta.11`, a preview of club editing. [Save compatibility and validation status](docs/compatibility.md)
 
-Abra um save descompactado, busque um clube ou jogador e prepare alterações de identidade, atributos, preferências, elenco, contrato ou histórico nos registros compatíveis. Confira os valores na tela de revisão e exporte um novo `.sav`. O editor abre a origem em modo somente leitura.
+Open an uncompressed save and search for a club or player. Depending on the record, you can edit identity, attributes, preferences, squad details, contracts or career history. Review the changes and export a new `.sav` file. The editor opens the original in read-only mode.
 
-## Documentação
+Use the footer language selector to switch between Brazilian Portuguese and British English. You can switch with a save open and continue editing the same draft.
 
-- [Roadmap até a v6.0.0](ROADMAP.md) — jogadores, clubes, competições, edição em lote e assistente de gestão.
-- [Guia visual](docs/visual.md) — direção de arte, componentes e fluxo de telas.
-- [Formato e referências](docs/save-format.md) — evidências do save local e fontes para implementar o leitor.
-- [Validação de versões](docs/release-validation.md) — matriz de compatibilidade e provas de lançamento da v2.0.0 e da v1.0.0.
-- [Notas de versão](CHANGELOG.md) — funcionalidades incluídas no pacote.
-- [Instruções para agentes](AGENTS.md) — convenções de implementação e validação.
+## Documentation
 
-## Base técnica
+- [Save compatibility](docs/compatibility.md) covers supported game versions, editing limitations and preview status.
+- [Release notes](CHANGELOG.md) list the changes in each version.
+- [Roadmap through v6.0.0](ROADMAP.md) covers players, clubs, competitions, batch editing and the club management assistant.
+- [Windows distribution](docs/distribution.md) covers updater signing and GitHub Releases.
 
-Rust para leitura, interpretação e escrita do formato. Tauri 2 para o app desktop, com TypeScript e CSS no frontend. Windows 10/11 x64 é o alvo inicial. Os arquivos do jogo e os saves de desenvolvimento ficam locais e são ignorados pelo Git.
+## Development
 
-## Desenvolvimento
+The Rust core reads, interprets and writes saves. The desktop app uses Tauri 2 with a TypeScript and CSS frontend. The initial target is Windows 10/11 x64. Game files and development saves stay local and are ignored by Git.
 
-No Windows, use Rust MSVC, Microsoft C++ Build Tools, WebView2 e Node compatível com o Vite 7. [Pré-requisitos oficiais do Tauri](https://v2.tauri.app/start/prerequisites/)
+On Windows, install Rust with the MSVC toolchain, Microsoft C++ Build Tools, WebView2 and a Node.js version compatible with Vite 7. [Official Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 ```powershell
 npm ci
 npm run tauri -- dev
 ```
 
-Para verificar o código e gerar o instalador NSIS, execute os comandos abaixo a partir da raiz.
+Run these commands from the repository root to check the code and build the NSIS installer.
 
 ```powershell
 cargo test --manifest-path crates/cm-save/Cargo.toml
@@ -34,9 +32,9 @@ npm run check
 npm run tauri -- build
 ```
 
-O instalador é gerado em `src-tauri/target/release/bundle/nsis/`.
+The installer is generated in `src-tauri/target/release/bundle/nsis/`.
 
-O crate Rust também oferece uma CLI. Use `-` no comando `export` para manter o CA ou PA original.
+The Rust crate also provides a CLI. Use `-` in the `export` command to keep the original current ability (CA) or potential ability (PA).
 
 ```powershell
 cargo run --manifest-path crates/cm-save/Cargo.toml -- inspect game/Cruzeiro.sav

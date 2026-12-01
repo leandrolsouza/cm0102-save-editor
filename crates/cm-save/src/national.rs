@@ -5,6 +5,7 @@ use crate::{
     date::Date,
     i32_at, invalid, latin1,
     session::{Patch, visit_rows},
+    tactics::{SELECTION_SIZE, clear_from_selection, counted_end, selection_offset, selections},
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -17,7 +18,6 @@ const NATION_SIZE: u64 = 290;
 const TEAM_NATION_OFFSET: usize = 83;
 const ROSTER: std::ops::Range<usize> = 215..415;
 const STAFF_SIZE: usize = 110;
-const SELECTION_SIZE: usize = 145;
 const NATION_STATE_SIZE: u64 = 110;
 const ELIGIBILITY_FLAGS_OFFSET: u64 = 12;
 const PRIMARY_ONLY: u8 = 2;
@@ -408,26 +408,10 @@ impl NationalTeams {
                 rows.push(editing.club_count + staff_count - manager + 15);
             }
             for row in rows {
-                let relative = row * SELECTION_SIZE as u64;
-                if relative + SELECTION_SIZE as u64 > editing.tactics.size {
-                    return Err(invalid(
-                        "O registro de escalação da seleção está indisponível.",
-                    ));
-                }
-                let offset = editing.tactics.offset + relative;
-                input.seek(SeekFrom::Start(offset))?;
-                let mut before = [0; SELECTION_SIZE];
-                input.read_exact(&mut before)?;
-                let after = remove_from_tactics(before, &withdrawn);
-                for field in (2..134).step_by(4) {
-                    if before[field..field + 4] != after[field..field + 4] {
-                        patches.push(Patch::number(
-                            offset + field as u64,
-                            i32_at(&before, field) as u32,
-                            i32_at(&after, field) as u32,
-                        ));
-                    }
-                }
+                let offset = selection_offset(editing.tactics, row).ok_or_else(|| {
+                    invalid("O registro de escalação da seleção está indisponível.")
+                })?;
+                clear_from_selection(input, offset, &withdrawn, &mut patches)?;
             }
         }
         Ok(CallUpPlan {
@@ -453,26 +437,6 @@ impl NationalTeams {
             .ok_or_else(|| invalid("O calendário das seleções está indisponível."))?
             .write(input, output, length, changes, patches)
     }
-}
-
-fn remove_from_tactics(mut row: [u8; SELECTION_SIZE], staff: &[i32]) -> [u8; SELECTION_SIZE] {
-    for field in (2..86).step_by(4) {
-        if staff.contains(&i32_at(&row, field)) {
-            row[field..field + 4].copy_from_slice(&(-1i32).to_le_bytes());
-        }
-    }
-    for field in (86..134).step_by(8) {
-        let first = i32_at(&row, field);
-        let second = i32_at(&row, field + 4);
-        if staff.contains(&first) {
-            let next = if staff.contains(&second) { -1 } else { second };
-            row[field..field + 4].copy_from_slice(&next.to_le_bytes());
-            row[field + 4..field + 8].copy_from_slice(&(-1i32).to_le_bytes());
-        } else if staff.contains(&second) {
-            row[field + 4..field + 8].copy_from_slice(&(-1i32).to_le_bytes());
-        }
-    }
-    row
 }
 
 impl Editing {
@@ -611,18 +575,10 @@ impl Editing {
         ) else {
             return Ok(None);
         };
-        let mut table = 0;
-        for _ in 0..2 {
-            let Some(next) = counted_end(input, tactics, table, 6371)? else {
-                return Ok(None);
-            };
-            table = next;
-        }
-        let Some(tactics_end) = counted_end(input, tactics, table, SELECTION_SIZE as u64)? else {
+        let Some(tactics) = selections(input, tactics)? else {
             return Ok(None);
         };
-        let tactics_size = tactics_end - table - 4;
-        if tactics_size < club_count * SELECTION_SIZE as u64 {
+        if tactics.size < club_count * SELECTION_SIZE as u64 {
             return Ok(None);
         }
         let mut cursor = nations * NATION_STATE_SIZE;
@@ -689,10 +645,7 @@ impl Editing {
             squads,
             duty,
             calendar,
-            tactics: Block {
-                offset: tactics.offset + table + 4,
-                size: tactics_size,
-            },
+            tactics,
             club_count,
             staff,
             nationality_flags: nationality_flags(input, index, staff.size / STAFF_SIZE as u64)?,
@@ -739,27 +692,10 @@ fn nationality_flags(
     Ok(Some((records.offset, flags)))
 }
 
-fn counted_end(
-    input: &mut BufReader<File>,
-    block: Block,
-    start: u64,
-    width: u64,
-) -> Result<Option<u64>> {
-    if start + 4 > block.size {
-        return Ok(None);
-    }
-    input.seek(SeekFrom::Start(block.offset + start))?;
-    let mut count = [0; 4];
-    input.read_exact(&mut count)?;
-    let end = u64::from(u32::from_le_bytes(count))
-        .checked_mul(width)
-        .and_then(|bytes| bytes.checked_add(start + 4));
-    Ok(end.filter(|&end| end <= block.size))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tactics::remove_from_tactics;
 
     #[test]
     fn requires_matching_roster_ownership_and_uses_club_range_for_youth() {
