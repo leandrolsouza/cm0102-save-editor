@@ -19,4 +19,6 @@ git tag -a v3.0.0 -m "CM 01/02 Save Editor v3.0.0"
 git push origin v3.0.0
 ```
 
+If pushing a tag does not start a run, open **Actions → Distribuição para Windows → Run workflow** on `main` and enter the existing tag. The job checks out that tag to build the release.
+
 After the job completes, check that the release has all three files and a description. For a stable release, open the public manifest, check its version and test the update from an older version signed with the same key pair. If an upload failure leaves a draft, inspect the artifacts and remove only the incomplete GitHub draft before rerunning the job for the same tag. [Distribution validation checklist (Portuguese)](release-validation.md#distribuição-pública)
