@@ -1,5 +1,9 @@
 # Release Notes
 
+## 3.0.0-beta.12
+
+- Validated the Boca Juniors–Acassuso preseason swap in Restructures through the opening rounds and season rollover. The 2028 save retained the 2027 results, recorded both clubs' previous finishes and generated fixtures for the new groups. [Argentine swap validation (Portuguese)](docs/release-validation.md#virada-da-temporada-argentina)
+
 ## 3.0.0-beta.11
 
 - Switch between Brazilian Portuguese and British English from the footer while keeping the current save and draft open.

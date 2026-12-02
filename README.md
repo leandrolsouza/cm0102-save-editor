@@ -1,6 +1,6 @@
 # CM 01/02 Save Editor
 
-A standalone desktop save editor for Championship Manager 01/02 careers. Version `2.0.0` supports player profile editing and has a local Windows x64 installer. The current development build is `3.0.0-beta.11`, a preview of club editing. [Save compatibility and validation status](docs/compatibility.md)
+A standalone desktop save editor for Championship Manager 01/02 careers. Version `2.0.0` supports player profile editing and has a local Windows x64 installer. The current development build is `3.0.0-beta.12`, a preview of club editing. [Save compatibility and validation status](docs/compatibility.md)
 
 Open an uncompressed save and search for a club or player. Depending on the record, you can edit identity, attributes, preferences, squad details, contracts or career history. Review the changes and export a new `.sav` file. The editor opens the original in read-only mode.
 

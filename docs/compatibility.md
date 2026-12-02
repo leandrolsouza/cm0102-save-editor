@@ -17,14 +17,15 @@ The Windows x64 installer was tested locally. The installed app exported an abil
 
 ## Club editing in 3.0 preview
 
-The `3.0.0-beta.11` Windows x64 preview covers club identity and links, stadiums and facilities, finances and board targets, squads and staff, competitions and history. Both the original CM 3.9.68 and Restructures 26/27 V1.1 loaded, advanced and re-saved exports combining club and player edits. Coverage varies by field. [Beta.11 package validation (Portuguese)](release-validation.md#v300-beta11) · [Field-by-field club matrix (Portuguese)](release-validation.md#matriz-de-compatibilidade-da-v30)
+The `3.0.0-beta.12` Windows x64 preview covers club identity and links, stadiums and facilities, finances and board targets, squads and staff, competitions and history. Both the original CM 3.9.68 and Restructures 26/27 V1.1 loaded, advanced and re-saved exports combining club and player edits. Coverage varies by field. [Beta.12 package validation (Portuguese)](release-validation.md#v300-beta12) · [Field-by-field club matrix (Portuguese)](release-validation.md#matriz-de-compatibilidade-da-v30)
 
 | Preseason swap | Validation status |
 | --- | --- |
 | Original CM 3.9.68, top three English divisions | Tested swaps between adjacent divisions. The game finished the season and generated the next season's fixtures. [Top two divisions (Portuguese)](release-validation.md#troca-de-divisão-antes-da-primeira-rodada-inglesa) · [Second and third divisions (Portuguese)](release-validation.md#troca-entre-segunda-e-terceira-divisões-inglesas) |
 | Restructures 26/27 V1.1, selected English, Brazilian, French, Portuguese, German and Chilean divisions | The game re-saved supported swaps. Results and season rollover coverage vary by case. The club matrix lists the tested divisions and conditions. [Competition matrix (Portuguese)](release-validation.md#competições-e-histórico) |
 | Restructures 26/27 V1.1, top two Uruguayan divisions | The game re-saved Torque–Plaza Colonia and Torque–Cerro after matches in the new divisions. Torque–Fénix also completed the season rollover. [Uruguayan evidence (Portuguese)](release-validation.md#cópias-experimentais-da-troca-uruguaia) |
-| Restructures 26/27 V1.1, top two Argentine divisions and Liga Portugal 2–Liga 3 | Exports passed binary checks. In-game progress and season rollover remain pending. [Argentine evidence (Portuguese)](release-validation.md#cópia-experimental-da-troca-argentina) · [Portuguese evidence (Portuguese)](release-validation.md#troca-entre-liga-portugal-2-e-liga-3) |
+| Restructures 26/27 V1.1, top two Argentine divisions | The game re-saved Boca Juniors–Acassuso after matches in both divisions and after the rollover. The 2028 groups, archived scores and previous finishes were checked. [Argentine evidence (Portuguese)](release-validation.md#virada-da-temporada-argentina) |
+| Restructures 26/27 V1.1, Liga Portugal 2–Liga 3 | The export passed binary checks. In-game progress and season rollover remain pending. [Portuguese evidence (Portuguese)](release-validation.md#troca-entre-liga-portugal-2-e-liga-3) |
 
 The stable 3.0 release and its clean Windows installer test are pending. [Roadmap](../ROADMAP.md#previews-and-goals-for-the-stable-30-release) · [Release acceptance checklist (Portuguese)](release-validation.md#aceite-do-lançamento-da-v30)
 

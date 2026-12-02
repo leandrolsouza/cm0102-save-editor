@@ -140,7 +140,7 @@ As provas cobrem os campos e cenários descritos em cada linha. A disponibilidad
 | Calendário da divisão | Consulta | Consulta | Contagem de partidas disputadas após verificar um confronto por par ordenado para toda a temporada. | Conferido no Tauri com 17 de 380 na Primeira Liga e 24 de 552 na 1ª Divisão Inglesa. |
 | Calendário dos grupos na Argentina | Sem suporte a grupos | Consulta | Na Primera División, mostra as duas fases do grupo do clube. Na Primera Nacional, mostra a fase regular do grupo. | Conferido nas duas divisões com saves de pré-temporada e com partidas disputadas. [Prova nos saves argentinos](#calendário-dos-grupos-na-argentina) |
 | Posição e campanha dos grupos na Argentina | Sem suporte a grupos | Consulta | Posição gravada, pontos, resultados e gols da última fase com partidas no grupo. A campanha inclui os recortes em casa e fora. | A releitura confirmou o Boca Juniors em 5º com 17 pontos e o Acassuso em 10º com 10 pontos na primeira gravação de abril. [Classificações argentinas](#calendário-dos-grupos-na-argentina) |
-| Troca entre Primera División e Primera Nacional argentinas | Sem suporte | Exportação conferida | Troca de pré-temporada com revisão dos dois clubes e desfazer conjunto. | A saída do núcleo coincidiu byte a byte com a prova do Boca Juniors e do Acassuso. A abertura, o avanço e a regravação no jogo seguem pendentes. [Troca argentina](#cópia-experimental-da-troca-argentina) |
+| Troca entre Primera División e Primera Nacional argentinas | Sem suporte | Regravação no jogo · virada de temporada | Troca de pré-temporada com revisão dos dois clubes e desfazer conjunto. | O Restructures regravou Boca Juniors–Acassuso após partidas nas novas divisões e depois da virada. Os inscritos e os calendários de 2028 conferiram. Os resultados de 2027 e o registro da divisão e da colocação anterior dos dois clubes também conferiram. [Primeiras rodadas](#cópia-experimental-da-troca-argentina) · [Virada argentina](#virada-da-temporada-argentina) |
 | Primeira divisão uruguaia | Sem suporte a esse formato | Consulta | Calendário das duas fases principais, com posição e campanha da última fase com partidas. | O Tauri mostrou `120 de 120` na primeira fase e `16 de 120` na segunda na ficha do Montevideo City Torque. [Validação no Restructures e prova de remarcações no CM oficial](#primeira-divisão-uruguaia) |
 | Segunda divisão uruguaia | Sem suporte a esse formato | Consulta | Calendário do grupo inicial e da fase de liga. Campanha e posição no grupo durante a primeira fase e na tabela acumulada durante a fase de liga. | Três gravações confirmaram a transição da fase de grupos até o fechamento da tabela. [Validação com o Fénix](#segunda-divisão-uruguaia) |
 | Troca entre as divisões uruguaias | Sem suporte | Regravação no jogo · virada de temporada | Troca de pré-temporada quando os inscritos, as estatísticas iniciais e os calendários conferem. | Torque–Fénix passou pela virada de temporada com 464 resultados arquivados e 464 jogos gerados. Torque–Plaza Colonia e Torque–Cerro foram regravadas após os dois clubes de cada troca jogarem nas novas divisões. A exportação com o Cerro preservou as 18 linhas de estatísticas herdadas. [Provas da troca](#cópias-experimentais-da-troca-uruguaia) |
@@ -169,7 +169,15 @@ As provas cobrem os campos e cenários descritos em cada linha. A disponibilidad
 | Exportação conjunta de clube e jogador, avanço e regravação | As duas versões regravaram cópias conjuntas. No CM oficial, a contraprova preservou o nome completo original do Arsenal para evitar o aviso de índice. [CM oficial](#exportação-conjunta-no-cm-3968) · [Restructures](#exportação-conjunta-no-restructures) |
 | Proteção contra sobrescrita na exportação | No Windows, o teste sintético confirmou que a publicação recusa um arquivo criado no destino durante a exportação, preserva seu conteúdo e remove a cópia temporária ao encerrar a tentativa. |
 | Cobertura dos marcos de clubes | A matriz indica os campos que ainda precisam de mapeamento ou de prova no jogo. A troca entre as Séries B e C foi regravada após a primeira rodada, o fechamento e a virada da temporada. [Troca brasileira](#troca-entre-as-séries-b-e-c-brasileiras) |
-| Pacote Windows e teste do instalador | O executável extraído do instalador da beta.11 abriu o save uruguaio regravado. A beta.10 foi testada em uma atualização local da beta.9. O teste de instalação em Windows limpo está previsto para a versão candidata. [Pacote da beta.11](#v300-beta11) · [Atualização da beta.10](#v300-beta10) |
+| Pacote Windows e teste do instalador | O executável extraído do instalador da beta.12 abriu o save argentino regravado. A beta.10 foi testada em uma atualização local da beta.9. O teste de instalação em Windows limpo está previsto para a versão candidata. [Pacote da beta.12](#v300-beta12) · [Atualização da beta.10](#v300-beta10) |
+
+### v3.0.0-beta.12
+
+O instalador NSIS local para Windows x64 teve SHA-256 `f4e532312660f490a02d5202bbca72891b0f88eaca38ca4e2cb1fd043510b05f`. O executável extraído declarou a versão `3.0.0-beta.12` e coincidiu byte a byte com o build empacotado, com SHA-256 `ebdbb5083b8db5dbe59100023af2342e9de46aaecfc7288feac40263e7b490cc`.
+
+O executável abriu pelo seletor nativo a regravação de Boca Juniors–Acassuso de 28 de fevereiro de 2027. A ficha mostrou o Boca em terceiro no grupo da Primera Nacional, com dez pontos em quatro jogos. O teste de instalação em Windows limpo está previsto para a versão candidata. [Provas da troca argentina](#cópia-experimental-da-troca-argentina)
+
+Os 75 testes do núcleo Rust, a formatação, o Clippy do núcleo e do Tauri, a verificação TypeScript, o catálogo de diagnósticos e o build de produção passaram.
 
 ### v3.0.0-beta.11
 
@@ -693,7 +701,17 @@ A comparação integral encontrou alterações nos 144 campos previstos. Foram d
 
 O núcleo exportou a troca com o mesmo SHA-256 da cópia experimental e recusou a preparação na carreira de abril. No Tauri para Windows, a prévia mostrou o Boca Juniors na Primera Nacional, com o calendário do grupo de destino. A revisão mostrou as duas mudanças e desfazer pela linha do Acassuso retirou também a do Boca Juniors.
 
-Com o diretório da instalação correto, o CM parou no aviso **Already Running** antes de abrir a carreira. O avanço, a regravação e a virada de temporada permanecem pendentes.
+O núcleo atual reproduziu a exportação byte a byte. O Restructures 26/27 V1.1 abriu `00-arg-swap-editor.sav` em 3 de janeiro de 2027 e regravou a carreira em 28 de fevereiro como `00-arg-swap-editor-feb.sav`, com SHA-256 `a928c94a3c06f4402628a563287716d49b419b35236304f77c99769610897df6`. A origem e a exportação conservaram seus hashes.
+
+O Boca Juniors ficou em terceiro no grupo 1 da Primera Nacional, com dez pontos em quatro partidas (três vitórias e um empate). O Acassuso ficou em 13º no grupo 2 da primeira fase da Primera División, com quatro pontos em sete partidas (uma vitória, um empate e cinco derrotas). A conferência independente validou os inscritos e os 1.032 confrontos nas seis tabelas de grupo, com 95 resultados na primeira fase da Primera División e 70 na Primera Nacional. Os jogos, resultados e gols das classificações conferiram no total, em casa e fora. O núcleo exibiu as mesmas campanhas ao reler o save e só ofereceu a troca na amostra de pré-temporada.
+
+#### Virada da temporada argentina
+
+O Restructures retomou a gravação de fevereiro e gravou `00-arg-swap-editor-feb-d.sav` em 26 de dezembro de 2027. O Boca terminou em primeiro no grupo 1 da Primera Nacional, com 91 pontos. O Acassuso terminou em 29º na classificação acumulada da Primera División. Os 1.032 jogos de grupo e os 52 jogos das fases eliminatórias ou finais tinham placar. O SHA-256 da gravação foi `0b43b568e91b3620cf2dc168e3040f9f596bc874f3e93190ce54a7aaa1f7e17f`.
+
+Em 9 de janeiro de 2028, o jogo gravou `00-arg-swap-editor-feb-d-j.sav` com SHA-256 `01168be9b31f4640c91473f1239a8961097d169bddc442d46707d9e58a8b1db3`. O Boca subiu para a Primera División e o Acassuso desceu para a Primera Nacional. Os campos de divisão e colocação anteriores em `club.dat` passaram a indicar o 1º lugar do Boca na Primera Nacional e o 29º do Acassuso na Primera División, conforme as tabelas de dezembro.
+
+A conferência independente encontrou as mesmas datas, mandos e placares para as 1.084 partidas de 2027. Para 2028, os dois blocos de liga passaram a registrar o novo ano. Os calendários continham 420 jogos pendentes para 30 clubes da Primera División e 612 jogos pendentes para 36 clubes da Primera Nacional. Os inscritos dos seis grupos conferiram com as tabelas e com `club.dat`. O núcleo releu as duas divisões e os campos de temporada anterior. A origem, a exportação e a gravação de fevereiro conservaram seus hashes.
 
 ### Primeira divisão uruguaia
 
