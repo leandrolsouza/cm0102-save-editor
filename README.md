@@ -1,10 +1,32 @@
 # CM 01/02 Save Editor
 
-A standalone Windows x64 save editor for Championship Manager 01/02 careers. Version 3.0 adds club profile editing, a save overview and squad-wide previews for physical condition and morale. [Save compatibility and validation status](docs/compatibility.md)
+A Windows x64 save editor for Championship Manager 01/02. Edit player and club profiles, preview changes to a whole squad, and export a separate copy of your career.
 
-Open an uncompressed save and search for a club or player. Depending on the record, you can edit identity, attributes, preferences, squad details, contracts or career history. Review the changes and export a new `.sav` file. The editor opens the original in read-only mode.
+**[Download the latest Windows x64 installer](https://github.com/leandrolsouza/cm0102-save-editor/releases/latest)** · [Release notes](CHANGELOG.md) · [Save compatibility](docs/compatibility.md)
 
-Open **Settings** in the footer to change the language, display currency or game folder. You can switch between Brazilian Portuguese and British English with a save open and continue editing the same draft. Find the app version and update controls in **About**.
+![Save overview showing the Arsenal career date, player and club search, and editing shortcuts](docs/screenshots/save-overview.jpg)
+
+## Getting started
+
+1. Install the editor on Windows 10 or 11 x64 and open an uncompressed `.sav` file.
+2. From **Home**, search for a player or club, or use **My club**, **Squad** or **Finances** for the selected club.
+3. Stage edits and open **Review changes** to check the saved and proposed values or undo an edit. Select **Export copy** to write a new save. The original stays read-only.
+
+Use **Settings** to change the display currency, game folder or language. The editor supports British English and Brazilian Portuguese and keeps your draft when you switch languages. Use **About** to check the installed version and download signed updates.
+
+## Screenshots
+
+### Quick squad edits
+
+Set a minimum for physical condition or morale for the first team, reserves or entire squad. The preview shows each affected player's current and proposed values before you stage the batch.
+
+![Arsenal squad preview listing current physical condition and the proposed minimum of 95%](docs/screenshots/quick-squad-preview.jpg)
+
+### Club finances
+
+The club profile includes identity, stadium and facilities, finances and board, squad and staff, and competitions and history. The fields available depend on the save and game version.
+
+![Arsenal's finances and board section showing balance, wage bill and estimated transfer budget](docs/screenshots/club-finances.jpg)
 
 ## Documentation
 
