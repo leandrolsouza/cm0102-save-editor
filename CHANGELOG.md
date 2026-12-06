@@ -1,5 +1,14 @@
 # Release Notes
 
+## 3.0.0
+
+- Edit supported club profiles, including identity, stadium and facilities, finances and board, squad and staff, and competition history. See the [compatibility matrix](docs/release-validation.md#matriz-de-compatibilidade-da-v30) for coverage by game version.
+- Open saves on an overview with the career date, unified player and club search, and shortcuts to the club profile, squad, finances and pending changes.
+- Raise physical condition or morale to a chosen minimum for the first team, reserves or entire club squad. Preview the values per player, stage the batch, and undo it in Review or export a separate save.
+- Filter the player and club directories, sort players by current or potential ability, and review staged changes with search and collapsible groups. Open the exported copy directly from the editor.
+- Open up to five recent saves from the start screen and manage language, currency and game installation from Settings.
+- Verified that the original CM 3.9.68 and Restructures 26/27 v1.1 opened, advanced and re-saved copies with quick squad edits. [Validation results](docs/release-validation.md#edição-rápida-no-jogo-e-pacote-assinado-da-300)
+
 ## 3.0.0-rc.1
 
 - Edit supported balances, transfer budget adjustments, wage inputs, income and expenses, investment credits, board roles and targets. Review or undo individual changes and export a new copy. The Arsenal validation checked a negative balance from the currency change and review through the monthly close in CM. [Finance validation](docs/release-validation.md#finanças-e-diretoria)
