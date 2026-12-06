@@ -1,7 +1,7 @@
 use cm_save::{
     Abilities, Error, Index, InjuryRecovery, InternationalRecord, NewLoanRequest, NewSuspension,
-    PreferenceIds, ProfileEdit, ScheduledTransferRequest, Session, SquadState, TransferConditions,
-    TransferExchangeRequest, TransferKind, TransferRequest,
+    PlayerOrder, PreferenceIds, ProfileEdit, QuickSquadField, ScheduledTransferRequest, Session,
+    SquadState, TransferConditions, TransferExchangeRequest, TransferKind, TransferRequest,
 };
 use std::{
     collections::BTreeMap,
@@ -646,6 +646,20 @@ fn distinguishes_homonymous_clubs_across_directory_pages() {
             (city, country, division, show_id)
         );
     }
+    let countries = save.club_directory_countries();
+    assert_eq!(countries.len(), 2);
+    let argentina = countries
+        .iter()
+        .find(|country| country.label == "Argentina")
+        .unwrap();
+    let page = save.club_directory_in_country("uniao", Some(argentina.id), 0, 1);
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].club.id, 3);
+    assert_eq!(
+        save.club_directory_in_country("uniao", Some(argentina.id), 1, 1)
+            .total,
+        1
+    );
 }
 
 #[test]
@@ -4781,6 +4795,108 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
 }
 
 #[test]
+fn quick_squad_checks_the_preview_and_preserves_other_fields_during_undo_and_export() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let mut base = fixture();
+    let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
+    let staff = index.block("staff.dat").unwrap().offset as usize;
+    let player = index.block("player.dat").unwrap().offset as usize;
+    let mut players = [0; 3 * 70];
+    players[..140].copy_from_slice(&base[player..player + 140]);
+    put32(&mut players, 140, 910);
+    let mut fitness = [0; 31 * 3];
+    for (i, (team, condition, morale)) in [(1, 9_000_i16, 8), (1, 9_800, 12), (2, 7_500, 9)]
+        .into_iter()
+        .enumerate()
+    {
+        let row = staff + 110 * i;
+        put32(&mut base, row, i as i32);
+        put32(&mut base, row + 57, 88);
+        base[row + 94] = team;
+        players[70 * i + 69] = morale;
+        put32(&mut fitness, 31 * i, 2001 << 16);
+        put_text(&mut fitness, 31 * i + 8, &condition.to_le_bytes());
+        put_text(&mut fitness, 31 * i + 10, &6_200_i16.to_le_bytes());
+        put32(&mut fitness, 31 * i + 14, -1);
+    }
+    let mut blocks: Vec<_> = index
+        .blocks()
+        .map(|(name, block)| {
+            let start = block.offset as usize;
+            (
+                name,
+                if name == "player.dat" {
+                    &players[..]
+                } else {
+                    &base[start..start + block.size as usize]
+                },
+            )
+        })
+        .collect();
+    blocks.push(("injury.dat", &fitness));
+    let bytes = container(&blocks);
+    fs::write(&source, &bytes).unwrap();
+
+    let mut save = Session::open(&source).unwrap();
+    let preview = save
+        .preview_quick_squad(88, Some(1), QuickSquadField::Fitness, 9_500)
+        .unwrap();
+    assert_eq!(preview.unchanged, 1);
+    assert_eq!(preview.rows.len(), 1);
+    assert_eq!(
+        (preview.rows[0].player_id, preview.rows[0].before),
+        (121, 9_000)
+    );
+    assert_eq!(save.changed_players().count(), 0);
+    let stale = preview.id;
+    let morale = save
+        .preview_quick_squad(88, None, QuickSquadField::Morale, 18)
+        .unwrap();
+    assert_eq!(morale.rows.len(), 3);
+    assert!(save.stage_quick_squad(stale).is_err());
+    assert_eq!(save.changed_players().count(), 0);
+    save.stage_quick_squad(morale.id).unwrap();
+    let preview = save
+        .preview_quick_squad(88, Some(1), QuickSquadField::Fitness, 9_500)
+        .unwrap();
+    save.stage_quick_squad(preview.id).unwrap();
+    let player = save.player(121).unwrap();
+    let state = save.pending_squad_state(player).unwrap();
+    assert_eq!(
+        (state.fitness, state.morale, state.match_fitness),
+        (Some(9_500), 18, Some(6_200))
+    );
+    save.undo_quick_squad(morale.id).unwrap();
+    assert_eq!(
+        save.pending_squad_state(save.player(121).unwrap())
+            .unwrap()
+            .morale,
+        8
+    );
+    assert!(save.export(&source).is_err());
+    assert_eq!(save.quick_squad_batches(121).count(), 1);
+    save.export(&copy).unwrap();
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+    let reread = Session::open(&copy).unwrap();
+    let state = reread.squad_state(reread.player(121).unwrap());
+    assert_eq!(
+        (state.fitness, state.morale, state.match_fitness),
+        (Some(9_500), 8, Some(6_200))
+    );
+    let output = fs::read(&copy).unwrap();
+    let fitness_offset = Index::read(Cursor::new(&bytes), bytes.len() as u64)
+        .unwrap()
+        .block("injury.dat")
+        .unwrap()
+        .offset as usize;
+    let mut expected = bytes;
+    put_text(&mut expected, fitness_offset + 8, &9_500_i16.to_le_bytes());
+    assert_eq!(output, expected);
+}
+
+#[test]
 fn squad_and_contract_export_preserves_unrelated_bytes() {
     let dir = FixtureDir::new();
     let source = dir.0.join("test.sav");
@@ -5123,6 +5239,39 @@ fn reads_clubs_and_links_players_even_with_missing_references() {
         None
     );
     assert!(session.player(910).is_err());
+}
+
+#[test]
+fn orders_filtered_players_before_pagination_using_prepared_abilities() {
+    let dir = FixtureDir::new();
+    let path = dir.0.join("test.sav");
+    fs::write(&path, fixture()).unwrap();
+    let mut save = Session::open(&path).unwrap();
+    let page = |save: &Session, order, club, start| {
+        let page = save.find_players("", club, None, Some(order), start, 1);
+        (page.total, page.items[0].id)
+    };
+    assert_eq!(
+        page(&save, PlayerOrder::CurrentAscending, None, 0),
+        (2, 322)
+    );
+    assert_eq!(
+        page(&save, PlayerOrder::CurrentAscending, None, 1),
+        (2, 121)
+    );
+    assert_eq!(
+        page(&save, PlayerOrder::PotentialDescending, Some(88), 0),
+        (1, 121)
+    );
+    save.stage(322, Abilities { ca: 180, pa: 195 }).unwrap();
+    assert_eq!(
+        page(&save, PlayerOrder::CurrentDescending, None, 0),
+        (2, 322)
+    );
+    assert_eq!(
+        page(&save, PlayerOrder::PotentialDescending, None, 0),
+        (2, 322)
+    );
 }
 
 #[test]

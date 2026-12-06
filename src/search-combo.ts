@@ -8,19 +8,20 @@ type ComboMarkup = {
   choice?: string;
   describedBy?: string;
   placeholder?: string;
+  disabled?: boolean;
 };
 
 function escapeAttribute(text: string): string {
   return text.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
 }
 
-export function searchCombo(id: string, { name, value = "", choice, describedBy, placeholder = copy("typeToSearch") }: ComboMarkup = {}): string {
+export function searchCombo(id: string, { name, value = "", choice, describedBy, placeholder = copy("typeToSearch"), disabled }: ComboMarkup = {}): string {
   const inputLabel = resolveCopy(value);
   return `<div class="search-combo">
     <input id="${id}" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false"
       aria-controls="${id}-options" ${choice === undefined ? "" : 'aria-required="true"'} ${describedBy ? `aria-describedby="${describedBy}"` : ""}
       ${name && choice === undefined ? `name="${name}"` : ""} value="${escapeAttribute(inputLabel)}"${inputLabel !== value ? ` data-copy-value="${escapeAttribute(value)}"` : ""}
-      placeholder="${escapeAttribute(placeholder)}" autocomplete="off" spellcheck="false">
+      placeholder="${escapeAttribute(placeholder)}" autocomplete="off" spellcheck="false"${disabled ? " disabled" : ""}>
     ${choice === undefined ? "" : `<input type="hidden" name="${name}" value="${escapeAttribute(choice)}" data-search-choice>`}
     <div class="search-combo-popup" hidden>
       <div id="${id}-options" class="search-combo-options" role="listbox"></div>
@@ -38,9 +39,12 @@ type ComboConfig<T> = {
   onSelect?: (item: T) => void;
   minLength?: number;
   pageSize?: number;
+  selectFirstOnEnter?: boolean;
 };
 
-export function mountSearchCombo<T>(input: HTMLInputElement, { load, onSelect, minLength = 2, pageSize }: ComboConfig<T>) {
+export function mountSearchCombo<T>(input: HTMLInputElement, {
+  load, onSelect, minLength = 2, pageSize, selectFirstOnEnter = false,
+}: ComboConfig<T>) {
   const root = input.closest<HTMLElement>(".search-combo")!;
   const choice = root.querySelector<HTMLInputElement>("[data-search-choice]");
   const popup = root.querySelector<HTMLElement>(".search-combo-popup")!;
@@ -103,8 +107,13 @@ export function mountSearchCombo<T>(input: HTMLInputElement, { load, onSelect, m
     popup.hidden = false;
     input.setAttribute("aria-expanded", "true");
     const box = input.getBoundingClientRect();
-    const bottom = input.closest("main")?.getBoundingClientRect().bottom ?? window.innerHeight;
-    root.classList.toggle("search-combo-above", bottom - box.bottom < 240 && box.top > 240);
+    const fields = input.closest(".profile-fields")?.getBoundingClientRect();
+    const bottom = fields?.bottom ?? input.closest("main")?.getBoundingClientRect().bottom ?? window.innerHeight;
+    const below = bottom - box.bottom;
+    const above = box.top - (fields?.top ?? 0);
+    const opensAbove = below < 240 && (fields ? above > below : above > 240);
+    root.classList.toggle("search-combo-above", opensAbove);
+    if (fields) root.style.setProperty("--search-combo-space", `${Math.max(0, (opensAbove ? above : below) - 6)}px`);
     highlight(-1);
     if (query.length < minLength) {
       clearResults();
@@ -203,7 +212,10 @@ export function mountSearchCombo<T>(input: HTMLInputElement, { load, onSelect, m
     } else if (key === "Enter" && (!popup.hidden || onSelect)) {
       event.preventDefault();
       if (active >= 0) select(active);
-      else if (!choice && !onSelect) close();
+      else if (selectFirstOnEnter && !popup.hidden && !options.hasAttribute("aria-busy")) {
+        const first = items.findIndex((option) => !option.disabled);
+        if (first >= 0) select(first);
+      } else if (!choice && !onSelect) close();
     } else if (key === "Escape" && !popup.hidden) {
       event.preventDefault();
       if (choice) {

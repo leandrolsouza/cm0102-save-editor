@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#101b2a">
     <title>CM 01/02 Save Editor</title>
+    <link rel="stylesheet" href="/src/style.css">
   </head>
   <body>
     <div class="shell">
@@ -13,10 +14,10 @@
           <span class="brand-mark" aria-hidden="true"></span>
           <div>
             <div class="brand-title">CM 01/02 Save Editor</div>
-            <div id="source" class="source">Nenhum save aberto</div>
+            <div id="source" class="source" hidden></div>
           </div>
         </div>
-        <button id="open" class="button primary" type="button" data-i18n="open">Abrir save</button>
+        <button id="open" class="button primary" type="button" data-i18n="openAnother" hidden>Abrir outro save</button>
         <div class="window-controls" role="group" data-i18n-label="windowControls" aria-label="Controles da janela" hidden>
           <button id="window-minimize" class="window-button" type="button" data-i18n-label="minimise" aria-label="Minimizar" data-i18n-title="minimise" title="Minimizar">
             <span class="window-icon minimize-icon" aria-hidden="true"></span>
@@ -30,41 +31,79 @@
         </div>
       </header>
 
-      <aside class="sidebar" data-i18n-label="editorNavigation" aria-label="Navegação do editor">
+      <aside class="sidebar" data-i18n-label="editorNavigation" aria-label="Navegação do editor" hidden>
         <nav data-i18n-label="saveAreas" aria-label="Áreas do save">
+          <button type="button" class="nav-button" data-nav="overview" disabled data-i18n="overviewNav">Início</button>
           <button type="button" class="nav-button" data-nav="clubs" disabled data-i18n="clubs">Clubes</button>
           <button type="button" class="nav-button" data-nav="players" disabled data-i18n="players">Jogadores</button>
-          <button type="button" class="nav-button" data-nav="review" disabled data-i18n="review">Revisar alterações</button>
+          <button type="button" class="nav-button review-nav" data-nav="review" aria-describedby="review-status" disabled>
+            <span data-i18n="review">Revisar alterações</span>
+            <span id="review-count" class="review-count" aria-hidden="true" hidden></span>
+          </button>
         </nav>
+        <span class="sr-only" id="review-status" role="status"></span>
         <div class="pitch" aria-hidden="true"><span></span></div>
       </aside>
 
-      <main id="main" tabindex="-1"></main>
+      <div class="workspace">
+        <div id="operation-announcement" class="sr-only" role="alert"></div>
+        <div id="operation-status-announcement" class="sr-only" role="status"></div>
+        <div id="operation-notice" class="operation-notice" hidden>
+          <p id="operation-message" aria-hidden="true"></p>
+          <div id="operation-actions" class="actions">
+            <button id="operation-retry" class="button" type="button" hidden></button>
+            <button id="operation-dismiss" class="status-button" type="button" data-i18n="dismissNotification">Dispensar</button>
+          </div>
+        </div>
+        <main id="main" tabindex="-1">
+          <section class="welcome" aria-labelledby="welcome-heading">
+            <h1 id="welcome-heading" data-i18n="welcome">Abra uma carreira</h1>
+            <p data-i18n="chooseSave">Selecione um arquivo .sav descompactado do Championship Manager 01/02.</p>
+            <button type="button" class="button primary" data-action="open" data-i18n="open" disabled>Abrir save</button>
+            <span id="startup-progress" class="startup-progress" role="status">
+              <span class="startup-spinner" aria-hidden="true"></span>
+              <span data-i18n="startingEditor">Carregando o editor…</span>
+            </span>
+          </section>
+        </main>
+      </div>
 
       <footer class="status-bar">
-        <span id="status" role="status">Pronto para abrir um save</span>
-        <span id="pending" class="pending" hidden></span>
+        <span id="status" role="status"></span>
         <div class="app-status">
           <span class="sr-only" id="update-announcement" role="status"></span>
           <button id="update-notice" class="status-button pending" type="button" hidden></button>
-          <span id="app-version" hidden></span>
-          <label class="currency-setting" for="display-currency">
-            <span data-i18n="displayCurrency">Moeda</span>
-            <select id="display-currency"></select>
-          </label>
-          <button id="currency-installation" class="status-button" type="button" data-i18n="currencyInstallation">Pasta do jogo</button>
-          <button id="currency-from-save" class="status-button" type="button" data-i18n="currencyFromSave" hidden>Detectar pelo save</button>
-          <label class="language-setting" for="locale">
-            <span data-i18n="language">Idioma</span>
-            <select id="locale">
-              <option value="pt-BR" lang="pt-BR">Português (Brasil)</option>
-              <option value="en-GB" lang="en-GB">English (UK)</option>
-            </select>
-          </label>
+          <button id="settings-open" class="status-button" type="button" aria-haspopup="dialog" data-i18n="settings">Configurações</button>
           <button id="about-open" class="status-button" type="button" data-copy="about">Sobre</button>
         </div>
       </footer>
     </div>
+    <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-heading">
+      <h2 id="settings-heading" data-i18n="settings">Configurações</h2>
+      <div class="settings-field">
+        <label for="locale" data-i18n="language">Idioma</label>
+        <select id="locale" autofocus>
+          <option value="pt-BR" lang="pt-BR">Português (Brasil)</option>
+          <option value="en-GB" lang="en-GB">English (UK)</option>
+        </select>
+      </div>
+      <div class="settings-field">
+        <label for="display-currency" data-i18n="displayCurrency">Moeda</label>
+        <select id="display-currency"></select>
+      </div>
+      <section class="settings-folder" aria-labelledby="settings-folder-heading">
+        <h3 id="settings-folder-heading" data-i18n="currencyInstallation">Pasta do jogo</h3>
+        <p id="currency-folder" class="muted"></p>
+        <div class="actions">
+          <button id="currency-installation" class="button" type="button" data-i18n="chooseGameFolder">Escolher pasta…</button>
+          <button id="currency-from-save" class="button" type="button" data-i18n="currencyFromSave" hidden>Detectar pelo save</button>
+        </div>
+      </section>
+      <p id="settings-status" role="status"></p>
+      <form method="dialog" class="actions">
+        <button class="button" data-i18n="close">Fechar</button>
+      </form>
+    </dialog>
     <dialog id="about-dialog" aria-labelledby="about-heading">
       <h2 id="about-heading" data-copy="aboutCm0102SaveEditor">Sobre o CM 01/02 Save Editor</h2>
       <p id="about-version" class="about-version" hidden></p>
@@ -93,6 +132,16 @@
           <button class="button" value="cancel" autofocus data-i18n="cancel">Cancelar</button>
           <button class="button" value="discard" data-i18n="discard">Descartar</button>
           <button class="button primary" value="export" data-i18n="exportCopy">Exportar cópia</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="discard-dialog" aria-labelledby="discard-heading" aria-describedby="discard-description">
+      <form method="dialog">
+        <h2 id="discard-heading" data-i18n="discardAllChanges">Descartar todas as alterações</h2>
+        <p id="discard-description"></p>
+        <div class="actions">
+          <button class="button" value="cancel" autofocus data-i18n="cancel">Cancelar</button>
+          <button class="button danger-button" value="discard" data-i18n="discardAllChanges">Descartar todas as alterações</button>
         </div>
       </form>
     </dialog>

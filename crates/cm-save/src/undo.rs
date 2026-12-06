@@ -8,7 +8,7 @@ fn store<T: PartialEq>(map: &mut BTreeMap<i32, T>, id: i32, original: T, value: 
     }
 }
 
-fn unknown() -> Error {
+pub(super) fn unknown() -> Error {
     invalid("A alteração selecionada está indisponível. Atualize a revisão.")
 }
 
@@ -224,6 +224,9 @@ impl Session {
     }
 
     fn undo_squad(&mut self, id: i32, field: &str) -> Result<()> {
+        if self.undo_quick_squad_player(id, field)? {
+            return Ok(());
+        }
         let player = self.player(id)?;
         let original = self.squad_state(player);
         let mut pending = self.pending_squad_state(player).ok_or_else(unknown)?;
@@ -255,7 +258,7 @@ impl Session {
             }
             _ => return Err(unknown()),
         }
-        store(&mut self.squad_edits, id, original, pending);
+        self.set_squad_edit(id, original, pending);
         Ok(())
     }
 

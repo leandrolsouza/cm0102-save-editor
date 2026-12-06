@@ -5,9 +5,9 @@ mod updates;
 use cm_save::{
     Abilities, AttributeCopyDraft, AttributeValue, ContractTerms, Error as SaveError, Identity,
     InjuryRecovery, InternationalRecord, LoanContract, NewLoanRequest, NewSuspension, Player,
-    PreferenceIds, PreferenceTarget, Preferences, ProfileEdit, ScheduledTransferRequest, Session,
-    SquadState, Suspension, TransferConditions, TransferExchangeRequest, TransferKind,
-    TransferRequest,
+    PlayerOrder, PreferenceIds, PreferenceTarget, Preferences, ProfileEdit, QuickSquadField,
+    ScheduledTransferRequest, Session, SquadState, Suspension, TransferConditions,
+    TransferExchangeRequest, TransferKind, TransferRequest,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -20,6 +20,9 @@ use tauri::State;
 
 #[derive(Default)]
 struct Editor(Arc<Mutex<Option<Session>>>);
+
+#[derive(Default)]
+struct ExportedCopy(Arc<Mutex<Option<PathBuf>>>);
 
 impl Editor {
     fn use_session<T, E: From<String>>(
@@ -42,6 +45,8 @@ impl Editor {
 struct SaveInfo {
     path: String,
     name: String,
+    current_date: Option<String>,
+    managed_clubs: Vec<ClubItem>,
 }
 
 #[derive(Serialize)]
@@ -287,6 +292,7 @@ struct PlayerProfile {
     preferences: Option<PreferenceItem>,
     squad_state: Option<SquadItem>,
     pending_squad_state: Option<SquadItem>,
+    quick_squad_batches: Vec<QuickSquadBatchItem>,
     linked_club_team: bool,
     can_add_injury: bool,
     suspensions: Vec<SuspensionItem>,
@@ -971,6 +977,14 @@ impl PlayerProfile {
             squad_state: (include_all_attributes || pending_squad.is_some())
                 .then(|| save.squad_state(player).into()),
             pending_squad_state: pending_squad.map(Into::into),
+            quick_squad_batches: save
+                .quick_squad_batches(player.id)
+                .map(|(id, field, club)| QuickSquadBatchItem {
+                    id,
+                    field: field.key(),
+                    club: club.name.clone(),
+                })
+                .collect(),
             linked_club_team: save.can_move_between_linked_teams(player),
             can_add_injury: include_all_attributes && save.can_add_injury(player),
             suspensions: save
@@ -1140,6 +1154,14 @@ async fn open_save(
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
+            current_date: save.current_date(),
+            managed_clubs: save
+                .managed_clubs()
+                .map(|club| ClubItem {
+                    id: club.id,
+                    name: club.name.clone(),
+                })
+                .collect(),
         };
         *state
             .lock()
@@ -1172,14 +1194,169 @@ fn find_clubs(
     })
 }
 
+#[derive(Serialize)]
+struct SaveSearchItem {
+    id: i32,
+    name: String,
+    kind: &'static str,
+    club: Option<String>,
+}
+
+#[tauri::command]
+fn search_save(
+    query: String,
+    start: usize,
+    editor: State<Editor>,
+) -> Result<Page<SaveSearchItem>, String> {
+    editor.use_session(|save| {
+        let club_count = save.clubs(&query, 0, 0).total;
+        let player_count = save.players(&query, None, 0, 0).total;
+        let paired = club_count.min(player_count) * 2;
+        let total = club_count + player_count;
+        let club_offset = |index: usize| {
+            index.min(paired).div_ceil(2)
+                + if club_count > player_count { index.saturating_sub(paired) } else { 0 }
+        };
+        let start = start.min(total);
+        let end = (start + 16).min(total);
+        let club_start = club_offset(start);
+        let clubs = save.clubs(&query, club_start, club_offset(end) - club_start);
+        let player_start = start - club_start;
+        let players = save.players(
+            &query,
+            None,
+            player_start,
+            end - club_offset(end) - player_start,
+        );
+        let mut clubs = clubs.items.into_iter();
+        let mut players = players.items.into_iter();
+        let items = (start..end)
+            .filter_map(|index| {
+                if club_offset(index + 1) > club_offset(index) {
+                    clubs.next().map(|club| SaveSearchItem {
+                        id: club.id,
+                        name: club.name.clone(),
+                        kind: "club",
+                        club: None,
+                    })
+                } else {
+                    players.next().map(|player| SaveSearchItem {
+                        id: player.id,
+                        name: player.name.clone(),
+                        kind: "player",
+                        club: save
+                            .prepared_player_club(player)
+                            .and_then(|id| save.club(id))
+                            .map(|club| club.name.clone()),
+                    })
+                }
+            })
+            .collect();
+        Ok(Page { items, total })
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum QuickSquadFieldInput {
+    Fitness,
+    Morale,
+}
+
+#[derive(Serialize)]
+struct QuickSquadPreviewItem {
+    id: u32,
+    rows: Vec<QuickSquadPreviewRowItem>,
+    skipped: usize,
+    unchanged: usize,
+    already_staged: usize,
+}
+
+#[derive(Serialize)]
+struct QuickSquadPreviewRowItem {
+    name: String,
+    before: i16,
+    after: i16,
+}
+
+#[derive(Serialize)]
+struct QuickSquadBatchItem {
+    id: u32,
+    field: &'static str,
+    club: String,
+}
+
+#[tauri::command]
+fn preview_quick_squad(
+    club: i32,
+    squad: Option<u8>,
+    field: QuickSquadFieldInput,
+    minimum: i16,
+    editor: State<Editor>,
+) -> Result<QuickSquadPreviewItem, String> {
+    editor.use_session(|save| {
+        let field = match field {
+            QuickSquadFieldInput::Fitness => QuickSquadField::Fitness,
+            QuickSquadFieldInput::Morale => QuickSquadField::Morale,
+        };
+        let preview = save
+            .preview_quick_squad(club, squad, field, minimum)
+            .map_err(|error| error.to_string())?;
+        let rows = preview
+            .rows
+            .iter()
+            .map(|row| {
+                let player = save.player(row.player_id).map_err(|error| error.to_string())?;
+                Ok::<_, String>(QuickSquadPreviewRowItem {
+                    name: player.name.clone(),
+                    before: row.before,
+                    after: row.after,
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(QuickSquadPreviewItem {
+            id: preview.id,
+            rows,
+            skipped: preview.skipped,
+            unchanged: preview.unchanged,
+            already_staged: preview.already_staged,
+        })
+    })
+}
+
+#[tauri::command]
+fn stage_quick_squad(id: u32, editor: State<Editor>) -> Result<Vec<PlayerProfile>, String> {
+    editor.use_session(|save| {
+        save.stage_quick_squad(id)
+            .map_err(|error| error.to_string())?;
+        Ok(save
+            .changed_players()
+            .map(|player| PlayerProfile::from_player(save, player, false))
+            .collect())
+    })
+}
+
+#[tauri::command]
+fn undo_quick_squad(id: u32, editor: State<Editor>) -> Result<Vec<PlayerProfile>, String> {
+    editor.use_session(|save| {
+        save.undo_quick_squad(id)
+            .map_err(|error| error.to_string())?;
+        Ok(save
+            .changed_players()
+            .map(|player| PlayerProfile::from_player(save, player, false))
+            .collect())
+    })
+}
+
 #[tauri::command]
 fn find_club_directory(
     query: String,
+    country_id: Option<i32>,
     start: usize,
     editor: State<Editor>,
 ) -> Result<Page<ClubDirectoryItem>, String> {
     editor.use_session(|save| {
-        let page = save.club_directory(&query, start, 50);
+        let page = save.club_directory_in_country(&query, country_id, start, 50);
         Ok(Page {
             total: page.total,
             items: page
@@ -1195,6 +1372,17 @@ fn find_club_directory(
                 })
                 .collect(),
         })
+    })
+}
+
+#[tauri::command]
+fn club_directory_countries(editor: State<Editor>) -> Result<Vec<ClubOptionItem>, String> {
+    editor.use_session(|save| {
+        Ok(save
+            .club_directory_countries()
+            .into_iter()
+            .map(ClubOptionItem)
+            .collect())
     })
 }
 
@@ -1734,11 +1922,21 @@ fn undo_club_field(
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PlayerOrderItem {
+    CaAsc,
+    CaDesc,
+    PaAsc,
+    PaDesc,
+}
+
 #[tauri::command]
 fn find_players(
     query: String,
     club_id: Option<i32>,
     squad: Option<u8>,
+    order: Option<PlayerOrderItem>,
     start: usize,
     editor: State<Editor>,
 ) -> Result<Page<PlayerItem>, String> {
@@ -1746,7 +1944,13 @@ fn find_players(
         if squad.is_some_and(|team| club_id.is_none() || !matches!(team, 1 | 2)) {
             return Err("Selecione uma equipe do clube.".into());
         }
-        let page = save.players_in_squad(&query, club_id, squad, start, 50);
+        let order = order.map(|order| match order {
+            PlayerOrderItem::CaAsc => PlayerOrder::CurrentAscending,
+            PlayerOrderItem::CaDesc => PlayerOrder::CurrentDescending,
+            PlayerOrderItem::PaAsc => PlayerOrder::PotentialAscending,
+            PlayerOrderItem::PaDesc => PlayerOrder::PotentialDescending,
+        });
+        let page = save.find_players(&query, club_id, squad, order, start, 50);
         Ok(Page {
             total: page.total,
             items: page
@@ -2055,18 +2259,73 @@ fn discard_changes(editor: State<Editor>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn export_save(path: PathBuf, editor: State<'_, Editor>) -> Result<(), SaveOperationError> {
+async fn export_save(
+    path: PathBuf,
+    editor: State<'_, Editor>,
+    exported: State<'_, ExportedCopy>,
+) -> Result<(), SaveOperationError> {
     let state = Editor(editor.0.clone());
+    let exported = exported.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        state.use_session(|save| save.export(&path).map_err(SaveOperationError::from))
+        let mut last = exported.lock().map_err(|error| error.to_string())?;
+        state.use_session(|save| save.export(&path).map_err(SaveOperationError::from))?;
+        *last = Some(path);
+        Ok(())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn show_exported_copy_in_folder(exported: State<'_, ExportedCopy>) -> Result<(), ()> {
+    let exported = exported.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = exported.lock().map_err(|_| ())?.clone().ok_or(())?;
+        select_exported_file(&path)
+    })
+    .await
+    .map_err(|_| ())?
+}
+
+#[cfg(windows)]
+fn select_exported_file(path: &std::path::Path) -> Result<(), ()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{
+        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
+        UI::Shell::{SHOpenFolderAndSelectItems, SHParseDisplayName},
+    };
+
+    let path = std::path::absolute(path).map_err(|_| ())?;
+    if !path.is_file() {
+        return Err(());
+    }
+    let target: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // O Shell recebe um caminho terminado em NUL. O PIDL e a inicialização COM
+    // são liberados no mesmo thread, inclusive se a seleção falhar.
+    unsafe {
+        if CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) < 0 {
+            return Err(());
+        }
+        let mut item = null_mut();
+        let parsed = SHParseDisplayName(target.as_ptr(), null_mut(), &mut item, 0, null_mut());
+        let selected =
+            parsed >= 0 && !item.is_null() && SHOpenFolderAndSelectItems(item, 0, null(), 0) >= 0;
+        CoTaskMemFree(item.cast());
+        CoUninitialize();
+        selected.then_some(()).ok_or(())
+    }
+}
+
+#[cfg(not(windows))]
+fn select_exported_file(_: &std::path::Path) -> Result<(), ()> {
+    Err(())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Editor::default())
+        .manage(ExportedCopy::default())
         .manage(updates::AppUpdate::default())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -2082,9 +2341,14 @@ fn main() {
             updates::install_app_update,
             updates::open_project_link,
             open_save,
+            search_save,
+            preview_quick_squad,
+            stage_quick_squad,
+            undo_quick_squad,
             read_game_currency,
             find_clubs,
             find_club_directory,
+            club_directory_countries,
             club_profile,
             club_transfer_clauses,
             load_club_links,
@@ -2127,6 +2391,7 @@ fn main() {
             undo_field,
             discard_changes,
             export_save,
+            show_exported_copy_in_folder,
         ])
         .run(tauri::generate_context!())
         .expect("Falha ao iniciar o CM 01/02 Save Editor");

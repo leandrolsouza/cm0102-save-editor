@@ -8,19 +8,21 @@ import { attributeGroupLabel, attributeLabel } from "./attribute-labels";
 import { clubReviewLabel, clubReviewValue } from "./club-translation";
 import { mountPreferences, preferenceChanges, type PreferenceIds, type Preferences } from "./preferences";
 import { historyChanges, mountCareerHistory, type CareerRow } from "./history";
-import { clearProfileErrors, showProfileError, validateProfileForm } from "./profile-validation";
+import { clearProfileErrors, revealProfileTarget, showProfileError, validateProfileForm } from "./profile-validation";
+import { profileActionRow, syncProfileEditStatus } from "./profile-actions";
 import { mountSearchCombo, searchCombo } from "./search-combo";
-import { mountAttributeCopy } from "./attribute-copy";
-import { mountClubProfile, type ClubChange, type ClubProfile, type ClubSection, type FinancePeriod } from "./club-profile";
+import { countrySearchText, directoryCountry } from "./directory-countries";
+import type { ClubChange, ClubProfile, ClubSection, FinancePeriod } from "./club-profile";
 import { observeFieldHelp } from "./field-help";
 import { moneyFormData, moneyMarkup, mountMoneyInputs, refreshMoneyInputs } from "./money-display";
 import { configureCurrency, gameCurrencies, isCurrencyChoice, type CurrencyChoice, type GameCurrency } from "./currency";
 import { readNewSuspension, readSquad, showSquad, squadChanges, suspensionChanges, wireAvailability, type SquadAvailability, type SquadState } from "./squad";
 import { contractChanges, loanChanges, newLoanChanges, readContract, readNewLoan, readScheduledTransfer, readTransfer, releaseChanges, scheduledTransferChanges, showContract, showFutureTransfer, showLoan, showNewLoanEditor, showRelease, showTransferEditor, transferChanges, wireContract, wireTransfers, type Contract, type FutureTransfer, type Loan, type NewLoan, type Release, type ScheduledTransfer } from "./contracts";
 import { isLocale, locale, setLocale, t, translateMarkup } from "./i18n";
-import "./style.css";
+import { quickSquadLabel, renderOverview, type OverviewState, type QuickSquadBatch } from "./save-overview";
 
 type SaveInfo = { name: string; path: string };
+type ActiveSave = SaveInfo & { current_date: string | null; managed_clubs: Club[] };
 type Club = { id: number; name: string };
 type ClubDirectoryEntry = Club & { city: string | null; country: string | null; division: string | null; show_id: boolean };
 type Abilities = { ca: number; pa: number };
@@ -33,28 +35,46 @@ type CallUpEditor = { current: number; options: Club[] };
 const internationalFields = [["caps", copy("internationalCaps")], ["goals", copy("internationalGoals")]] as const;
 const eligibilityLabel = copy("restrictToPrimaryNationality");
 type Attribute = { key: string; group: string; original: number; value: number; raw: number | null; original_raw: number | null; minimum: number; maximum: number; edited: boolean };
-type PlayerProfile = Player & SquadAvailability & { names: [string, string, string]; pending_names: [string, string, string] | null; can_create_names: [boolean, boolean, boolean]; identity: Identity; pending_identity: Identity | null; academy_arrival: string | null; international: InternationalRecord; pending_international: InternationalRecord | null; call_up: CallUp | null; call_up_editor: CallUpEditor | null; pending_call_up: Club | null; current_date: string | null; has_country_catalog: boolean; attributes: Attribute[]; preferences: Preferences | null; squad_state: SquadState | null; pending_squad_state: SquadState | null; contract: Contract | null; contract_club: string | null; loan: Loan | null; release: Release | null; future_transfer: FutureTransfer | null; pending_transfer: FutureTransfer | null; scheduled_transfer: ScheduledTransfer | null; can_schedule_transfer: boolean; free_signing_date: string | null; pre_contract_date: string | null; can_create_loan: boolean; pending_new_loan: NewLoan | null; has_career_history: boolean; career_history_changes: CareerRow[] };
+type PlayerProfile = Player & SquadAvailability & { names: [string, string, string]; pending_names: [string, string, string] | null; can_create_names: [boolean, boolean, boolean]; identity: Identity; pending_identity: Identity | null; academy_arrival: string | null; international: InternationalRecord; pending_international: InternationalRecord | null; call_up: CallUp | null; call_up_editor: CallUpEditor | null; pending_call_up: Club | null; current_date: string | null; has_country_catalog: boolean; attributes: Attribute[]; preferences: Preferences | null; squad_state: SquadState | null; pending_squad_state: SquadState | null; quick_squad_batches: QuickSquadBatch[]; contract: Contract | null; contract_club: string | null; loan: Loan | null; release: Release | null; future_transfer: FutureTransfer | null; pending_transfer: FutureTransfer | null; scheduled_transfer: ScheduledTransfer | null; can_schedule_transfer: boolean; free_signing_date: string | null; pre_contract_date: string | null; can_create_loan: boolean; pending_new_loan: NewLoan | null; has_career_history: boolean; career_history_changes: CareerRow[] };
 const nationalityLabels = [copy("primaryNationality"), copy("secondaryNationality")];
 const nameLabels = [copy("firstName"), copy("surname"), copy("commonName")];
 type Page<T> = { items: T[]; total: number };
 type ListKind = "clubs" | "players" | "roster";
-type ListView = { kind: ListKind; query: string; start: number; club?: Club; clubProfile?: ClubView; squad?: number };
-type ClubView = { kind: "club"; id: number; from: ListView | "review"; section: ClubSection; name?: string; honour?: number; field?: string; groundId?: number; financePeriod?: FinancePeriod; installmentStart?: number };
+type PlayerOrder = `${keyof Abilities}_${"asc" | "desc"}`;
+type ListView = { kind: ListKind; query: string; start: number; club?: Club; clubProfile?: ClubView; squad?: number; fromOverview?: boolean;
+  countryId?: number; clubFilter?: Club; order?: PlayerOrder };
+type ReviewOrigin = { id: string; scrollTop: number };
+type OverviewView = { kind: "overview" };
+type ClubView = { kind: "club"; id: number; from: ListView | OverviewView | "review"; section: ClubSection; name?: string; honour?: number; field?: string; groundId?: number; financePeriod?: FinancePeriod; installmentStart?: number; reviewOrigin?: ReviewOrigin; openGroups?: Set<string> };
 type ProfileSection = "identity" | "national" | "attributes" | "squad" | "contract" | "preferences" | "history";
-type DetailView = { kind: "detail"; id: number; from: ListView | "review"; section?: ProfileSection;
-  listPosition?: { index: number; total: number; ids: number[] }; historyStart?: number; attributeGroup?: string; reviewAttribute?: string; fromMovements?: boolean };
-type View = ListView | { kind: "welcome" } | DetailView | ClubView | { kind: "review" };
+type DetailView = { kind: "detail"; id: number; from: ListView | OverviewView | "review"; section?: ProfileSection;
+  listPosition?: { index: number; total: number; ids: number[] }; historyStart?: number; attributeGroup?: string; reviewField?: string; reviewOrigin?: ReviewOrigin; fromMovements?: boolean };
+type View = ListView | OverviewView | { kind: "welcome" } | DetailView | ClubView | { kind: "review" };
 
 const main = document.querySelector<HTMLElement>("#main")!;
+const welcome = main.querySelector<HTMLElement>(".welcome")!;
+const welcomeOpen = welcome.querySelector<HTMLButtonElement>('[data-action="open"]')!;
 const status = document.querySelector<HTMLElement>("#status")!;
+const operationNotice = document.querySelector<HTMLElement>("#operation-notice")!;
+const operationMessage = document.querySelector<HTMLElement>("#operation-message")!;
+const operationAnnouncement = document.querySelector<HTMLElement>("#operation-announcement")!;
+const operationStatusAnnouncement = document.querySelector<HTMLElement>("#operation-status-announcement")!;
+const operationActions = document.querySelector<HTMLElement>("#operation-actions")!;
+const operationRetry = document.querySelector<HTMLButtonElement>("#operation-retry")!;
 const source = document.querySelector<HTMLElement>("#source")!;
-const pending = document.querySelector<HTMLElement>("#pending")!;
+const reviewCount = document.querySelector<HTMLElement>("#review-count")!;
+const reviewStatus = document.querySelector<HTMLElement>("#review-status")!;
 const openButton = document.querySelector<HTMLButtonElement>("#open")!;
+const sidebar = document.querySelector<HTMLElement>(".sidebar")!;
 const navigation = document.querySelectorAll<HTMLButtonElement>("[data-nav]");
 const replaceDialog = document.querySelector<HTMLDialogElement>("#replace-dialog")!;
+const discardDialog = document.querySelector<HTMLDialogElement>("#discard-dialog")!;
 const draftDialog = document.querySelector<HTMLDialogElement>("#draft-dialog")!;
+const settingsDialog = document.querySelector<HTMLDialogElement>("#settings-dialog")!;
+const settingsStatus = document.querySelector<HTMLElement>("#settings-status")!;
 const localeSelect = document.querySelector<HTMLSelectElement>("#locale")!;
 const currencySelect = document.querySelector<HTMLSelectElement>("#display-currency")!;
+const currencyFolder = document.querySelector<HTMLElement>("#currency-folder")!;
 const currencyInstallationButton = document.querySelector<HTMLButtonElement>("#currency-installation")!;
 const currencyFromSaveButton = document.querySelector<HTMLButtonElement>("#currency-from-save")!;
 const saveFilters = () => [{ name: t("saveFilter"), extensions: ["sav"] }];
@@ -62,9 +82,11 @@ const pageSize = 50;
 const recentSavesKey = "cm0102.recent-saves";
 const recentSavesLimit = 5;
 
-let active: SaveInfo | null = null;
+let active: ActiveSave | null = null;
+let overview: OverviewState;
 let recentSaves = loadRecentSaves();
 let failedRecent: SaveInfo | undefined;
+let removedRecent: { entry: SaveInfo; index: number } | undefined;
 let view: View = { kind: "welcome" };
 let changes: PlayerProfile[] = [];
 let clubChanges: ClubChange[] = [];
@@ -72,8 +94,12 @@ let busy = false;
 let ticket = 0;
 let timer: number | undefined;
 let displayedClubs: Club[] = [];
+let directoryCountries: { id: number; label: string }[] = [];
 let displayedPlayers: { total: number; ids: number[] } | undefined;
 let exported = "";
+let reviewQuery = "";
+const collapsedReviewGroups = new Set<string>();
+const collapsedSearchGroups = new Set<string>();
 let profileEditor: { dirty: () => boolean; prepare: () => Promise<boolean>; syncDraft?: () => void } | undefined;
 function readCurrencyPreference(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -122,19 +148,86 @@ function storeRecentSaves(entries: SaveInfo[]): boolean {
 }
 
 let statusMessage = () => t("ready");
+let settingsMessage: (() => string) | undefined;
+type NoticeAction = { label: () => string; run: () => void };
+type NotificationKind = "error" | "success";
+let notification: { kind: NotificationKind; message: () => string; action?: NoticeAction; origin: HTMLElement } | undefined;
+let notificationTimer: number | undefined;
 
-function notice(message: string | (() => string), error = false): void {
-  statusMessage = typeof message === "string" ? () => message : message;
+function renderNotification(): void {
+  if (!notification) return;
+  const { kind, message, action } = notification;
+  const text = resolveCopy(message());
+  operationMessage.textContent = text;
+  const alert = kind === "error" ? text : "";
+  const status = kind === "success" ? text : "";
+  if (operationAnnouncement.textContent !== alert) operationAnnouncement.textContent = alert;
+  if (operationStatusAnnouncement.textContent !== status) operationStatusAnnouncement.textContent = status;
+  operationNotice.dataset.kind = kind;
+  operationActions.hidden = kind === "success";
+  operationRetry.textContent = action?.label() ?? "";
+  operationRetry.hidden = !action;
+  operationNotice.hidden = false;
+}
+
+function dismissNotification(restoreFocus = false): void {
+  window.clearTimeout(notificationTimer);
+  notificationTimer = undefined;
+  const origin = notification?.origin;
+  const hadFocus = operationNotice.contains(document.activeElement);
+  notification = undefined;
+  operationNotice.hidden = true;
+  operationAnnouncement.textContent = "";
+  operationStatusAnnouncement.textContent = "";
+  if (restoreFocus && hadFocus) {
+    (origin?.isConnected && !origin.matches(":disabled") ? origin : main).focus({ preventScroll: true });
+  }
+}
+
+function showNotification(kind: NotificationKind, message: () => string, action?: NoticeAction): void {
+  dismissNotification(true);
+  const origin = document.activeElement;
+  notification = { kind, message, action, origin: origin instanceof HTMLElement && origin !== document.body ? origin : main };
+  renderNotification();
+  if (action) operationRetry.focus({ preventScroll: true });
+  if (kind === "success") notificationTimer = window.setTimeout(dismissNotification, 5000);
+}
+
+operationRetry.addEventListener("click", () => {
+  if (busy || !notification?.action) return;
+  const { run } = notification.action;
+  dismissNotification(true);
+  run();
+});
+document.querySelector("#operation-dismiss")!.addEventListener("click", () => dismissNotification(true));
+
+function notice(message: string | (() => string), error = false, action?: NoticeAction): void {
+  const text = typeof message === "string" ? () => message : message;
+  statusMessage = error ? () => t(active ? "opened" : "ready") : text;
   status.textContent = statusMessage();
-  status.classList.toggle("error", error);
+  if (settingsDialog.open) {
+    settingsMessage = text;
+    settingsStatus.textContent = settingsMessage();
+    settingsStatus.classList.toggle("error", error);
+  } else if (error) {
+    showNotification("error", text, action);
+  }
+}
+
+function showSuccess(message: string | (() => string)): void {
+  notice(() => t("opened"));
+  showNotification("success", typeof message === "string" ? () => message : message);
 }
 
 function syncLanguage(): void {
   document.documentElement.lang = locale;
   localeSelect.value = locale;
   translateMarkup(document);
+  if (view.kind === "overview") showOverview();
   profileEditor?.syncDraft?.();
   status.textContent = statusMessage();
+  if (settingsMessage) settingsStatus.textContent = settingsMessage();
+  renderNotification();
   syncChrome();
   syncCurrency();
 }
@@ -142,6 +235,11 @@ function syncLanguage(): void {
 function syncCurrency(): void {
   configureCurrency(currencyChoice, gameCurrency);
   refreshMoneyInputs();
+  refreshProfileCopy();
+  if (settingsDialog.open) renderCurrencySettings();
+}
+
+function renderCurrencySettings(): void {
   const detected = gameCurrencies[gameCurrency?.index ?? 0]?.[0] ?? "GBP";
   const multiplier = gameCurrency && gameCurrency.multiplier !== 1
     ? ` ×${formatNumber(gameCurrency.multiplier)}` : "";
@@ -155,9 +253,8 @@ function syncCurrency(): void {
     }),
   );
   currencySelect.value = currencyChoice;
-  currencyInstallationButton.title = currencyInstallation ?? "";
+  currencyFolder.textContent = currencyInstallation ?? t("currencyFolderFromSave");
   currencyFromSaveButton.hidden = currencyInstallation === null;
-  refreshProfileCopy();
 }
 
 async function readGameCurrency(): Promise<void> {
@@ -174,9 +271,10 @@ async function readGameCurrency(): Promise<void> {
 }
 
 function syncChrome(): void {
-  source.textContent = active?.name ?? t("noSave");
+  source.textContent = active?.name ?? "";
   source.title = active?.path ?? "";
-  openButton.disabled = busy;
+  source.hidden = openButton.hidden = sidebar.hidden = !active;
+  openButton.disabled = welcomeOpen.disabled = busy;
   localeSelect.disabled = busy;
   currencySelect.disabled = busy;
   currencyInstallationButton.disabled = busy;
@@ -192,14 +290,12 @@ function syncChrome(): void {
       button.removeAttribute("aria-current");
     }
   }
-  const changedClubs = new Set(clubChanges.map(({ id }) => id)).size;
-  pending.hidden = !changes.length && !changedClubs;
-  const subjects = [
-    changes.length ? t(changes.length === 1 ? "playerCount" : "playersCount", { count: formatNumber(changes.length) }) : "",
-    changedClubs ? t(changedClubs === 1 ? "clubCount" : "clubsCount", { count: formatNumber(changedClubs) }) : "",
-  ].filter(Boolean);
-  pending.textContent = subjects.length
-    ? t("pendingSummary", { subjects: new Intl.ListFormat(locale).format(subjects) }) : "";
+  const count = reviewChangeCount();
+  if (!count && notification?.action) dismissNotification(true);
+  reviewCount.hidden = count === 0;
+  reviewCount.textContent = count ? formatNumber(count) : "";
+  const description = count ? reviewChangesLabel(count) : t("noChanges");
+  if (reviewStatus.textContent !== description) reviewStatus.textContent = description;
 }
 
 function failure(error: unknown): void {
@@ -216,12 +312,19 @@ function isSaveOperationError(error: unknown): error is SaveOperationError {
 }
 
 function showOperationError(operation: "openError" | "exportError" | "discardError", error: unknown): void {
+  const { code } = isSaveOperationError(error) ? error : { code: "other" } as const;
+  if (operation === "exportError" && code === "destinationExists") {
+    notice(() => t("destinationExists"), true, {
+      label: () => t("chooseAnotherCopyName"),
+      run: () => void work(async () => { await exportCopy(); }),
+    });
+    return;
+  }
   const diagnostic = translatedDiagnostic(error);
   if (diagnostic) {
     notice(diagnostic, true);
     return;
   }
-  const { code } = isSaveOperationError(error) ? error : { code: "other" } as const;
   const message = code === "other" || (code === "invalid" && operation !== "openError")
     ? operation : code === "invalid" ? "invalidSave" : code;
   notice(() => t(message), true);
@@ -265,42 +368,72 @@ async function work(action: () => Promise<void>): Promise<void> {
   }
 }
 
+function renderRecentSaves(): string {
+  if (!recentSaves.length && !removedRecent) return "";
+
+  const folders = recentSaves.map(({ path }) => path.slice(0, Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"))));
+  const rows = recentSaves.map(({ name, path }, index) => {
+    const folder = folders[index];
+    const parts = folder.split(/[\\/]/);
+    const separator = folder.includes("\\") ? "\\" : "/";
+    const matchingFolders = folders.filter((_, other) =>
+      other !== index && name.toLowerCase() === recentSaves[other].name.toLowerCase());
+    let count = 2;
+    // Keep enough parent folders to distinguish saves with the same name.
+    while (count < parts.length && matchingFolders.some((other) =>
+      other.split(/[\\/]/).slice(-count).join("/") === parts.slice(-count).join("/"))) {
+      count++;
+    }
+    const shortFolder = parts.length > count
+      ? [parts[0], "…", ...parts.slice(-count)].join(separator)
+      : folder;
+    const removeLabel = t("removeNamed", { name });
+    const removeName = matchingFolders.length && shortFolder ? `${removeLabel} · ${shortFolder}` : removeLabel;
+    return `<li>
+      <button type="button" class="recent-save" data-recent-save="${index}" title="${escape(path)}"
+        aria-labelledby="recent-name-${index}" aria-describedby="recent-path-${index}">
+        <strong id="recent-name-${index}">${escape(name)}</strong>
+        ${folder ? `<small aria-hidden="true" class="recent-folder">${escape(shortFolder)}</small>` : ""}
+        <small id="recent-path-${index}" class="recent-path">${escape(path)}</small>
+      </button>
+      <button type="button" class="recent-remove" data-remove-recent="${index}"
+        aria-label="${escape(removeName)}" title="${t("removeRecent")}">${t("remove")}</button>
+    </li>`;
+  }).join("");
+
+  return `<section class="welcome-recent" aria-labelledby="recent-heading">
+    <h2 id="recent-heading">${t("recent")}</h2>
+    ${removedRecent ? `<div class="recent-undo">
+      <p id="recent-removed">${escape(t("recentRemoved", { name: removedRecent.entry.name }))}</p>
+      <button type="button" class="status-button" data-undo-recent aria-describedby="recent-removed">${t("undo")}</button>
+    </div>` : ""}
+    ${rows ? `<ul>${rows}</ul>` : ""}
+    <p class="recent-open-error" role="alert"${failedRecent ? "" : " hidden"}>${failedRecent
+      ? escape(t("openRecentError", { name: failedRecent.name })) : ""}</p>
+  </section>`;
+}
+
 function show(next: View, focus = true, focusListItem?: string): void {
   window.clearTimeout(timer);
   profileEditor = undefined;
+  if (view.kind === "overview" && next.kind !== "overview") overview.preview = undefined;
   view = next;
   ++ticket;
   main.scrollTop = 0;
   syncChrome();
   switch (next.kind) {
     case "welcome":
-      main.innerHTML = `
-        <section class="welcome" aria-labelledby="welcome-heading">
-          <div class="welcome-mark brand-mark" aria-hidden="true"></div>
-          <h1 id="welcome-heading">${t("welcome")}</h1>
-          <p>${t("chooseSave")}</p>
-          <button type="button" class="button primary" data-action="open">${t("open")}</button>
-          ${recentSaves.length ? `<section class="welcome-recent" aria-labelledby="recent-heading">
-            <h2 id="recent-heading">${t("recent")}</h2>
-            <ul>${recentSaves.map(({ name, path }, index) => {
-              const folder = path.slice(0, Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1);
-              return `<li>
-                <button type="button" class="recent-save" data-recent-save="${index}" title="${escape(path)}">
-                  <strong>${escape(name)}</strong>
-                  ${folder ? `<small>${escape(folder)}</small>` : ""}
-                </button>
-                <button type="button" class="button recent-remove" data-remove-recent="${index}"
-                  aria-label="${escape(t("removeNamed", { name }))}" title="${t("removeRecent")}">${t("remove")}</button>
-              </li>`;
-            }).join("")}</ul>
-            <p class="recent-open-error" role="alert"${failedRecent ? "" : " hidden"}>${failedRecent
-              ? escape(t("openRecentError", { name: failedRecent.name })) : ""}</p>
-          </section>` : ""}
-        </section>`;
+      if (!main.contains(welcome)) main.replaceChildren(welcome);
+      welcome.querySelector(".welcome-recent")?.remove();
+      welcome.insertAdjacentHTML("beforeend", renderRecentSaves());
       break;
     case "review":
       showReview();
       break;
+    case "overview":
+      showOverview();
+      if (focus) main.querySelector<HTMLInputElement>("#overview-search")?.focus();
+      return;
     case "detail":
       void showDetail(next, focus && next.fromMovements && next.section === "contract");
       break;
@@ -313,21 +446,89 @@ function show(next: View, focus = true, focusListItem?: string): void {
   if (focus) main.focus();
 }
 
+function showOverview(): void {
+  if (!active) return;
+  const count = reviewChangeCount();
+  const from: OverviewView = { kind: "overview" };
+  renderOverview(main, overview, {
+    name: active.name,
+    date: formatBirthDate(active.current_date),
+    managedClubs: active.managed_clubs,
+    reviewStatus: count ? reviewChangesLabel(count) : t("noChanges"),
+    hasChanges: count > 0,
+    escape,
+    openResult: (item) => navigate(() => {
+      if (item.kind === "club") show({ kind: "club", id: item.id, from, section: "identity" });
+      else show({ kind: "detail", id: item.id, from });
+    }),
+    openClub: (club, section) => navigate(() => show({ kind: "club", id: club.id, from, section })),
+    openRoster: (club) => navigate(() => show({
+      kind: "roster", query: "", start: 0, club, squad: overview.squad ?? undefined, fromOverview: true,
+    })),
+    openReview: () => navigate(() => show({ kind: "review" })),
+    run: (action) => void work(action),
+    canInteract: () => !busy,
+    async prepare(id) {
+      changes = await invoke<PlayerProfile[]>("stage_quick_squad", { id });
+      resetReviewFilters();
+      show({ kind: "review" });
+      showSuccess(() => t("quickPrepared"));
+    },
+  });
+}
+
+function returnToReview(profile: ClubView | DetailView): void {
+  show({ kind: "review" });
+  const origin = profile.reviewOrigin;
+  const row = origin && main.querySelector<HTMLButtonElement>(`#${CSS.escape(origin.id)}`);
+  if (row && !row.closest("[hidden]")) {
+    setReviewScrollTop(origin.scrollTop);
+    focusReviewItem(row);
+  } else {
+    const type = profile.kind === "club" ? "club" : "player";
+    const group = main.querySelector<HTMLButtonElement>(`#review-${type}-${profile.id}`);
+    if (group && !group.closest("[hidden]")) focusReviewItem(group);
+    else main.querySelector<HTMLInputElement>("#review-search")?.focus();
+  }
+}
+
+function resetReviewFilters(): void {
+  reviewQuery = "";
+  collapsedReviewGroups.clear();
+  collapsedSearchGroups.clear();
+}
+
+function formatBirthDate(iso: string | null): string {
+  return iso?.split("-").reverse().join("/") ?? "";
+}
+
+function parseBirthDate(value: string): string | null {
+  const parts = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
+  if (!parts || parts[3] === "0000") return null;
+  const [, day, month, year] = parts;
+  const iso = `${year}-${month}-${day}`;
+  const date = new Date(`${iso}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(iso) ? iso : null;
+}
+
 async function showClub(next: ClubView): Promise<void> {
   const request = ticket;
   main.innerHTML = '<p aria-busy="true" data-i18n="loadingClub"></p>';
   translateMarkup(main);
   try {
     const installmentKey = next.field?.match(/^installment_edit_(\d+)$/)?.[1];
-    const profile = await invoke<ClubProfile>("club_profile", { id: next.id, installmentStart: next.installmentStart ?? null,
-      installment: installmentKey ? Number(installmentKey) : null });
+    const [profile, { mountClubProfile }] = await Promise.all([
+      invoke<ClubProfile>("club_profile", { id: next.id, installmentStart: next.installmentStart ?? null,
+        installment: installmentKey ? Number(installmentKey) : null }),
+      import("./club-profile"),
+    ]);
     if (request !== ticket) return;
     next.name = profile.name;
-    const back = next.from === "review" ? "reviewShort" : "clubs";
+    const back = next.from === "review" ? "reviewShort" : next.from.kind === "overview" ? "overviewNav" : "clubs";
     const financePeriod = next.financePeriod ?? profile.fields.find(({ key }) => key === next.field)?.ledger?.[0] ?? "month";
-    profileEditor = mountClubProfile(main, profile, next.section, back, escape, work, async (fields, section, financePeriod) => {
+    profileEditor = mountClubProfile(main, profile, () => clubChanges, next.section, back, escape, work, async (fields, section, financePeriod) => {
       clubChanges = await invoke<ClubChange[]>("stage_club", { id: next.id, fields });
-      notice(() => t("stagedClub"));
+      showSuccess(() => t("stagedClub"));
       if (view === next) show({ ...next, section, honour: undefined, financePeriod }, false);
     }, {
       initial: next.honour,
@@ -336,69 +537,76 @@ async function showClub(next: ClubView): Promise<void> {
           : "competition" in edit ? "stage_new_club_podium" : "stage_club_podium";
         const args = "remove" in edit ? { id: edit.remove } : edit;
         clubChanges = await invoke<ClubChange[]>(command, { owner: next.id, ...args });
-        notice("remove" in edit ? copy("topThreeRemovalStagedForReview") : copy("topThreeFinishStagedForReview"));
+        profileEditor?.syncDraft?.();
+        showSuccess("remove" in edit ? copy("topThreeRemovalStagedForReview") : copy("topThreeFinishStagedForReview"));
       },
     }, financePeriod, async (clause, value, games) => {
       clubChanges = await invoke<ClubChange[]>("stage_club_transfer_clause", { id: next.id, clause, value, games });
-      notice(copy("clauseStagedForReview"));
+      profileEditor?.syncDraft?.();
+      showSuccess(copy("clauseStagedForReview"));
     }, {
       async division(other) {
         clubChanges = await invoke<ClubChange[]>("stage_club_division_swap", { id: next.id, other });
-        notice(copy("divisionSwapStagedForReview"));
+        showSuccess(copy("divisionSwapStagedForReview"));
         if (view === next) show({ ...next, section: "history" }, false);
       },
       async state(other) {
         clubChanges = await invoke<ClubChange[]>("stage_club_state_swap", { id: next.id, other });
-        notice(copy("stateLeagueSwapStagedForReview"));
+        showSuccess(copy("stateLeagueSwapStagedForReview"));
         if (view === next) show({ ...next, section: "history" }, false);
       },
       async staff(first, coach) {
         clubChanges = await invoke<ClubChange[]>("stage_club_staff_role_swap", { id: next.id, first, coach });
-        notice(copy("roleSwapStagedForReview"));
+        showSuccess(copy("roleSwapStagedForReview"));
         if (view === next) show({ ...next, section: "squad" }, false);
       },
       async staffVacancy(staff, job) {
         clubChanges = await invoke<ClubChange[]>("stage_club_staff_role_move", { id: next.id, staff, job });
-        notice(copy("roleChangeStagedForReview"));
+        showSuccess(copy("roleChangeStagedForReview"));
         if (view === next) show({ ...next, section: "squad" }, false);
       },
       async staffClub(staff, target) {
         clubChanges = await invoke<ClubChange[]>("stage_staff_club_move", { id: next.id, staff, target });
-        notice(copy("staffClubMoveStaged"));
+        showSuccess(copy("staffClubMoveStaged"));
         if (view === next) show({ ...next, section: "squad" }, false);
       },
       async hireStaff(staff, wage, end) {
         clubChanges = await invoke<ClubChange[]>("stage_staff_hire", { id: next.id, staff, wage, end });
-        notice(copy("staffHireStaged"));
+        showSuccess(copy("staffHireStaged"));
         if (view === next) show({ ...next, section: "squad" }, false);
       },
       async manager(other) {
         clubChanges = await invoke<ClubChange[]>("stage_club_manager_swap", { id: next.id, other });
-        notice(copy("managerSwapStagedForReview"));
+        showSuccess(copy("managerSwapStagedForReview"));
         if (view === next) show({ ...next, section: "squad" }, false);
       },
       async chairman(director) {
         clubChanges = await invoke<ClubChange[]>("stage_club_chairman_swap", { id: next.id, director });
-        notice(copy("boardSwapStagedForReview"));
+        showSuccess(copy("boardSwapStagedForReview"));
         if (view === next) show({ ...next, section: "finance" }, false);
       },
     }, async (field, other, reciprocal) => {
       clubChanges = await invoke<ClubChange[]>("stage_club_rival_reciprocal", { id: next.id, field, other, reciprocal });
-      notice(copy("reciprocalLinkStagedForReview"));
+      showSuccess(copy("reciprocalLinkStagedForReview"));
       if (view === next) show({ ...next, section: "identity", field }, false);
-    });
+    }, next.openGroups ??= new Set());
     translateMarkup(main);
-    if (next.section === "finance" && (installmentKey || next.installmentStart !== undefined)) {
-      const target = main.querySelector<HTMLElement>(installmentKey ? `#installment_amount_${installmentKey}` : "#club-installments");
-      target?.focus();
+    let field = next.field;
+    if (next.groundId !== undefined && field && next.groundId !== profile.ground?.id) {
+      field = next.groundId === profile.alternate_ground?.id ? `alternate_${field}` : undefined;
     }
-    if (next.section === "stadium" && next.groundId !== undefined && next.field) {
-      const field = next.groundId === profile.ground?.id ? next.field
-        : next.groundId === profile.alternate_ground?.id ? `alternate_${next.field}` : undefined;
-      if (field) main.querySelector<HTMLElement>(`#${CSS.escape(field)}`)?.focus();
-    }
-    if (next.section === "identity" && next.field?.startsWith("rival_")) {
-      main.querySelector<HTMLButtonElement>(`[data-rival-reciprocal="${CSS.escape(next.field)}"] button`)?.focus();
+    if (installmentKey) field = `installment_amount_${installmentKey}`;
+    if (!field && next.installmentStart !== undefined) field = "club-installments";
+    const target = field && main.querySelector<HTMLElement>(
+      next.reviewOrigin || !field.startsWith("rival_") ? `#${CSS.escape(field)}` : `[data-rival-reciprocal="${CSS.escape(field)}"] button`,
+    );
+    if (target && !target.matches(":disabled, [type=hidden]")) {
+      revealProfileTarget(target);
+    } else if (next.reviewOrigin && field && next.honour === undefined) {
+      const section = main.querySelector<HTMLElement>(`[data-club-panel="${next.section}"]`);
+      if (section) revealProfileTarget(section);
+    } else if (next.reviewOrigin && next.honour === undefined) {
+      main.querySelector<HTMLElement>("#club-heading")?.focus({ preventScroll: true });
     }
   } catch (error) {
     if (request !== ticket) return;
@@ -413,11 +621,27 @@ function showList(list: ListView, focusListItem?: string): void {
   const title = list.kind === "clubs" ? t("clubs") : (list.club?.name ?? t("players"));
   const label = t(list.kind === "clubs" ? "searchClub" : "searchPlayer");
   const directory = list.kind !== "roster";
+  const selectedCountry = list.kind === "clubs" ? directoryCountries.find(({ id }) => id === list.countryId) : undefined;
+  const directoryFilter = list.kind === "clubs" ? `
+    <div class="directory-filter">
+      <label for="directory-country">${t("countryFilter")}</label>
+      ${searchCombo("directory-country", {
+        value: selectedCountry && directoryCountry(selectedCountry.label, locale).label,
+        placeholder: t("allCountries"), disabled: !directoryCountries.length,
+      })}
+      <button type="button" class="button" id="clear-country-filter" aria-label="${t("clearCountryFilter")}"${selectedCountry ? "" : " hidden"}>×</button>
+    </div>` : list.kind === "players" ? `
+    <div class="directory-filter">
+      <label for="directory-club-filter">${t("club")}</label>
+      ${searchCombo("directory-club-filter", { value: list.clubFilter?.name, placeholder: t("allClubs") })}
+      <button type="button" class="button" id="clear-club-filter" aria-label="${t("clearClubFilter")}"${list.clubFilter ? "" : " hidden"}>×</button>
+    </div>` : "";
   main.innerHTML = `
     <section aria-labelledby="list-heading"${directory ? ' class="directory-list"' : ""}>
-      ${list.kind === "roster" ? `<button class="back" type="button" data-action="back-clubs">‹ ${t(list.clubProfile ? "clubProfile" : "clubs")}</button>` : ""}
+      ${list.kind === "roster" ? `<button class="back" type="button" data-action="back-clubs">‹ ${t(list.fromOverview ? "overviewNav" : list.clubProfile ? "clubProfile" : "clubs")}</button>` : ""}
       <div${directory ? ' class="directory-heading"' : ""}>
         <h1 id="list-heading">${escape(title)}</h1>
+        ${directory ? '<div class="directory-controls">' : ""}
         <div class="${directory ? "directory-search" : "toolbar"}">
           <label for="search">${label}</label>
           <input type="search" id="search" placeholder="${t(directory ? "searchName" : "typeName")}" value="${escape(list.query)}" autocomplete="off">
@@ -428,21 +652,114 @@ function showList(list: ListView, focusListItem?: string): void {
               <option value="2"${list.squad === 2 ? " selected" : ""}>${t("reserves")}</option>
             </select>` : ""}
         </div>
+        ${directory ? directoryFilter + "</div>" : ""}
       </div>
       <div id="results" aria-busy="true">${t("loadingList")}</div>
     </section>`;
+  if (list.kind === "clubs") mountCountryFilter(list);
+  else if (list.kind === "players") mountClubFilter(list);
   void loadList(list, focusListItem);
 }
 
+function mountCountryFilter(list: ListView): void {
+  const input = main.querySelector<HTMLInputElement>("#directory-country")!;
+  const clear = main.querySelector<HTMLButtonElement>("#clear-country-filter")!;
+  const countries = directoryCountries.map(({ id, label }) => ({ value: id, ...directoryCountry(label, locale) }))
+    .sort((a, b) => a.label.localeCompare(b.label, locale));
+  const apply = (id?: number) => {
+    list.countryId = id;
+    clear.hidden = id === undefined;
+    reloadList(list);
+  };
+  const combo = mountSearchCombo(input, {
+    minLength: 0,
+    async load(query) {
+      const term = countrySearchText(query);
+      const items = countries.filter(({ search }) => search.some((name) => name.includes(term)));
+      return { items, total: items.length };
+    },
+    onSelect: apply,
+  });
+  input.addEventListener("blur", () => {
+    const selected = countries.find(({ value }) => value === list.countryId);
+    combo.setSelection(String(selected?.value ?? ""), selected?.label ?? "");
+  });
+  clear.addEventListener("click", () => {
+    combo.reset();
+    apply();
+    input.focus();
+  });
+}
+
+function mountClubFilter(list: ListView): void {
+  const input = main.querySelector<HTMLInputElement>("#directory-club-filter")!;
+  const root = input.closest<HTMLElement>(".search-combo")!;
+  const clear = main.querySelector<HTMLButtonElement>("#clear-club-filter")!;
+  const apply = (club?: Club) => {
+    list.clubFilter = club;
+    clear.hidden = !club;
+    reloadList(list);
+  };
+  const combo = mountSearchCombo(input, {
+    minLength: 0,
+    pageSize,
+    async load(query, start) {
+      const page = await invoke<Page<ClubDirectoryEntry>>("find_club_directory", { query, start, countryId: null });
+      return { total: page.total, items: page.items.map((club) => ({
+        value: { id: club.id, name: club.name }, label: club.name, detail: clubDirectoryDetail(club),
+      })) };
+    },
+    onSelect: apply,
+  });
+  root.addEventListener("focusout", (event) => {
+    if (event.relatedTarget instanceof Node && root.contains(event.relatedTarget)) return;
+    combo.setSelection(String(list.clubFilter?.id ?? ""), list.clubFilter?.name ?? "");
+  });
+  clear.addEventListener("click", () => {
+    combo.reset();
+    apply();
+    input.focus();
+  });
+}
+
+function clubDirectoryDetail(club: ClubDirectoryEntry): string {
+  const country = club.country && directoryCountry(club.country, locale).label;
+  const location = [club.city, country].filter(Boolean).join(", ") || t("clubLocationUnavailable");
+  return [location, club.division, club.show_id ? t("clubSaveId", { id: club.id }) : null].filter(Boolean).join(" · ");
+}
+
 function clubDirectoryRow(club: ClubDirectoryEntry): string {
-  const location = [club.city, club.country].filter(Boolean).join(", ") || t("clubLocationUnavailable");
-  const detail = [location, club.division, club.show_id ? t("clubSaveId", { id: club.id }) : null]
-    .filter(Boolean).join(" · ");
+  const detail = clubDirectoryDetail(club);
   const detailId = `club-location-${club.id}`;
   return `<tr><td><button class="row-link" type="button" data-club="${club.id}">${escape(club.name)}
     <small class="club-directory-detail" id="${detailId}">${escape(detail)}</small></button></td>
     <td class="club-list-roster"><button class="row-link" type="button" data-roster="${club.id}"
       aria-label="${escape(t("rosterOf", { name: club.name }))}" aria-describedby="${detailId}">${t("roster")}</button></td></tr>`;
+}
+
+function findPlayerPage(list: ListView, start = list.start): Promise<Page<Player>> {
+  return invoke("find_players", {
+    query: list.query, start, clubId: (list.club ?? list.clubFilter)?.id ?? null,
+    squad: list.squad ?? null, order: list.order ?? null,
+  });
+}
+
+function playerSortHeading(list: ListView, field: keyof Abilities): string {
+  const label = t(field === "ca" ? "currentAbility" : "potentialAbility");
+  if (list.kind !== "players") return `<th scope="col" class="number"><abbr title="${label}">${t(field)}</abbr></th>`;
+  const order = list.order === `${field}_asc` ? "ascending" : list.order === `${field}_desc` ? "descending" : null;
+  const action = order === "ascending" ? t("restorePlayerOrder")
+    : t(order === "descending" ? "sortAbilityAscending" : "sortAbilityDescending", { ability: label });
+  return `<th scope="col" class="number"${order ? ` aria-sort="${order}"` : ""}>
+    <button class="directory-sort" type="button" data-player-order="${field}" aria-label="${escape(action)}" title="${escape(action)}">
+      ${t(field)} <span aria-hidden="true">${order === "ascending" ? "↑" : order === "descending" ? "↓" : "↕"}</span>
+    </button></th>`;
+}
+
+function reloadList(list: ListView, focusSelector?: string): void {
+  list.start = 0;
+  window.clearTimeout(timer);
+  void loadList(list, focusSelector);
 }
 
 async function loadList(list: ListView, focusSelector?: string): Promise<void> {
@@ -453,8 +770,8 @@ async function loadList(list: ListView, focusSelector?: string): Promise<void> {
   try {
     const args = { query: list.query, start: list.start };
     const page = list.kind === "clubs"
-      ? await invoke<Page<ClubDirectoryEntry>>("find_club_directory", args)
-      : await invoke<Page<Player>>("find_players", { ...args, clubId: list.club?.id ?? null, squad: list.squad ?? null });
+      ? await invoke<Page<ClubDirectoryEntry>>("find_club_directory", { ...args, countryId: list.countryId ?? null })
+      : await findPlayerPage(list);
     if (request !== ticket) return;
     const lastStart = Math.floor(Math.max(0, page.total - 1) / pageSize) * pageSize;
     if (!page.items.length && list.start > lastStart) {
@@ -472,11 +789,10 @@ async function loadList(list: ListView, focusSelector?: string): Promise<void> {
     const clubColumn = `<th scope="col">${t("club")}</th>`;
     const columns = isClubs ? `${clubColumn}<th scope="col" class="club-list-roster">${t("roster")}</th>` : `
       <th scope="col">${t("player")}</th>${list.kind === "roster" ? "" : clubColumn}
-      <th scope="col" class="number"><abbr title="${t("currentAbility")}">${t("ca")}</abbr></th>
-      <th scope="col" class="number"><abbr title="${t("potentialAbility")}">${t("pa")}</abbr></th>
+      ${playerSortHeading(list, "ca")}${playerSortHeading(list, "pa")}
       ${list.kind === "roster" ? `<th scope="col" class="roster-actions">${t("actions")}</th>` : ""}`;
     if (page.total === 0) {
-      results.innerHTML = `<p class="empty">${t("noResults")}</p>`;
+      results.innerHTML = `<p class="empty" role="status">${t(list.countryId !== undefined || list.clubFilter ? "noFilteredResults" : "noResults")}</p>`;
     } else {
       const range = t("range", {
         start: formatNumber(list.start + 1), end: formatNumber(list.start + page.items.length), total: formatNumber(page.total),
@@ -601,7 +917,10 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
   main.innerHTML = '<p class="empty" role="status" data-i18n="loadingPlayer"></p>';
   translateMarkup(main);
   try {
-    const player = await invoke<PlayerProfile>("player", { id: detail.id });
+    const [player, { mountAttributeCopy }] = await Promise.all([
+      invoke<PlayerProfile>("player", { id: detail.id }),
+      import("./attribute-copy"),
+    ]);
     if (request !== ticket) return;
     const hasMovements = Boolean(player.loan || player.future_transfer || player.can_schedule_transfer ||
       player.free_signing_date || player.can_create_loan || player.release);
@@ -613,10 +932,8 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
       return true;
     });
     if (!sections.some(([section]) => section === detail.section)) detail.section = "identity";
-    if (detail.reviewAttribute) {
-      detail.attributeGroup = player.attributes.find((field) => field.key === detail.reviewAttribute)?.group;
-      detail.reviewAttribute = undefined;
-    }
+    const reviewField = detail.reviewField;
+    detail.reviewField = undefined;
     const positionKeys = ["goalkeeper", "sweeper", "defender", "defensive_midfielder", "midfielder", "attacking_midfielder", "attacker"];
     const positions = player.attributes.filter((field) => positionKeys.includes(field.key) && field.value === 20);
     const listPosition = detail.listPosition;
@@ -645,7 +962,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
       <section class="profile-sheet" aria-labelledby="player-heading">
         <header class="profile-header">
           <div class="profile-heading">
-            <div><button type="button" class="back" data-action="back-detail">‹ <span data-i18n="back"></span></button>
+            <div><button type="button" class="back" data-action="back-detail">‹ <span data-i18n="${detail.from === "review" ? "reviewShort" : detail.from.kind === "overview" ? "overviewNav" : "back"}"></span></button>
               <h1 id="player-heading" tabindex="-1">${escape(player.name)}</h1>
               <p class="subtitle">${[player.club ?? copy("unattached"), ...positions.map((field) => attributeLabel(field.key))].map(escape).join(" · ")}</p>
             </div>
@@ -657,9 +974,10 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
           </div>
           <nav class="profile-nav actions" data-i18n-label="profileNavigation">
             ${sections.map(([id, label]) => `<button type="button" class="button" aria-controls="profile-${id}"
-              data-profile-section="${id}"><span data-i18n="${label}"></span><small data-section-count hidden></small></button>`).join("")}
+              data-profile-section="${id}"><span data-i18n="${label}"></span><small data-section-count="${id}" hidden></small></button>`).join("")}
           </nav>
         </header>
+        <div class="profile-fields" role="region" aria-labelledby="player-heading" tabindex="0">
         <form id="player-profile" aria-labelledby="player-heading" novalidate>
           <section id="profile-identity" class="panel profile-section" aria-labelledby="profile-identity-heading">
           <div class="identity-heading">
@@ -681,9 +999,10 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
           <div class="identity-grid identity-demographics">
             <div class="ability-field identity-birth">
               <label for="birth-date">${copy("dateOfBirth")}</label>
-              <input id="birth-date" name="birth-date" type="date" value="${escape(date)}"
-                ${player.editable && player.current_date ? `max="${escape(player.current_date)}"` : "readonly"} aria-describedby="birth-date-saved">
-              <small id="birth-date-saved">${copy("savedWithStatus", displayDate(player.identity.birth_date), identity.birth_date !== player.identity.birth_date ? " " + copy("pendingChange") : "")}</small>
+              <input id="birth-date" name="birth-date" type="text" value="${escape(formatBirthDate(date))}"
+                ${player.editable && player.current_date ? "" : "readonly"} aria-describedby="birth-date-format birth-date-saved">
+              <small id="birth-date-format" class="muted" data-i18n="birthDateFormat"></small>
+              <small id="birth-date-saved">${copy("savedWithStatus", formatBirthDate(player.identity.birth_date) || "—", identity.birth_date !== player.identity.birth_date ? " " + copy("pendingChange") : "")}</small>
             </div>
             ${nationalityLabels.map((label, index) => {
               const id = `nation-${index}`;
@@ -763,6 +1082,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
             <div data-section-error></div>
             <div class="preference-editor"></div>
           </section>
+          <div data-form-error></div>
         </form>
         ${player.has_career_history ? `
         <section id="profile-history" class="panel profile-section" aria-labelledby="profile-history-heading">
@@ -780,21 +1100,14 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
           </form>
         </section>` : ""}
         ${player.editable ? "" : '<p class="muted">' + copy("ambiguousPlayerRecord") + '</p>'}
-        <footer class="profile-actions">
-          <div data-form-error></div>
-          <div class="profile-action-row">
-            <span data-draft-status role="status"></span>
-            <div class="actions">
-              <button type="button" class="button" data-action="review-detail" data-i18n="review"></button>
-              <button type="submit" form="player-profile" class="button primary" data-prepare data-i18n="stageChanges"></button>
-            </div>
-          </div>
-        </footer>
+        </div>
+        <footer class="profile-actions">${profileActionRow("player-profile")}</footer>
       </section>`;
     translateMarkup(main);
     const form = main.querySelector<HTMLFormElement>("#player-profile")!;
     mountMoneyInputs(form);
     const sheet = form.closest<HTMLElement>(".profile-sheet")!;
+    const fields = form.closest<HTMLElement>(".profile-fields")!;
     const prepareButton = sheet.querySelector<HTMLButtonElement>("[data-prepare]")!;
     const draftStatus = sheet.querySelector<HTMLElement>("[data-draft-status]")!;
     const callUp = form.querySelector<HTMLSelectElement>("#call-up-team");
@@ -838,23 +1151,11 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
       const hasDraft = dirty();
       prepareButton.disabled = !hasDraft;
       const prepared = changes.find((entry) => entry.id === player.id);
-      const counts = new Map<ProfileSection, number>();
-      for (const [, before, after, key, section = reviewSection(key)] of prepared ? reviewEntries(prepared) : []) {
-        if (before === after) continue;
+      const counts = new Map<string, number>();
+      for (const [, , , key, section = reviewSection(key)] of prepared ? reviewEntries(prepared) : []) {
         counts.set(section, (counts.get(section) ?? 0) + 1);
       }
-      const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
-      draftStatus.textContent = [
-        hasDraft ? t("draftTitle") : "",
-        total ? t(total === 1 ? "stagedCount" : "stagedCounts", { count: formatNumber(total) }) : "",
-      ].filter(Boolean).join(" · ") || t("profileNoChanges");
-      draftStatus.classList.toggle("pending", hasDraft || total > 0);
-      for (const badge of sheet.querySelectorAll<HTMLElement>("[data-section-count]")) {
-        const section = badge.parentElement!.dataset.profileSection as ProfileSection;
-        const count = counts.get(section) ?? 0;
-        badge.hidden = count === 0;
-        badge.textContent = count ? ` · ${formatNumber(count)}` : "";
-      }
+      syncProfileEditStatus(sheet, draftStatus, hasDraft, counts);
     }
 
     function syncAttribute(input: HTMLInputElement): void {
@@ -912,7 +1213,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
       const { profileSection, attributeGroup, resetAttribute } = button.dataset;
       if (profileSection) {
         selectSection(profileSection as ProfileSection);
-        main.scrollTop = 0;
+        fields.scrollTop = 0;
       }
       if (attributeGroup) selectAttributeGroup(attributeGroup);
       if (resetAttribute) {
@@ -978,11 +1279,25 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
     }
 
     async function prepare(): Promise<boolean> {
+      const birthInput = form.querySelector<HTMLInputElement>("#birth-date")!;
+      let birthDate = date;
+      if (birthInput.value !== birthInput.defaultValue) {
+        const parsed = parseBirthDate(birthInput.value.trim());
+        if (!parsed && (date || birthInput.value.trim())) {
+          showProfileError(form, copy("invalidBirthDate"), birthInput.id);
+          return false;
+        }
+        if (parsed && player.current_date && parsed > player.current_date) {
+          showProfileError(form, copy("birthDateAfterCareer", formatBirthDate(player.current_date)), birthInput.id);
+          return false;
+        }
+        birthDate = parsed ?? "";
+      }
       if (profileDirty() && !validateProfileForm(form)) return false;
       if (history?.dirty() && !validateProfileForm(history.form)) return false;
       clearProfileErrors(form);
       if (history) clearProfileErrors(history.form);
-      const profile = profileDirty() ? readProfile(form, preferences(), attributeUndos, attributeCopies) : null;
+      const profile = profileDirty() ? readProfile(form, birthDate, preferences(), attributeUndos, attributeCopies) : null;
       if (profile && ![profile.ca, profile.pa].every((value) => Number.isInteger(value) && value >= -32768 && value <= 32767)) {
         showProfileError(form, copy("enterAValidWholeNumber"), profile.ca < -32768 || profile.ca > 32767 ? "ca" : "pa");
         return false;
@@ -1022,7 +1337,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
       } finally {
         sheet.inert = false;
       }
-      notice(() => t("stagedChanges"));
+      showSuccess(() => t("stagedChanges"));
       syncDraft();
       return true;
     }
@@ -1031,6 +1346,19 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
     selectSection(detail.section!);
     attributeControls.forEach(syncAttribute);
     syncDraft();
+    if (reviewField !== undefined) {
+      const field = playerReviewControl(reviewField, player);
+      const target = field && sheet.querySelector<HTMLElement>(`#${CSS.escape(field)}`);
+      if (target && !target.matches(":disabled, [type=hidden]")) {
+        revealProfileTarget(target);
+        return;
+      }
+      const heading = sheet.querySelector<HTMLElement>(`#profile-${detail.section}-heading`);
+      if (heading) {
+        revealProfileTarget(heading);
+        return;
+      }
+    }
     const heading = sheet.querySelector<HTMLElement>(focusMovements ? "#player-movements" : "#player-heading");
     heading?.focus({ preventScroll: true });
     if (focusMovements) heading?.scrollIntoView({ block: "start" });
@@ -1052,9 +1380,9 @@ type ReviewEntry = readonly [string, ReviewValue, ReviewValue, string?, ProfileS
 function reviewEntries(p: PlayerProfile): ReviewEntry[] {
   const originalEligibility = p.international.primary_only;
   const pendingEligibility = p.pending_international?.primary_only;
-  return [
+  return ([
     ...(["firstName", "lastName", "commonName"] as const).map((label, index) => [t(label), p.names[index], p.pending_names?.[index] ?? p.names[index], `name:${index}`] as const),
-    [t("birthDate"), displayDate(p.identity.birth_date), displayDate((p.pending_identity ?? p.identity).birth_date), "birth"],
+    [t("birthDate"), formatBirthDate(p.identity.birth_date), formatBirthDate((p.pending_identity ?? p.identity).birth_date), "birth"],
     ...(["primaryNationality", "secondaryNationality"] as const).map((label, index) => [t(label), p.identity.nationalities[index], (p.pending_identity ?? p.identity).nationalities[index], `nation:${index}`] as const),
     ...internationalFields.map(([key]) => [t(key === "caps" ? "caps" : "internationalGoals"), p.international[key], p.pending_international?.[key] ?? p.international[key], `international:${key}`] as const),
     ...(originalEligibility !== null && pendingEligibility != null
@@ -1076,7 +1404,7 @@ function reviewEntries(p: PlayerProfile): ReviewEntry[] {
       [label, before, after, key, "contract"] as const),
     ...newLoanChanges(p.pending_new_loan, p.club).map(([label, before, after, key]) => [label, before, after, key, "contract"] as const),
     ...historyChanges(p.career_history_changes),
-  ] satisfies ReviewEntry[];
+  ] satisfies ReviewEntry[]).filter(([, before, after]) => before !== after);
 }
 
 function reviewGroup(key: string | undefined): string | undefined {
@@ -1097,13 +1425,137 @@ function reviewSection(key: string | undefined): ProfileSection {
   }
 }
 
+function playerReviewControl(key: string, player: PlayerProfile): string | undefined {
+  const [kind, field, part] = key.split(":");
+  switch (kind) {
+    case "birth": return "birth-date";
+    case "name": case "nation": case "attribute": case "suspension": return `${kind}-${field}`;
+    case "ability": return field;
+    case "call_up": return "call-up-team";
+    case "international": return field === "primary_only" ? "international-primary-only" : `international-${field}`;
+    case "squad":
+      if (field === "injury") return "injury-kind";
+      return field === "full_days" || field === "light_days" ? `injury-${field}` : `squad-${field}`;
+    case "new_suspension": return "new-suspension-total";
+    case "contract":
+      if (field === "start") return "contract-starts_on";
+      if (field === "end") return player.contract?.original.trial ? "trial-end" : "contract-ends_on";
+      if (field === "fee") return "contract-release_fee";
+      return `contract-${field.replace(/^(bonus|clause)(\d+)$/, "$1-$2")}`;
+    case "loan": return player.loan?.pending_return ? "loan-recall" : "loan-end";
+    case "release": return "release-compensation";
+    case "transfer": return "transfer-mode";
+    case "new_loan": return "new-loan-end";
+    case "history": return `history-${field}-${part}`;
+  }
+}
+
 function reviewValue(value: ReviewValue): string {
   return moneyMarkup(typeof value === "number" ? formatNumber(value) : value || "—");
 }
 
+function reviewChangeCount(): number {
+  return changes.reduce((total, player) => total + reviewEntries(player).length, clubChanges.length);
+}
+
+function reviewChangesLabel(count: number): string {
+  return t(count === 1 ? "stagedCount" : "stagedCounts", { count: formatNumber(count) });
+}
+
+function reviewSearchText(value: string): string {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase(locale).trim();
+}
+
+function reviewGroupMarkup(kind: "club" | "player", id: number, name: string, context: string, rows: string): string {
+  const key = `${kind}-${id}`;
+  return `<tbody data-review-group="${key}" data-review-name="${escape(name)}"
+    data-review-text="${escape(reviewSearchText(`${name} ${context}`))}">
+    <tr class="review-player"><th scope="rowgroup" colspan="4">
+      <div class="review-group-heading">
+        <button class="review-toggle" type="button" data-review-toggle="${key}" aria-expanded="true">
+          <span aria-hidden="true"></span>
+        </button>
+        <button id="review-${key}" class="row-link" type="button" data-${kind}="${id}">${escape(name)}</button>
+        ${context ? `<small>${escape(context)}</small>` : ""}
+        <small class="review-group-count" data-review-group-count></small>
+      </div>
+    </th></tr>${rows}</tbody>`;
+}
+
+function activeReviewCollapses(): Set<string> {
+  return reviewQuery.trim() ? collapsedSearchGroups : collapsedReviewGroups;
+}
+
+function reviewScrollTop(): number {
+  return main.querySelector<HTMLElement>(".review-scroll")?.scrollTop ?? 0;
+}
+
+function setReviewScrollTop(top: number): void {
+  const viewport = main.querySelector<HTMLElement>(".review-scroll");
+  if (viewport) viewport.scrollTop = top;
+}
+
+function focusReviewItem(item: HTMLElement): void {
+  item.focus({ preventScroll: true });
+  item.scrollIntoView({ block: "nearest" });
+}
+
+function reviewUndoButtons(): HTMLButtonElement[] {
+  return [...main.querySelectorAll<HTMLButtonElement>("[data-undo-club], [data-undo], [data-undo-batch]")]
+    .filter((button) => !button.closest("[hidden]"));
+}
+
+function refreshReviewAfterUndo(index: number, scrollTop: number): void {
+  if (reviewChangeCount() === 0) resetReviewFilters();
+  show({ kind: "review" }, false);
+  setReviewScrollTop(scrollTop);
+  const actions = reviewUndoButtons();
+  const next = actions[Math.min(index, actions.length - 1)];
+  if (next) focusReviewItem(next);
+  else (main.querySelector<HTMLInputElement>("#review-search") ?? main).focus();
+}
+
+function updateReviewResults(): void {
+  const query = reviewSearchText(reviewQuery);
+  const words = query ? query.split(/\s+/) : [];
+  const collapsed = activeReviewCollapses();
+  let total = 0;
+  let matched = 0;
+  let hasExpandedGroup = false;
+  for (const group of main.querySelectorAll<HTMLElement>("[data-review-group]")) {
+    const key = group.dataset.reviewGroup!;
+    const expanded = !collapsed.has(key);
+    const groupText = group.dataset.reviewText!;
+    let count = 0;
+    for (const row of group.querySelectorAll<HTMLTableRowElement>("[data-review-field-text]")) {
+      const text = `${groupText} ${row.dataset.reviewFieldText}`;
+      const matches = words.every((word) => text.includes(word));
+      row.hidden = !matches || !expanded;
+      total++;
+      if (matches) count++;
+    }
+    matched += count;
+    group.hidden = count === 0;
+    if (count && expanded) hasExpandedGroup = true;
+    const toggle = group.querySelector<HTMLButtonElement>("[data-review-toggle]")!;
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.setAttribute("aria-label", t(expanded ? "collapseReviewGroup" : "expandReviewGroup", { name: group.dataset.reviewName! }));
+    const groupCount = group.querySelector<HTMLElement>("[data-review-group-count]")!;
+    groupCount.textContent = reviewChangesLabel(count);
+  }
+  const all = main.querySelector<HTMLButtonElement>("[data-review-toggle-all]")!;
+  all.disabled = matched === 0;
+  all.textContent = t(hasExpandedGroup ? "collapseReviewGroups" : "expandReviewGroups");
+  main.querySelector<HTMLTableElement>(".review-table")!.hidden = matched === 0;
+  main.querySelector<HTMLElement>("#review-no-matches")!.hidden = matched !== 0;
+  main.querySelector<HTMLElement>("#review-matches")!.textContent =
+    query && matched ? t("reviewMatches", { visible: formatNumber(matched), total: formatNumber(total) }) : "";
+  main.querySelector<HTMLElement>("#export-copy-hint")!.textContent = t(query ? "exportFilteredHint" : "exportCopyHint");
+}
+
 function showReview(): void {
   const groupsByPlayer = changes.map((p) => {
-    const entries = reviewEntries(p).filter(([, before, after]) => before !== after);
+    const entries = reviewEntries(p);
     if (!entries.length) return "";
     const groups = new Map<string, number>();
     for (const [, , , key] of entries) {
@@ -1112,6 +1564,7 @@ function showReview(): void {
     }
     const undo = (key: string, label: string, title: string) => `<button class="button review-undo-button" type="button" data-undo="${escape(key)}"
       data-owner="${p.id}" title="${escape(title)}" aria-label="${escape(`${title} · ${p.name}`)}">${label}</button>`;
+    const occurrences = new Map<string, number>();
     const rows = entries.map(([label, before, after, key, section = reviewSection(key)]) => {
       const group = reviewGroup(key);
       let groupButton = "";
@@ -1122,32 +1575,38 @@ function showReview(): void {
         groupButton = undo(group, t("undoGroup"), groupLabel);
       }
       const action = t(key === "transfer" ? "undoTransfer" : key === "new_loan" ? "undoLoan" : "undo");
-      const attribute = key?.startsWith("attribute:") ? ` data-review-attribute="${escape(key.slice("attribute:".length))}"` : "";
-      return `<tr><th class="review-field" scope="row"><button class="row-link" type="button" data-player="${p.id}" data-review-section="${section}"${attribute}
+      const rowKey = key ?? section;
+      const occurrence = occurrences.get(rowKey) ?? 0;
+      occurrences.set(rowKey, occurrence + 1);
+      const batch = p.quick_squad_batches.find(({ field }) => key === `squad:${field}`);
+      const batchUndo = batch ? `<button type="button" class="button review-undo-button" data-undo-batch="${batch.id}"
+        aria-label="${escape(`${t("quickUndoBatch")} · ${quickSquadLabel(batch.field)} · ${batch.club}`)}">${t("quickUndoBatch")}</button>` : "";
+      return `<tr data-review-field-text="${escape(reviewSearchText(resolveCopy(label)))}">
+        <th class="review-field" scope="row"><button id="review-player-${p.id}-${escape(rowKey)}-${occurrence}"
+        class="row-link" type="button" data-player="${p.id}" data-review-section="${section}" data-review-field="${escape(key ?? "")}"
         aria-label="${escape(t("openPlayerField", { name: p.name, field: label }))}">${escape(label)}</button></th>
         <td class="review-value">${reviewValue(before)}</td>
         <td class="review-value pending">${reviewValue(after)}</td>
-        <td class="review-undo"><div class="undo-actions">${key ? undo(key, t("undo"), `${action} · ${label}`) : ""}${groupButton}</div></td></tr>`;
+        <td class="review-undo"><div class="undo-actions">${key ? undo(key, t("undo"), `${action} · ${label}`) : ""}${groupButton}${batchUndo}</div></td></tr>`;
     }).join("");
-    return `<tbody><tr class="review-player"><th scope="rowgroup" colspan="4" id="review-player-${p.id}">
-      <button class="row-link" type="button" data-player="${p.id}">${escape(p.name)}</button>
-      ${p.club ? `<small>${escape(p.club)}</small>` : ""}</th></tr>${rows}</tbody>`;
-  }).join("");
+    return reviewGroupMarkup("player", p.id, p.name, p.club ?? "", rows);
+  }).filter(Boolean);
   const clubsById = new Map<number, ClubChange[]>();
   for (const change of clubChanges) {
     const group = clubsById.get(change.id) ?? [];
     group.push(change);
     clubsById.set(change.id, group);
   }
-  const groupsByClub = [...clubsById.entries()].map(([id, fields]) => `<tbody>
-    <tr class="review-player"><th scope="rowgroup" colspan="4">
-      <button class="row-link" type="button" data-club="${id}">${escape(fields[0].name)}</button><small>${t("club")}</small>
-    </th></tr>
-    ${fields.map(({ field, section, label, before, after, ground_id, ground_name, ground_clubs, honour_id, honour_competition, honour_clubs }) => `<tr>
-      <th class="review-field" scope="row"><button class="row-link" type="button" data-club="${id}" data-review-club-section="${section}"
+  const groupsByClub = [...clubsById.entries()].map(([id, fields]) => {
+    const rows = fields.map(({ field, section, label, before, after, ground_id, ground_name, ground_clubs, honour_id, honour_competition, honour_clubs }) => {
+      const fieldLabel = withoutPoundsUnit(clubReviewLabel(field, label));
+      const search = [resolveCopy(fieldLabel), ground_name, honour_competition].filter(Boolean).join(" ");
+      return `<tr data-review-field-text="${escape(reviewSearchText(search))}">
+      <th class="review-field" scope="row"><button id="review-club-${id}-${escape(field)}-${ground_id ?? ""}-${honour_id ?? ""}"
+        class="row-link" type="button" data-club="${id}" data-review-club-section="${section}"
         data-review-club-field="${escape(field)}"
         ${ground_id === null ? "" : `data-review-ground="${ground_id}"`}
-        ${honour_id === null || field === "podium_removal" ? "" : `data-honour="${honour_id}"`}>${escape(withoutPoundsUnit(clubReviewLabel(field, label)))}</button>
+        ${honour_id === null || field === "podium_removal" ? "" : `data-honour="${honour_id}"`}>${escape(fieldLabel)}</button>
         ${ground_name ? `<small>${escape(ground_name)}</small>` : ""}
         ${ground_clubs.length > 1 ? `<details><summary>${t("links", { count: formatNumber(ground_clubs.length) })}</summary><small>${escape(ground_clubs.join(" · "))}</small></details>` : ""}
         ${honour_competition ? `<small>${escape(honour_competition)}</small>` : ""}
@@ -1157,21 +1616,52 @@ function showReview(): void {
       <td class="review-undo"><button class="button" type="button" data-undo-club="${escape(field)}" data-owner="${id}"
         ${ground_id === null ? "" : `data-ground="${ground_id}"`} ${honour_id === null ? "" : `data-honour="${honour_id}"`}
         aria-label="${escape(`${t("undo")} · ${clubReviewLabel(field, label)}`)}">${t("undo")}</button></td>
-    </tr>`).join("")}</tbody>`).join("");
+    </tr>`;
+    }).join("");
+    return reviewGroupMarkup("club", id, fields[0].name, t("club"), rows);
+  });
+  const hasChanges = groupsByPlayer.length > 0 || groupsByClub.length > 0;
   main.innerHTML = `
-    <section aria-labelledby="review-heading">
-      <h1 id="review-heading">${t("review")}</h1>
-      ${exported ? `<p class="exported">${t("exported")} <strong>${escape(exported)}</strong></p>` : ""}
-      ${groupsByPlayer || groupsByClub ? `
-        <div class="table-frame"><table class="review-table" aria-label="${t("pendingChanges")}">
+    <section aria-labelledby="review-heading"${hasChanges ? ' class="review-layout"' : ""}>
+      <header class="review-header">
+        <div class="review-title">
+          <h1 id="review-heading">${t("review")}</h1>
+          ${hasChanges ? `<button class="status-button review-discard" type="button" data-action="discard">${t("discardAllChanges")}</button>` : ""}
+        </div>
+        ${exported ? `<section class="exported" aria-labelledby="exported-heading">
+          <h2 id="exported-heading">${t("exported")}</h2>
+          <p>${escape(exported)}</p>
+          <div class="exported-actions">
+            <button type="button" class="button primary" data-action="open-exported">${t("openExportedCopy")}</button>
+            <button type="button" class="button" data-action="show-exported">${t("showExportedInFolder")}</button>
+          </div>
+          <p class="exported-error" role="alert" id="exported-action-status"></p>
+        </section>` : ""}
+        ${hasChanges ? `<p class="review-totals">
+          <strong>${reviewChangesLabel(reviewChangeCount())}</strong>
+          <span>${t(groupsByClub.length === 1 ? "clubCount" : "clubsCount", { count: formatNumber(groupsByClub.length) })}</span>
+          <span>${t(groupsByPlayer.length === 1 ? "playerCount" : "playersCount", { count: formatNumber(groupsByPlayer.length) })}</span>
+        </p>
+        <div class="review-controls">
+          <input id="review-search" type="search" aria-label="${t("searchReview")}"
+            placeholder="${t("searchReview")}" value="${escape(reviewQuery)}" autocomplete="off">
+          <button type="button" class="button" data-review-toggle-all></button>
+          <span id="review-matches" role="status"></span>
+        </div>` : ""}
+      </header>
+      ${hasChanges ? `
+        <div class="table-frame review-scroll" tabindex="0" role="region" aria-label="${t("pendingChanges")}">
+          <p class="empty" id="review-no-matches" role="status" hidden>${t("noReviewMatches")}</p>
+          <table class="review-table" aria-label="${t("pendingChanges")}">
           <colgroup><col class="review-field-column"><col span="2"><col class="review-undo-column"></colgroup>
           <thead><tr><th scope="col">${t("field")}</th><th scope="col">${t("savedValue")}</th><th scope="col">${t("newValue")}</th><th scope="col">${t("actions")}</th></tr></thead>
-          ${groupsByClub}${groupsByPlayer}</table></div>
-        <div class="actions review-actions">
-          <button class="button" type="button" data-action="discard">${t("discardChanges")}</button>
-          <button class="button primary" type="button" data-action="export">${t("exportCopy")}</button>
-        </div>` : `<p class="empty">${t("noChanges")}</p>`}
+          ${groupsByClub.join("")}${groupsByPlayer.join("")}</table></div>
+        <footer class="review-actions">
+          <p id="export-copy-hint" class="muted review-export-note">${t("exportCopyHint")}</p>
+          <button class="button primary" type="button" data-action="export" aria-describedby="export-copy-hint">${t("exportCopy")}</button>
+        </footer>` : `<p class="empty">${t("noChanges")}</p>`}
     </section>`;
+  if (hasChanges) updateReviewResults();
 }
 
 function dialogChoice(dialog: HTMLDialogElement): Promise<string> {
@@ -1198,15 +1688,14 @@ function navigate(action: () => void | Promise<void>): void {
 function stepPlayer(detail: DetailView, step: number): void {
   const position = detail.listPosition;
   const list = detail.from;
-  if (!position || list === "review") return;
+  if (!position || list === "review" || list.kind === "overview") return;
   const index = position.index + step;
   if (index < 0 || index >= position.total) return;
   void work(async () => {
     const start = Math.floor(index / pageSize) * pageSize;
     let { ids, total } = position;
     if (start !== list.start) {
-      const page = await invoke<Page<Player>>("find_players", { query: list.query, start,
-        clubId: list.club?.id ?? null, squad: list.squad ?? null });
+      const page = await findPlayerPage(list, start);
       ids = page.items.map((player) => player.id);
       total = page.total;
     }
@@ -1220,6 +1709,7 @@ function stepPlayer(detail: DetailView, step: number): void {
 }
 
 async function exportCopy(): Promise<boolean> {
+  dismissNotification(true);
   try {
     const defaultPath = `${active!.path.replace(/\.sav$/i, "")}-${t("copySuffix")}.sav`;
     const path = await save({ title: t("exportDialog"), defaultPath, filters: saveFilters() });
@@ -1233,16 +1723,18 @@ async function exportCopy(): Promise<boolean> {
   }
   changes = [];
   clubChanges = [];
-  notice(() => t("exported"));
+  resetReviewFilters();
   show({ kind: "review" });
+  showSuccess(() => t("exported"));
   return true;
 }
 
-async function openSave(recent?: SaveInfo): Promise<void> {
+async function openSave(selection?: { path: string; recent?: SaveInfo }): Promise<void> {
   await work(async () => {
+    const recent = selection?.recent;
     let path: string | null;
     try {
-      path = recent?.path ?? await open({ title: t("openDialog"), multiple: false, directory: false, filters: saveFilters() });
+      path = selection?.path ?? await open({ title: t("openDialog"), multiple: false, directory: false, filters: saveFilters() });
     } catch (error) {
       showOperationError("openError", error);
       return;
@@ -1253,12 +1745,13 @@ async function openSave(recent?: SaveInfo): Promise<void> {
       const choice = await dialogChoice(replaceDialog);
       if (choice === "cancel" || (choice === "export" && !(await exportCopy()))) return;
     }
+    dismissNotification(true);
     notice(() => t("reading"));
     failedRecent = undefined;
     const recentError = main.querySelector<HTMLElement>(".recent-open-error");
     if (recentError) recentError.hidden = true;
     try {
-      active = await invoke<SaveInfo>("open_save", { path });
+      active = await invoke<ActiveSave>("open_save", { path });
     } catch (error) {
       if (recent && recentError) {
         failedRecent = recent;
@@ -1268,15 +1761,22 @@ async function openSave(recent?: SaveInfo): Promise<void> {
       showOperationError("openError", error);
       return;
     }
-    rememberSave(active);
-    await readGameCurrency().catch(() => undefined);
+    rememberSave({ name: active.name, path: active.path });
+    removedRecent = undefined;
+    const [, countries] = await Promise.allSettled([
+      readGameCurrency(),
+      invoke<typeof directoryCountries>("club_directory_countries"),
+    ]);
+    directoryCountries = countries.status === "fulfilled" ? countries.value : [];
     changes = [];
     clubChanges = [];
+    resetReviewFilters();
     exported = "";
     clubs = { kind: "clubs", query: "", start: 0 };
     players = { kind: "players", query: "", start: 0 };
     notice(() => t("opened"));
-    show(clubs);
+    overview = { club: active.managed_clubs.length === 1 ? active.managed_clubs[0] : undefined, squad: null, field: "fitness", minimum: "95" };
+    show({ kind: "overview" });
   });
 }
 
@@ -1286,14 +1786,26 @@ let players: ListView = { kind: "players", query: "", start: 0 };
 openButton.addEventListener("click", () => void openSave());
 for (const button of navigation) {
   button.addEventListener("click", () => navigate(() => {
+    if (button.dataset.nav === "overview") show({ kind: "overview" });
     if (button.dataset.nav === "clubs") show(clubs);
     if (button.dataset.nav === "players") show(players);
-    if (button.dataset.nav === "review") show({ kind: "review" });
+    if (button.dataset.nav === "review") {
+      if ((view.kind === "club" || view.kind === "detail") && view.from === "review") returnToReview(view);
+      else show({ kind: "review" });
+    }
   }));
 }
 
 main.addEventListener("input", (event) => {
-  if (!(event.target instanceof HTMLInputElement) || event.target.id !== "search" || !("query" in view)) return;
+  if (!(event.target instanceof HTMLInputElement)) return;
+  if (event.target.id === "review-search" && view.kind === "review") {
+    reviewQuery = event.target.value;
+    collapsedSearchGroups.clear();
+    updateReviewResults();
+    setReviewScrollTop(0);
+    return;
+  }
+  if (event.target.id !== "search" || !("query" in view)) return;
   view.query = event.target.value;
   view.start = 0;
   const list = view;
@@ -1304,11 +1816,12 @@ main.addEventListener("input", (event) => {
 });
 
 main.addEventListener("change", (event) => {
-  if (!(event.target instanceof HTMLSelectElement) || event.target.id !== "roster-squad" || view.kind !== "roster") return;
-  view.squad = event.target.value ? Number(event.target.value) : undefined;
-  view.start = 0;
-  window.clearTimeout(timer);
-  void loadList(view);
+  if (!(event.target instanceof HTMLSelectElement)) return;
+  const value = event.target.value ? Number(event.target.value) : undefined;
+  if (event.target.id === "roster-squad" && view.kind === "roster") {
+    view.squad = value;
+    reloadList(view);
+  }
 });
 
 function wireIdentitySearch(form: HTMLFormElement): void {
@@ -1326,7 +1839,7 @@ function wireIdentitySearch(form: HTMLFormElement): void {
   }
 }
 
-function readProfile(form: HTMLFormElement, preferences: PreferenceIds | null, attributeUndos: ReadonlySet<string>, attributeCopies: ReadonlySet<string>) {
+function readProfile(form: HTMLFormElement, birthDate: string, preferences: PreferenceIds | null, attributeUndos: ReadonlySet<string>, attributeCopies: ReadonlySet<string>) {
   const data = moneyFormData(form);
   const contract = readContract(data);
   const trialEnd = data.get("trial-end");
@@ -1351,7 +1864,6 @@ function readProfile(form: HTMLFormElement, preferences: PreferenceIds | null, a
   const ca = Number(data.get("ca"));
   const pa = Number(data.get("pa"));
   const names = nameLabels.map((_, index) => String(data.get(`name-${index}`) ?? ""));
-  const birthDate = String(data.get("birth-date") ?? "");
   const nationalities = nationalityLabels.map((_, index) => String(data.get(`nation-${index}`) ?? ""));
   const restriction = form.querySelector<HTMLInputElement>("#international-primary-only");
   const international = { caps: Number(data.get("international-caps")), goals: Number(data.get("international-goals")), primary_only: restriction?.checked ?? null };
@@ -1362,30 +1874,68 @@ function readProfile(form: HTMLFormElement, preferences: PreferenceIds | null, a
 main.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
   if (!button || busy || button.closest('[aria-busy="true"]')) return;
+  const ability = button.dataset.playerOrder;
+  if (view.kind === "players" && (ability === "ca" || ability === "pa")) {
+    view.order = view.order === `${ability}_desc` ? `${ability}_asc`
+      : view.order === `${ability}_asc` ? undefined : `${ability}_desc`;
+    reloadList(view, `[data-player-order="${ability}"]`);
+    return;
+  }
+  if (view.kind === "welcome" && button.hasAttribute("data-undo-recent") && removedRecent) {
+    const { entry, index } = removedRecent;
+    const entries = recentSaves.slice();
+    entries.splice(index, 0, entry);
+    removedRecent = undefined;
+    const saved = storeRecentSaves(entries);
+    show(view, false);
+    main.querySelector<HTMLButtonElement>(`[data-recent-save="${index}"]`)?.focus();
+    notice(() => t(saved ? "recentRestored" : "recentNotStored"), !saved);
+    return;
+  }
   if (view.kind === "welcome" && button.dataset.removeRecent !== undefined) {
     const index = Number(button.dataset.removeRecent);
     const recent = recentSaves[index];
     if (!recent) return;
+    removedRecent = { entry: recent, index };
     const saved = storeRecentSaves(recentSaves.filter((entry) => entry.path !== recent.path));
     if (failedRecent?.path === recent.path) failedRecent = undefined;
     show(view, false);
-    const next = main.querySelector<HTMLButtonElement>(`[data-remove-recent="${Math.min(index, recentSaves.length - 1)}"]`);
-    (next ?? main.querySelector<HTMLButtonElement>('[data-action="open"]'))?.focus();
-    notice(() => t(saved ? "recentRemoved" : "recentNotStored"), !saved);
+    main.querySelector<HTMLButtonElement>("[data-undo-recent]")?.focus();
+    notice(() => t(saved ? "ready" : "recentNotStored"), !saved);
     return;
   }
   if (view.kind === "welcome" && button.dataset.recentSave !== undefined) {
     const recent = recentSaves[Number(button.dataset.recentSave)];
-    if (recent) void openSave(recent);
+    if (recent) void openSave({ path: recent.path, recent });
     return;
   }
   if (button.dataset.playerStep && view.kind === "detail") {
     stepPlayer(view, Number(button.dataset.playerStep));
     return;
   }
+  if (view.kind === "review" && button.dataset.reviewToggle) {
+    const key = button.dataset.reviewToggle;
+    const collapsed = activeReviewCollapses();
+    if (!collapsed.delete(key)) collapsed.add(key);
+    updateReviewResults();
+    return;
+  }
+  if (view.kind === "review" && button.hasAttribute("data-review-toggle-all")) {
+    const collapsed = activeReviewCollapses();
+    const visible = [...main.querySelectorAll<HTMLElement>("[data-review-group]:not([hidden])")];
+    const keys = visible.map((group) => group.dataset.reviewGroup!);
+    const shouldCollapse = keys.some((key) => !collapsed.has(key));
+    for (const key of keys) {
+      if (shouldCollapse) collapsed.add(key);
+      else collapsed.delete(key);
+    }
+    updateReviewResults();
+    setReviewScrollTop(0);
+    return;
+  }
   if (button.dataset.undoClub && view.kind === "review") {
-    const selector = "[data-undo-club], [data-undo]";
-    const previous = [...main.querySelectorAll(selector)].indexOf(button);
+    const previous = reviewUndoButtons().indexOf(button);
+    const scrollTop = reviewScrollTop();
     void work(async () => {
       try {
         clubChanges = await invoke<ClubChange[]>("undo_club_field", { id: Number(button.dataset.owner), field: button.dataset.undoClub,
@@ -1402,18 +1952,19 @@ main.addEventListener("click", (event) => {
         return;
       }
       notice(() => t("undone"));
-      show({ kind: "review" });
-      const actions = main.querySelectorAll<HTMLButtonElement>(selector);
-      actions[Math.min(previous, actions.length - 1)]?.focus();
+      refreshReviewAfterUndo(previous, scrollTop);
     });
     return;
   }
-  if (button.dataset.undo && view.kind === "review") {
-    const previous = [...main.querySelectorAll<HTMLButtonElement>("[data-undo]")].indexOf(button);
+  if ((button.dataset.undo || button.dataset.undoBatch) && view.kind === "review") {
+    const previous = reviewUndoButtons().indexOf(button);
+    const scrollTop = reviewScrollTop();
     void work(async () => {
       main.querySelector(".undo-error")?.remove();
       try {
-        changes = await invoke<PlayerProfile[]>("undo_field", { id: Number(button.dataset.owner), field: button.dataset.undo });
+        changes = button.dataset.undoBatch
+          ? await invoke<PlayerProfile[]>("undo_quick_squad", { id: Number(button.dataset.undoBatch) })
+          : await invoke<PlayerProfile[]>("undo_field", { id: Number(button.dataset.owner), field: button.dataset.undo });
       } catch (error) {
         const message = document.createElement("p");
         message.className = "undo-error";
@@ -1424,9 +1975,7 @@ main.addEventListener("click", (event) => {
         return;
       }
       notice(() => t("undone"));
-      show({ kind: "review" });
-      const actions = main.querySelectorAll<HTMLButtonElement>("[data-undo]");
-      actions[Math.min(previous, actions.length - 1)]?.focus();
+      refreshReviewAfterUndo(previous, scrollTop);
     });
     return;
   }
@@ -1443,6 +1992,7 @@ main.addEventListener("click", (event) => {
   }
   if (button.dataset.club !== undefined && (view.kind === "clubs" || view.kind === "review")) {
     show({ kind: "club", id: Number(button.dataset.club), from: view.kind === "review" ? "review" : { ...view },
+      reviewOrigin: view.kind === "review" ? { id: button.id, scrollTop: reviewScrollTop() } : undefined,
       section: (button.dataset.reviewClubSection as ClubSection | undefined) ?? "identity",
       field: button.dataset.reviewClubField,
       groundId: button.dataset.reviewGround === undefined ? undefined : Number(button.dataset.reviewGround),
@@ -1475,7 +2025,8 @@ main.addEventListener("click", (event) => {
     const id = Number(button.dataset.player);
     if (view.kind === "review") {
       show({ kind: "detail", id, from: "review", section: button.dataset.reviewSection as ProfileSection | undefined,
-        reviewAttribute: button.dataset.reviewAttribute });
+        reviewField: button.dataset.reviewField,
+        reviewOrigin: { id: button.id, scrollTop: reviewScrollTop() } });
     } else if ("query" in view && displayedPlayers) {
       const offset = displayedPlayers.ids.indexOf(id);
       if (offset < 0) return;
@@ -1487,13 +2038,29 @@ main.addEventListener("click", (event) => {
   }
   switch (button.dataset.action) {
     case "open": void openSave(); break;
-    case "back-clubs": show(view.kind === "roster" ? view.clubProfile ?? clubs : clubs); break;
+    case "open-exported":
+      if (exported) void openSave({ path: exported });
+      break;
+    case "show-exported":
+      if (exported) void work(async () => {
+        const status = main.querySelector("#exported-action-status");
+        if (status) status.textContent = "";
+        try {
+          await invoke("show_exported_copy_in_folder");
+        } catch {
+          if (status) status.textContent = t("showExportedError");
+        }
+      });
+      break;
+    case "back-clubs": show(view.kind === "roster"
+      ? view.fromOverview ? { kind: "overview" } : view.clubProfile ?? clubs
+      : clubs); break;
     case "back-club":
       if (view.kind === "club") {
-        const { id, from } = view;
+        const profile = view;
         navigate(() => {
-          show(from === "review" ? { kind: "review" } : from, true, `[data-club="${id}"]`);
-          if (from === "review") main.querySelector<HTMLButtonElement>(`[data-club="${id}"]`)?.focus();
+          if (profile.from === "review") returnToReview(profile);
+          else show(profile.from, true, `[data-club="${profile.id}"]`);
         });
       }
       break;
@@ -1525,14 +2092,21 @@ main.addEventListener("click", (event) => {
       break;
     case "back-detail":
       if (view.kind === "detail") {
-        const { id, from, fromMovements } = view;
+        const profile = view;
         navigate(() => {
-          show(from === "review" ? { kind: "review" } : from, true, `[data-player="${id}"]${fromMovements ? "[data-movements]" : ""}`);
-          if (from === "review") main.querySelector<HTMLButtonElement>(`[data-player="${id}"]`)?.focus();
+          if (profile.from === "review") returnToReview(profile);
+          else show(profile.from, true, `[data-player="${profile.id}"]${profile.fromMovements ? "[data-movements]" : ""}`);
         });
       }
       break;
-    case "review-detail": navigate(() => show({ kind: "review" })); break;
+    case "review-detail": {
+      const profile = view;
+      navigate(() => {
+        if ((profile.kind === "club" || profile.kind === "detail") && profile.from === "review") returnToReview(profile);
+        else show({ kind: "review" });
+      });
+      break;
+    }
     case "next":
     case "previous":
       if ("query" in view) {
@@ -1543,6 +2117,10 @@ main.addEventListener("click", (event) => {
       break;
     case "discard":
       void work(async () => {
+        const count = reviewChangeCount();
+        discardDialog.querySelector<HTMLElement>("#discard-description")!.textContent =
+          t("confirmDiscardChanges", { changes: reviewChangesLabel(count) });
+        if (await dialogChoice(discardDialog) !== "discard") return;
         try {
           await invoke("discard_changes");
         } catch (error) {
@@ -1551,6 +2129,7 @@ main.addEventListener("click", (event) => {
         }
         changes = [];
         clubChanges = [];
+        resetReviewFilters();
         notice(() => t("discarded"));
         show({ kind: "review" });
       });
@@ -1559,13 +2138,25 @@ main.addEventListener("click", (event) => {
   }
 });
 
+document.querySelector<HTMLButtonElement>("#settings-open")!.addEventListener("click", () => {
+  settingsMessage = undefined;
+  settingsStatus.textContent = "";
+  renderCurrencySettings();
+  settingsDialog.showModal();
+  if (!active && currencyInstallation && !gameCurrency) void work(readGameCurrency);
+});
+
 localeSelect.addEventListener("change", () => {
   const selected = localeSelect.value;
   if (!isLocale(selected) || busy) return;
   setLocale(selected);
   syncLanguage();
   // Keep the mounted profile and its unsubmitted form values.
-  if (view.kind !== "club" && view.kind !== "detail") show(view, false);
+  if (view.kind !== "club" && view.kind !== "detail") {
+    const scrollTop = reviewScrollTop();
+    show(view, false);
+    if (view.kind === "review") setReviewScrollTop(scrollTop);
+  }
 });
 
 currencySelect.addEventListener("change", () => {
@@ -1596,9 +2187,8 @@ currencyFromSaveButton.addEventListener("click", () => void work(() => setCurren
 observeProfileCopy();
 observeFieldHelp();
 syncLanguage();
-if (currencyInstallation && isTauri()) void work(readGameCurrency);
 setupWindowControls();
-show(view, false);
+show(view);
 setupAbout(() => {
   if (busy) return copy("waitForEditorBeforeUpdate");
   if (profileEditor?.dirty() || changes.length || clubChanges.length) {
@@ -1606,3 +2196,4 @@ setupAbout(() => {
   }
   return null;
 });
+document.querySelector("#startup-progress")?.remove();

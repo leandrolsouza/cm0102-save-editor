@@ -50,6 +50,8 @@ mod attribute_copy;
 mod club_links;
 #[path = "club_profile.rs"]
 mod club_profile;
+#[path = "quick_squad.rs"]
+mod quick_squad;
 #[path = "undo.rs"]
 mod undo;
 pub use attribute_copy::{AttributeCopyDraft, AttributeCopyRow};
@@ -57,6 +59,7 @@ pub use club_profile::{
     ClubChange, ClubDirectoryEntry, ClubField, ClubFinancialNews, ClubHonour, ClubOption,
     ClubPodium, ClubProfile, ClubStaffRow,
 };
+pub use quick_squad::{QuickSquadField, QuickSquadPreview, QuickSquadRow};
 
 const CLUB_SIZE: usize = 581;
 const CLUB_NATION_OFFSET: usize = 83;
@@ -113,6 +116,14 @@ pub struct Club {
 pub struct Abilities {
     pub ca: i16,
     pub pa: i16,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum PlayerOrder {
+    CurrentAscending,
+    CurrentDescending,
+    PotentialAscending,
+    PotentialDescending,
 }
 
 impl Abilities {
@@ -309,6 +320,7 @@ pub struct Session {
     official_club_links: HashMap<i32, club_links::LinkedTeam>,
     club_profiles: club_profile::ClubProfiles,
     club_tactics: Option<ClubTactics>,
+    human_staff_range: std::ops::Range<u64>,
     players: Vec<Player>,
     player_lookup: HashMap<i32, usize>,
     edits: BTreeMap<i32, Abilities>,
@@ -325,6 +337,7 @@ pub struct Session {
     preferences: HashMap<i32, PreferenceRecord>,
     preference_edits: BTreeMap<i32, RawPreferences>,
     squad_edits: BTreeMap<i32, SquadState>,
+    quick_squad: quick_squad::QuickSquad,
     vacant_injuries: Vec<VacantInjury>,
     suspension_edits: BTreeMap<i32, BTreeMap<u16, u16>>,
     new_suspensions: BTreeMap<i32, NewSuspension>,
@@ -787,6 +800,15 @@ impl Session {
         } else {
             HashMap::new()
         };
+        let staff_count = staff_block.size / STAFF_SIZE as u64;
+        let human_staff_range = if staff_in_order
+            && staff_count >= HUMAN_MANAGER_SLOTS
+            && index.block("human_manager.dat").is_ok()
+        {
+            staff_count - HUMAN_MANAGER_SLOTS..staff_count
+        } else {
+            0..0
+        };
         Ok(Self {
             source,
             length,
@@ -796,6 +818,7 @@ impl Session {
             official_club_links,
             club_profiles,
             club_tactics,
+            human_staff_range,
             players,
             player_lookup,
             edits: BTreeMap::new(),
@@ -812,6 +835,7 @@ impl Session {
             preferences,
             preference_edits: BTreeMap::new(),
             squad_edits: BTreeMap::new(),
+            quick_squad: Default::default(),
             vacant_injuries,
             suspension_edits: BTreeMap::new(),
             new_suspensions: BTreeMap::new(),
@@ -1032,16 +1056,41 @@ impl Session {
         start: usize,
         limit: usize,
     ) -> Page<&Player> {
+        self.find_players(query, club_id, squad, None, start, limit)
+    }
+
+    pub fn find_players(
+        &self,
+        query: &str,
+        club_id: Option<i32>,
+        squad: Option<u8>,
+        order: Option<PlayerOrder>,
+        start: usize,
+        limit: usize,
+    ) -> Page<&Player> {
         let query = fold_search(query);
-        page(
-            self.players.iter().filter(|p| {
-                club_id.is_none_or(|id| self.prepared_player_club(p) == Some(id))
-                    && squad.is_none_or(|team| self.club_team(p) == team)
-                    && matches_query(&p.search, &query)
-            }),
-            start,
-            limit,
-        )
+        let matches = self.players.iter().filter(|p| {
+            matches_query(&p.search, &query)
+                && club_id.is_none_or(|id| self.prepared_player_club(p) == Some(id))
+                && squad.is_none_or(|team| self.club_team(p) == team)
+        });
+        let Some(order) = order else {
+            return page(matches, start, limit);
+        };
+        let mut players: Vec<_> = matches.collect();
+        players.sort_by_cached_key(|player| {
+            let abilities = self.pending(player).unwrap_or(player.abilities);
+            match order {
+                PlayerOrder::CurrentAscending => i32::from(abilities.ca),
+                PlayerOrder::CurrentDescending => -i32::from(abilities.ca),
+                PlayerOrder::PotentialAscending => i32::from(abilities.pa),
+                PlayerOrder::PotentialDescending => -i32::from(abilities.pa),
+            }
+        });
+        Page {
+            total: players.len(),
+            items: players.into_iter().skip(start).take(limit).collect(),
+        }
     }
 
     pub fn transfer_exchange_players(
@@ -1965,6 +2014,8 @@ impl Session {
     }
 
     fn set_squad_edit(&mut self, id: i32, original: SquadState, state: SquadState) {
+        let previous = self.squad_edits.get(&id).copied().unwrap_or(original);
+        self.quick_squad.detach_changed_fields(id, previous, state);
         if state == original {
             self.squad_edits.remove(&id);
         } else {
@@ -3693,6 +3744,7 @@ impl Session {
         self.attribute_edits.clear();
         self.preference_edits.clear();
         self.squad_edits.clear();
+        self.quick_squad.clear();
         self.suspension_edits.clear();
         self.new_suspensions.clear();
         self.contract_edits.clear();

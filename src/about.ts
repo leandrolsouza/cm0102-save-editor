@@ -40,6 +40,7 @@ export function setupAbout(installationBlock: () => string | null): void {
   const desktop = isTauri();
   const dialog = document.querySelector<HTMLDialogElement>("#about-dialog")!;
   const aboutButton = document.querySelector<HTMLButtonElement>("#about-open")!;
+  const aboutVersion = document.querySelector<HTMLElement>("#about-version")!;
   const closeButton = document.querySelector<HTMLButtonElement>("#about-close")!;
   const linkStatus = document.querySelector<HTMLElement>("#about-link-status")!;
   const message = document.querySelector<HTMLElement>("#update-message")!;
@@ -144,10 +145,8 @@ export function setupAbout(installationBlock: () => string | null): void {
 
   if (desktop) {
     void getVersion().then((current) => {
-      for (const element of document.querySelectorAll<HTMLElement>("#app-version, #about-version")) {
-        element.textContent = `v${current}`;
-        element.hidden = false;
-      }
+      aboutVersion.textContent = `v${current}`;
+      aboutVersion.hidden = false;
     }).catch(() => {});
     void check(false);
   } else {

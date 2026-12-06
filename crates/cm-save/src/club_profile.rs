@@ -1,7 +1,8 @@
 use super::club_links::installation_club_name_key;
 use super::{
     CLUB_SIZE, Club, Country, Date, Patch, SAVED_VERSION_OFFSET, SECONDARY_COMPETITION_OFFSET,
-    STAFF_CLUB_OFFSET, STAFF_PLAYER_OFFSET, STAFF_SIZE, Session, fold_search, page, visit_rows,
+    STAFF_CLUB_OFFSET, STAFF_PLAYER_OFFSET, STAFF_SIZE, Session, fold_search, matches_query, page,
+    visit_rows,
 };
 use crate::club_calendar::{
     DivisionSwapFormat, DivisionSwapSide, DivisionSwapVenue, LeagueTable, PromotionSchedule,
@@ -4845,22 +4846,74 @@ impl Session {
         start: usize,
         limit: usize,
     ) -> Page<ClubDirectoryEntry<'a>> {
-        let page = self.clubs(query, start, limit);
-        let names: HashSet<_> = page.items.iter().map(|club| club.name.as_str()).collect();
+        self.club_directory_in_country(query, None, start, limit)
+    }
+
+    fn club_directory_location<'a>(
+        &'a self,
+        club: &Club,
+        countries: &HashMap<i32, &str>,
+    ) -> (Option<&'a str>, Option<i32>) {
+        let [stadium, _] = self.club_profiles.linked_stadiums(club);
+        let ground_city = self.club_profiles.ground_city(stadium);
+        let country = ground_city
+            .and_then(|city| self.club_profiles.city_nations.get(&city.id).copied())
+            .filter(|nation| countries.contains_key(nation))
+            .or_else(|| countries.contains_key(&club.nation).then_some(club.nation));
+        (ground_city.map(|city| city.label.as_str()), country)
+    }
+
+    pub fn club_directory_countries(&self) -> Vec<ClubOption> {
         let countries: HashMap<_, _> = self
             .countries
             .iter()
             .map(|country| (country.id, country.label.as_str()))
             .collect();
+        let used: HashSet<_> = self
+            .clubs
+            .iter()
+            .filter_map(|club| self.club_directory_location(club, &countries).1)
+            .collect();
+        self.countries
+            .iter()
+            .filter(|country| used.contains(&country.id))
+            .map(|country| ClubOption {
+                id: country.id,
+                label: country.label.clone(),
+                detail: None,
+            })
+            .collect()
+    }
+
+    pub fn club_directory_in_country<'a>(
+        &'a self,
+        query: &str,
+        country_id: Option<i32>,
+        start: usize,
+        limit: usize,
+    ) -> Page<ClubDirectoryEntry<'a>> {
+        let countries: HashMap<_, _> = self
+            .countries
+            .iter()
+            .map(|country| (country.id, country.label.as_str()))
+            .collect();
+        let page = if let Some(id) = country_id {
+            let query = fold_search(query);
+            page(
+                self.clubs.iter().filter(|club| {
+                    matches_query(&club.search, &query)
+                        && self.club_directory_location(club, &countries).1 == Some(id)
+                }),
+                start,
+                limit,
+            )
+        } else {
+            self.clubs(query, start, limit)
+        };
+        let names: HashSet<_> = page.items.iter().map(|club| club.name.as_str()).collect();
         let identify = |club: &'a Club| {
-            let [stadium, _] = self.club_profiles.linked_stadiums(club);
-            let ground_city = self.club_profiles.ground_city(stadium);
-            let city = ground_city.map(|city| city.label.as_str());
-            let country = ground_city
-                .and_then(|city| self.club_profiles.city_nations.get(&city.id))
-                .and_then(|nation| countries.get(nation))
-                .or_else(|| countries.get(&club.nation))
-                .copied();
+            let (city, country_id) = self.club_directory_location(club, &countries);
+            let country = country_id.and_then(|id| countries.get(&id).copied());
             let division = self
                 .club_profiles
                 .divisions

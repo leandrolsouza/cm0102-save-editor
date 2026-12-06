@@ -1,10 +1,10 @@
 # CM 01/02 Save Editor
 
-A standalone desktop save editor for Championship Manager 01/02 careers. Version `2.0.0` supports player profile editing and has a local Windows x64 installer. The current development build is `3.0.0-rc.1`, a release candidate for club editing. [Save compatibility and validation status](docs/compatibility.md)
+A standalone Windows x64 save editor for Championship Manager 01/02 careers. Version 3.0 adds club profile editing, a save overview and squad-wide previews for physical condition and morale. [Save compatibility and validation status](docs/compatibility.md)
 
 Open an uncompressed save and search for a club or player. Depending on the record, you can edit identity, attributes, preferences, squad details, contracts or career history. Review the changes and export a new `.sav` file. The editor opens the original in read-only mode.
 
-Use the footer language selector to switch between Brazilian Portuguese and British English. You can switch with a save open and continue editing the same draft.
+Open **Settings** in the footer to change the language, display currency or game folder. You can switch between Brazilian Portuguese and British English with a save open and continue editing the same draft. Find the app version and update controls in **About**.
 
 ## Documentation
 

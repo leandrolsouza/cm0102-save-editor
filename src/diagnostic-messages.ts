@@ -1,5 +1,8 @@
 // Diagnósticos do núcleo e da ponte Tauri. Os nomes e números capturados são parâmetros.
 export const diagnosticMessages: Readonly<Record<string, string>> = {
+  "Informe um mínimo válido para a edição rápida.": "Enter a valid minimum for the quick edit.",
+  "O elenco excede o limite da edição rápida.": "The squad exceeds the quick edit limit.",
+  "O elenco ou as alterações preparadas mudaram. Gere uma nova prévia.": "The squad or staged changes have changed. Generate a new preview.",
   "A alteração do estádio já foi desfeita.": "The stadium change has already been undone.",
   "A alteração do pódio já foi desfeita.": "The top-three change has already been undone.",
   "A alteração selecionada está indisponível. Atualize a revisão.": "The selected change is unavailable. Refresh Review.",
