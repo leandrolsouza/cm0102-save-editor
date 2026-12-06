@@ -23,6 +23,10 @@ No Restructures, William exibiu condição 100% e moral Excelente. A carreira av
 
 O workflow de validação empacotou o commit `7f2e34a4a84ad79b3254b21e5815b9ccee71af37` com `package_only`. O SHA-256 do instalador conferiu com o registro do workflow, `0f5cdfbe9488fa50350c0bc13349211181f16e5d94b8c198bd1dff1fdeaf5501`. O verificador local confirmou a assinatura de produção e a versão autenticada 3.0.0. O NSIS instalou a versão em uma pasta de teste, e o editor reabriu a regravação do Arsenal de 18 de julho. [Execução de validação](https://github.com/leandrolsouza/cm0102-save-editor/actions/runs/47709535856)
 
+A tag pública `v3.0.0` aponta para `c2aafb240b23adbb309a0351bccbec4ca32c429a`, que acrescenta as notas e as evidências à revisão validada. O workflow de publicação recompilou e assinou o instalador. Os três anexos foram baixados sem autenticação, o manifesto do endpoint Latest retornou 3.0.0 e a verificação com a chave de produção conferiu. O instalador público apresentou SHA-256 `d1ba83515d8b397cceba289c4e34a15d0108c4e0032973e746fdcde97b2dff91`, igual ao registro do workflow de publicação. [Release pública](https://github.com/leandrolsouza/cm0102-save-editor/releases/tag/v3.0.0) · [Execução de publicação](https://github.com/leandrolsouza/cm0102-save-editor/actions/runs/47710701865)
+
+Em uma pasta de teste separada, a RC1 pública detectou a 3.0.0, baixou o pacote e reiniciou após **Restart and install**. O executável atualizado declarou 3.0.0. O save do Cruzeiro permaneceu nos recentes e reabriu na visão geral em 5 de janeiro de 2027 com o mesmo SHA-256 da regravação.
+
 ## Tela inicial e saves recentes
 
 No Windows, comparei a abertura pelo `tauri dev` com o Rust em cache, do início do comando até **Abrir save** ficar disponível. O monitoramento padrão do Vite levou 10,34 s. Com `game/` e os diretórios `target/` excluídos, duas aberturas levaram 1,48 s e 1,49 s. Uma alteração em uma folha de estilos de teste em `src/` foi aplicada na janela pelo HMR. Os arquivos de prova em `game/` e `src-tauri/target/` não emitiram eventos do monitor. O seletor nativo abriu `carreira.sav` e mostrou a lista de clubes.
