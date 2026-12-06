@@ -1,26 +1,29 @@
+use super::club_links::installation_club_name_key;
 use super::{
     CLUB_SIZE, Club, Country, Date, Patch, SAVED_VERSION_OFFSET, SECONDARY_COMPETITION_OFFSET,
     STAFF_CLUB_OFFSET, STAFF_PLAYER_OFFSET, STAFF_SIZE, Session, fold_search, page, visit_rows,
 };
 use crate::club_calendar::{
-    DivisionSwapFormat, DivisionSwapSide, LeagueTable, PromotionSchedule, RescheduledLeagueFixture,
-    closed_state_championships, compatible_swap_calendars, grouped_league_calendar,
-    grouped_preseason, is_brazilian_third_tier, preseason_division_swap, single_table_league,
-    swap_fixture_years,
+    DivisionSwapFormat, DivisionSwapSide, DivisionSwapVenue, LeagueTable, PromotionSchedule,
+    RescheduledLeagueFixture, closed_state_championships, compatible_swap_calendars,
+    grouped_league_calendar, grouped_preseason, is_brazilian_third_tier, preseason_division_swap,
+    single_table_league, swap_fixture_years,
 };
 use crate::club_honours::{ClubHonours, EMPTY, HonourRecord, ResultFields};
 use crate::club_records::{
     ClubRecords, FIXTURE_OPPONENT, RECORD_SIZE, RecordPeriod, SeasonAttendance,
 };
-use crate::contracts::{ContractRecord, ContractState, MAX_WAGE, TERMS_OFFSET};
+use crate::contracts::{
+    CONTRACT_SIZE, ContractRecord, ContractState, LINK_SIZE, MAX_WAGE, TERMS_OFFSET,
+};
 use crate::preferences::CLUB_MANAGER as MANAGER_SLOT;
 use crate::transfers::{CompletedTransferClause, CompletedTransferTerms, PendingInstallment};
 use crate::{Block, Index, Page, Result, i32_at, invalid, latin1};
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::File,
-    io::{BufReader, Read, Seek, SeekFrom},
+    io::{self, BufReader, Read, Seek, SeekFrom, Write},
 };
 
 #[path = "club_managers.rs"]
@@ -654,20 +657,20 @@ fn financial_status(balance: i64, reputation: i64, receivership: u8) -> Option<&
     })
 }
 
-fn monthly_interest_rate(balance: i64, reputation: i64) -> Option<&'static str> {
+fn monthly_interest_rate(balance: i64, reputation: i64) -> Option<(&'static str, i64)> {
     if balance.unsigned_abs() > BALANCE_LIMIT as u64 || !(0..=10_000).contains(&reputation) {
         return None;
     }
     Some(if balance > 0 {
-        "0,25% a receber"
+        ("0,25% a receber", 25)
     } else if balance == 0 {
-        "Sem juros"
+        ("Sem juros", 0)
     } else if balance > -1_000 * reputation {
-        "1,20% a pagar"
+        ("1,20% a pagar", 120)
     } else if balance > -2_500 * reputation {
-        "1,80% a pagar"
+        ("1,80% a pagar", 180)
     } else {
-        "2,40% a pagar"
+        ("2,40% a pagar", 240)
     })
 }
 
@@ -902,7 +905,7 @@ const FIELDS: &[Field] = &[
     ),
     Field::new(
         "wage_ceiling",
-        "Limite salarial registrado (£/semana)",
+        "Limite salarial registrado da comissão (£/semana)",
         FINANCE,
         20,
         Kind::WageCeiling,
@@ -1369,6 +1372,14 @@ pub struct ClubOption {
     pub detail: Option<String>,
 }
 
+pub struct ClubDirectoryEntry<'a> {
+    pub club: &'a Club,
+    pub city: Option<&'a str>,
+    pub country: Option<&'a str>,
+    pub division: Option<&'a str>,
+    pub show_id: bool,
+}
+
 pub struct ClubField {
     pub key: Cow<'static, str>,
     pub label: &'static str,
@@ -1406,6 +1417,7 @@ pub struct ClubProfile {
     pub staff: Vec<ClubStaffRow>,
     pub staff_role_options: Vec<ClubOption>,
     pub staff_role_members: Vec<ClubOption>,
+    pub can_hire_staff: bool,
     pub staff_role_vacancies: Vec<ClubOption>,
     pub chairman_swap_options: Vec<ClubOption>,
     pub can_swap_manager: bool,
@@ -1419,6 +1431,7 @@ pub struct ClubFinancialNews {
     pub label: &'static str,
     pub date: String,
     pub amount: i32,
+    pub transfer_budget: Option<i32>,
 }
 
 pub struct ClubStaffRow {
@@ -1596,7 +1609,9 @@ impl ClubRecord {
 
 struct DivisionSwap {
     clubs: [i32; 2],
+    stadiums: [[i32; 2]; 2],
     patches: Vec<Patch>,
+    venues: Vec<DivisionSwapVenue>,
     reschedule: Option<RescheduledLeagueFixture>,
 }
 
@@ -1744,6 +1759,21 @@ fn staff_role_slots(row: &[u8]) -> impl Iterator<Item = StaffRoleSlot> {
         })
 }
 
+struct StaffClubMove {
+    clubs: [i32; 2],
+    slots: [usize; 2],
+    staff: i32,
+    patches: Vec<Patch>,
+}
+
+pub(super) struct StaffHire {
+    slot: usize,
+    staff: i32,
+    pub(super) link: u64,
+    pub(super) contract: [u8; CONTRACT_SIZE],
+    patches: Vec<Patch>,
+}
+
 struct StaffRoleEdit {
     slots: [StaffRoleSlot; 2],
     patches: Vec<Patch>,
@@ -1798,10 +1828,12 @@ pub(super) struct ClubProfiles {
     saved_tickets: BTreeMap<i32, i32>,
     city_nations: BTreeMap<i32, i32>,
     stadium_block: Option<Block>,
+    stadium_venues: Option<(Block, u64)>,
     ground_edits: BTreeMap<i32, GroundEdit>,
     national_grounds: BTreeMap<i32, Vec<String>>,
     colours: Catalog,
     divisions: Catalog,
+    division_reputations: BTreeMap<i32, i16>,
     domestic_divisions: BTreeMap<i32, i32>,
     league_files: BTreeMap<i32, Vec<(String, Block)>>,
     fixture_files: Vec<(u16, Block)>,
@@ -1810,7 +1842,10 @@ pub(super) struct ClubProfiles {
     state_swap_members: Option<[BTreeSet<i32>; 2]>,
     state_swap: Option<StateSwap>,
     staff_block: Option<Block>,
+    nonplayer_block: Option<Block>,
     staff_roles: BTreeMap<i32, StaffRoleEdit>,
+    staff_club_move: Option<StaffClubMove>,
+    pub(super) staff_hires: BTreeMap<i32, StaffHire>,
     chairman_swaps: BTreeMap<i32, StaffRoleEdit>,
     staff_terms: BTreeMap<(i32, i32, StaffTerm), Patch>,
     installments: BTreeMap<u64, InstallmentEdit>,
@@ -1828,6 +1863,7 @@ struct FinancialNewsEntry {
     date: Date,
     item_id: i32,
     amount: i32,
+    transfer_budget: Option<i32>,
 }
 
 const SEASON_END_PAYMENT_NEWS: u8 = 8;
@@ -1903,13 +1939,11 @@ fn read_news_inboxes(input: &mut (impl Read + Seek), block: Block) -> Result<BTr
     Ok(rings)
 }
 
-fn read_financial_news(
+fn visit_inbox_news(
     input: &mut (impl Read + Seek),
     block: Block,
-    club_count: u64,
-    today: Date,
-) -> Result<BTreeMap<(i32, u8), FinancialNewsEntry>> {
-    let mut entries = BTreeMap::new();
+    mut visit: impl FnMut(&[u8], i32),
+) -> Result<()> {
     let mut inbox = [0; NEWS_ROW_SIZE * NEWS_INBOX_CAPACITY];
     for (start, next) in read_news_inboxes(input, block)? {
         input.seek(SeekFrom::Start(
@@ -1923,45 +1957,83 @@ fn read_financial_news(
             if item_id == 0 {
                 break;
             }
-            let category = match i32_at(row, 0) {
-                0x1779 => match i32_at(row, 17) {
-                    variant @ 1..=7 => variant as u8,
-                    _ => continue,
-                },
-                0x177c => match i32_at(row, 13) {
-                    0 => SEASON_END_PAYMENT_NEWS,
-                    -1 | 1 => SHAREHOLDER_DIVIDEND_NEWS,
-                    _ => continue,
-                },
-                _ => continue,
-            };
-            let club = i32_at(row, 5);
-            let amount = i32_at(row, 9);
-            let Some(date) = Date::decode(row[205..213].try_into().unwrap()) else {
-                continue;
-            };
-            if u64::try_from(club).map_or(true, |id| id >= club_count)
-                || amount <= 0
-                || item_id < 0
-                || date > today
-            {
-                continue;
-            }
-            let key = (club, category);
-            if entries.get(&key).is_none_or(|saved: &FinancialNewsEntry| {
-                (date, item_id) > (saved.date, saved.item_id)
-            }) {
-                entries.insert(
-                    key,
-                    FinancialNewsEntry {
-                        date,
-                        item_id,
-                        amount,
-                    },
-                );
+            if item_id > 0 {
+                visit(row, item_id);
             }
         }
     }
+    Ok(())
+}
+
+pub(super) fn read_academy_arrivals(
+    input: &mut (impl Read + Seek),
+    block: Block,
+    today: Date,
+) -> Result<BTreeMap<(i32, [i32; 3]), Date>> {
+    let mut arrivals = BTreeMap::new();
+    visit_inbox_news(input, block, |row, _| {
+        if i32_at(row, 0) == 0xbce
+            && let Some(date) = Date::decode(row[205..213].try_into().unwrap())
+            && date <= today
+        {
+            let staff = i32_at(row, 5);
+            let names = [9, 13, 17].map(|offset| i32_at(row, offset));
+            arrivals
+                .entry((staff, names))
+                .and_modify(|previous: &mut Date| *previous = (*previous).min(date))
+                .or_insert(date);
+        }
+    })?;
+    Ok(arrivals)
+}
+
+fn read_financial_news(
+    input: &mut (impl Read + Seek),
+    block: Block,
+    club_count: u64,
+    today: Date,
+) -> Result<BTreeMap<(i32, u8), FinancialNewsEntry>> {
+    let mut entries = BTreeMap::new();
+    visit_inbox_news(input, block, |row, item_id| {
+        let kind = i32_at(row, 0);
+        let category = match kind {
+            0x1779 => match i32_at(row, 17) {
+                variant @ 1..=7 => variant as u8,
+                _ => return,
+            },
+            0x177c => match i32_at(row, 13) {
+                0 => SEASON_END_PAYMENT_NEWS,
+                -1 | 1 => SHAREHOLDER_DIVIDEND_NEWS,
+                _ => return,
+            },
+            _ => return,
+        };
+        let club = i32_at(row, 5);
+        let amount = i32_at(row, 9);
+        let Some(date) = Date::decode(row[205..213].try_into().unwrap()) else {
+            return;
+        };
+        if u64::try_from(club).map_or(true, |id| id >= club_count) || amount <= 0 || date > today {
+            return;
+        }
+        let key = (club, category);
+        if entries
+            .get(&key)
+            .is_none_or(|saved: &FinancialNewsEntry| (date, item_id) > (saved.date, saved.item_id))
+        {
+            entries.insert(
+                key,
+                FinancialNewsEntry {
+                    date,
+                    item_id,
+                    amount,
+                    transfer_budget: (kind == 0x1779)
+                        .then(|| i32_at(row, 13))
+                        .filter(|&budget| budget > 0),
+                },
+            );
+        }
+    })?;
     Ok(entries)
 }
 
@@ -2035,6 +2107,11 @@ fn catalog<const SIZE: usize>(
 impl ClubProfiles {
     pub(super) fn has_staff_role_exchange(&self, club: i32) -> bool {
         self.staff_roles.contains_key(&club)
+            || self.staff_hires.contains_key(&club)
+            || self
+                .staff_club_move
+                .as_ref()
+                .is_some_and(|edit| edit.clubs.contains(&club))
     }
 
     pub(super) fn has_chairman_swap(&self, club: i32) -> bool {
@@ -2069,10 +2146,15 @@ impl ClubProfiles {
             .block("stadium.dat")
             .ok()
             .filter(|_| !stadiums.is_empty());
-        let colours = catalog::<58>(input, index, "colour.dat", 55, |_, _| None)?;
+        let colours = catalog::<58>(input, index, "colour.dat", 55, |_, row| {
+            let [red, green, blue] = [row[55], row[56], row[57]];
+            Some(format!("#{red:02X}{green:02X}{blue:02X}"))
+        })?;
         let mut division_nations = BTreeMap::new();
+        let mut division_reputations = BTreeMap::new();
         let divisions = catalog::<107>(input, index, "club_comp.dat", 55, |id, row| {
             division_nations.insert(id, i32_at(row, 93));
+            division_reputations.insert(id, i16::from_le_bytes([row[105], row[106]]));
             None
         })?;
         let mut domestic_divisions = BTreeMap::new();
@@ -2223,15 +2305,21 @@ impl ClubProfiles {
             city_nations,
             stadium_data,
             stadium_block,
+            stadium_venues: index
+                .block("Stadium.tmp")
+                .ok()
+                .map(|block| (block, index.entry_offset("Stadium.tmp"))),
             national_grounds,
             colours,
             divisions,
+            division_reputations,
             domestic_divisions,
             league_files,
             fixture_files,
             division_swap_format,
             state_swap_members,
             staff_block: index.block("staff.dat").ok(),
+            nonplayer_block: index.block("nonplayer.dat").ok(),
             managers,
             honours,
             records,
@@ -2297,6 +2385,7 @@ impl ClubProfiles {
         let side = DivisionSwapSide {
             division,
             club,
+            stadiums: [-1; 2],
             block: *block,
             name,
             members,
@@ -2353,6 +2442,8 @@ impl ClubProfiles {
             || self.division_swap.is_some()
             || self.state_swap.is_some()
             || !self.staff_roles.is_empty()
+            || self.staff_club_move.is_some()
+            || !self.staff_hires.is_empty()
             || !self.chairman_swaps.is_empty()
             || !self.staff_terms.is_empty()
             || !self.installments.is_empty()
@@ -2372,6 +2463,8 @@ impl ClubProfiles {
         self.division_swap = None;
         self.state_swap = None;
         self.staff_roles.clear();
+        self.staff_club_move = None;
+        self.staff_hires.clear();
         self.chairman_swaps.clear();
         self.staff_terms.clear();
         self.installments.clear();
@@ -2389,6 +2482,8 @@ impl ClubProfiles {
             .chain(self.division_swap.iter().flat_map(|swap| &swap.patches))
             .chain(self.state_swap.iter().flat_map(|swap| &swap.patches))
             .chain(self.staff_roles.values().flat_map(|swap| &swap.patches))
+            .chain(self.staff_club_move.iter().flat_map(|edit| &edit.patches))
+            .chain(self.staff_hires.values().flat_map(|edit| &edit.patches))
             .chain(self.chairman_swaps.values().flat_map(|swap| &swap.patches))
             .chain(self.staff_terms.values())
             .chain(
@@ -2398,6 +2493,14 @@ impl ClubProfiles {
                     .flat_map(|swap| &swap.patches),
             )
             .cloned()
+            .chain(self.division_swap.iter().flat_map(|swap| {
+                let stadiums = [0, 1].map(|side| {
+                    self.effective_stadium_links(swap.clubs[side], swap.stadiums[side])
+                });
+                swap.venues
+                    .iter()
+                    .filter_map(move |venue| venue.patch(stadiums[venue.destination]))
+            }))
             .chain(self.honours.patches())
     }
 
@@ -2456,12 +2559,17 @@ impl ClubProfiles {
     }
 
     fn linked_stadiums(&self, club: &Club) -> [i32; 2] {
-        [MAIN_STADIUM, RESERVE_STADIUM].map(|field| {
+        self.effective_stadium_links(club.id, club.stadiums)
+    }
+
+    fn effective_stadium_links(&self, club: i32, stadiums: [i32; 2]) -> [i32; 2] {
+        [0, 1].map(|role| {
+            let field = [MAIN_STADIUM, RESERVE_STADIUM][role];
             self.edits
-                .get(&club.id)
+                .get(&club)
                 .and_then(|edits| edits.get(field.key))
                 .map(|patch| i32_at(&patch.after, 0))
-                .unwrap_or(club.stadiums[usize::from(field.key == RESERVE_STADIUM.key)])
+                .unwrap_or(stadiums[role])
         })
     }
 
@@ -2545,12 +2653,12 @@ impl ClubProfiles {
         names: impl Iterator<Item = &'a str>,
     ) -> Result<()> {
         if self.uses_installation_club_names() {
-            let names: HashSet<_> = names.map(str::to_lowercase).collect();
+            let names: HashSet<_> = names.map(installation_club_name_key).collect();
             if self.edits.values().any(|fields| {
                 fields.get("name").is_some_and(|edit| {
                     [&edit.before, &edit.after]
                         .into_iter()
-                        .any(|bytes| names.contains(&latin1(bytes).to_lowercase()))
+                        .any(|bytes| names.contains(&installation_club_name_key(&latin1(bytes))))
                 })
             }) {
                 return Err(invalid(
@@ -2584,7 +2692,7 @@ impl ClubProfiles {
             }
             Some(ClubSaveVersion::Restructures) => match &self.installation_club_names {
                 None => Some(MISSING_NAME_CATALOG),
-                Some(names) if names.contains(&name.to_lowercase()) => {
+                Some(names) if names.contains(&installation_club_name_key(name)) => {
                     Some(INSTALLATION_NAME_DETAIL)
                 }
                 _ => None,
@@ -2724,7 +2832,627 @@ struct CompletedClauseEdit {
     initiator: i32,
 }
 
+fn indexed_record_position(block: Block, id: i32, size: usize) -> Option<u64> {
+    let relative = u64::try_from(id).ok()?.checked_mul(size as u64)?;
+    (relative.checked_add(size as u64)? <= block.size)
+        .then(|| block.offset.checked_add(relative))
+        .flatten()
+}
+
+struct TransferBudget {
+    official: bool,
+    country: Option<[u8; 3]>,
+    balance: i64,
+    adjustment: i32,
+    weeks: i32,
+    wages: i32,
+    installments: i32,
+    spending: i32,
+    capacity: Option<i32>,
+    owns_stadium: bool,
+    professional: bool,
+    continental: bool,
+    listed: bool,
+    training: u8,
+    attendance: i32,
+    reputation: i16,
+    division_reputation: i16,
+    manager_reputation: Option<i16>,
+}
+
+fn budget_country_code(code: [u8; 3], label: &str) -> [u8; 3] {
+    match (&code, label) {
+        (b"ARG", "Argélia") => *b"ALG",
+        (b"IRN", "Irlanda do Norte") => *b"NIR",
+        (b"ALE", _) => *b"GER",
+        (b"DIN", _) => *b"DEN",
+        (b"ESC", _) => *b"SCO",
+        (b"EUA", _) => *b"USA",
+        (b"ING", _) => *b"ENG",
+        (b"PGA", _) => *b"WAL",
+        (b"SUE", _) => *b"SWE",
+        _ => code,
+    }
+}
+
+fn project_transfer_budget(input: TransferBudget) -> Option<i64> {
+    if input.weeks < 0
+        || input.training > 20
+        || input.reputation < 0
+        || input.division_reputation < 0
+        || input.attendance < 0
+        || input.capacity.is_some_and(|capacity| capacity < 0)
+    {
+        return None;
+    }
+    let country = input.country.as_ref();
+    let weeks = f64::from(input.weeks);
+    let reputation = f64::from(input.reputation);
+    let division = i64::from(input.division_reputation);
+    let stadium_cost = match input.capacity.map(f64::from) {
+        None => 2_500.0,
+        Some(capacity) if !input.owns_stadium => capacity * 2.0,
+        Some(capacity) if reputation > 5_750.0 => capacity * 1.25,
+        Some(capacity) if reputation > 4_250.0 => capacity * 1.15,
+        Some(capacity) if reputation > 1_250.0 && input.professional => capacity * 1.05,
+        Some(capacity) => capacity,
+    };
+    let training = i64::from(input.training);
+    let training_cost = match training {
+        0..=5 => 50 * training,
+        6..=15 => 125 * (training - 2),
+        _ => 500 * (training - 12),
+    };
+    let division_factor = match country {
+        Some(b"ENG" | b"ITA" | b"ESP") => 5_000,
+        Some(b"GER" | b"FRA") => 2_500,
+        Some(_) => 750,
+        None => 0,
+    };
+    let continental_factor = match country {
+        Some(b"ENG" | b"FRA" | b"GER" | b"ITA" | b"ESP" | b"SCO") => 1.0,
+        Some(b"BEL" | b"HOL" | b"NED" | b"POR" | b"SWE" | b"TUR") => 0.65,
+        Some(b"DEN" | b"NOR") => 0.35,
+        Some(_) => 0.5,
+        None => 0.0,
+    };
+    let payroll =
+        (weeks * (f64::from(input.wages) - 2.0 * f64::from(input.installments) / 3.0)) as i64;
+    let attendance_factor = if reputation < 4_000.0 { 0.0005 } else { 0.001 };
+    let club_factor = if input.owns_stadium { 0.001 } else { 0.0005 };
+    let continental_income = if input.professional && input.continental {
+        (300.0 * reputation * continental_factor) as i64
+    } else {
+        0
+    };
+    let excess_spending = (i64::from(input.spending) - 8_000_000).max(0);
+    let change = -payroll
+        - (weeks * stadium_cost) as i64
+        - i64::from(input.weeks) * (training_cost + i64::from(input.reputation))
+        + (weeks * reputation * f64::from(input.attendance) * attendance_factor) as i64
+        + (weeks * reputation.powi(2) * club_factor) as i64
+        + division_factor * division.pow(2)
+        + continental_income
+        - excess_spending;
+    let mut budget = input.balance.checked_add(change)?;
+    if budget > 0 && i128::from(budget) * 10 < i128::from(input.balance) {
+        budget = (input.balance / 10).min(2_500_000);
+    } else if budget > 0 {
+        let manager_factor = input
+            .manager_reputation
+            .filter(|_| reputation > 0.0)
+            .map_or(1.0, |manager| {
+                (f64::from(manager) / reputation).clamp(0.5, 1.0)
+            });
+        let reserve = if country.is_none() || (input.official && country == Some(b"GER")) {
+            15_000_000
+        } else {
+            10_000_000
+        };
+        let base_threshold = (reputation.powi(2) / 2.0).trunc();
+        let mut threshold = (base_threshold * manager_factor * manager_factor) as i64;
+        threshold = threshold.max(input.balance.saturating_sub(reserve));
+        if input.official
+            && (input.listed
+                || country.is_none()
+                || matches!(
+                    country,
+                    Some(
+                        b"GER"
+                            | b"DEN"
+                            | b"SCO"
+                            | b"USA"
+                            | b"FIN"
+                            | b"NOR"
+                            | b"POR"
+                            | b"SWE"
+                            | b"TUR"
+                    )
+                ))
+        {
+            threshold = threshold.min(50_000_000 - reserve - excess_spending);
+        }
+        threshold = threshold.max(50_000);
+        if budget > threshold {
+            budget = threshold + (budget - threshold) / 10;
+        }
+    }
+    budget = budget.checked_add(i64::from(input.adjustment))?;
+    let floor = (200 * i64::from(input.reputation) - 1_000_000) * division / 17;
+    if input.reputation > 5_000 && budget < floor {
+        budget = floor.max(50_000);
+    }
+    budget = budget.max(0);
+    if !input.official {
+        return Some(budget);
+    }
+    let threshold = match country {
+        Some(b"ARG" | b"DEN" | b"USA" | b"FIN" | b"IRL" | b"NIR" | b"NOR" | b"WAL" | b"SWE") => {
+            let half = budget / 2;
+            return Some(half.min(2_500_000) + (half - 2_500_000).max(0) / 10);
+        }
+        Some(b"BRA") => 2_500_000,
+        Some(b"BEL" | b"POR") => 15_000_000,
+        Some(b"GER" | b"SCO" | b"FRA" | b"HOL" | b"NED") => 17_500_000,
+        _ => return Some(budget),
+    };
+    Some(budget.min(threshold) + (budget - threshold).max(0) / 4)
+}
+
 impl Session {
+    pub(super) fn write_stadium_venues(
+        &mut self,
+        output: &mut File,
+        length: u64,
+        patches: &mut Vec<Patch>,
+    ) -> Result<Option<(Block, Vec<u8>)>> {
+        let profiles = &self.club_profiles;
+        let Some((block, entry)) = profiles.stadium_venues else {
+            return Ok(None);
+        };
+        let city_nation = |city| profiles.city_nations.get(&city).copied();
+        let moved: BTreeMap<_, _> = profiles
+            .ground_edits
+            .iter()
+            .filter_map(|(&stadium, edit)| {
+                let old_city = profiles.stadium_data[&stadium][3];
+                let new_city = edit.values[3];
+                let nation = city_nation(new_city)?;
+                (city_nation(old_city) != Some(nation)).then_some((stadium, nation))
+            })
+            .collect();
+        let resized: BTreeSet<_> = profiles
+            .ground_edits
+            .iter()
+            .filter_map(|(&stadium, edit)| {
+                (profiles.stadium_data[&stadium][0] != edit.values[0]).then_some(stadium)
+            })
+            .collect();
+        if (moved.is_empty() && resized.is_empty()) || profiles.save_version.is_none() {
+            return Ok(None);
+        }
+        let invalid_table = || invalid("Formato da tabela de seleção de sedes não reconhecido.");
+        let mut header = [0; 8];
+        if block.size < 21 {
+            return Err(invalid_table());
+        }
+        self.source.seek(SeekFrom::Start(block.offset))?;
+        self.source.read_exact(&mut header)?;
+        let reservations = u64::from(u32::from_le_bytes(header[4..].try_into().unwrap()));
+        let second_header = 8 + reservations * 12;
+        if second_header + 13 > block.size {
+            return Err(invalid_table());
+        }
+        self.source
+            .seek(SeekFrom::Start(block.offset + second_header))?;
+        self.source.read_exact(&mut header)?;
+        let count = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+        let allocated = u32::from_le_bytes(header[..4].try_into().unwrap());
+        if count > profiles.stadium_data.len()
+            || second_header + 13 + count as u64 * 16 != block.size
+        {
+            return Err(invalid_table());
+        }
+        let start = block.offset + second_header + 9;
+        let mut sort_mode = [0];
+        self.source.read_exact(&mut sort_mode)?;
+        let group = match sort_mode[0] {
+            1 => |row: &[u8; 16]| i32_at(row, 0),
+            2 => |row: &[u8; 16]| i32_at(row, 4),
+            3 => |_: &[u8; 16]| 0,
+            _ => return Err(invalid_table()),
+        };
+        let mut before = vec![[0; 16]; count];
+        for row in &mut before {
+            self.source.read_exact(row)?;
+        }
+        if before
+            .windows(2)
+            .any(|pair| group(&pair[0]) > group(&pair[1]))
+        {
+            return Err(invalid_table());
+        }
+        let eligible_row = |stadium, capacity, city| {
+            let nation = city_nation(city)?;
+            let country = self.countries.iter().find(|country| country.id == nation)?;
+            let ground = profiles.stadiums.get(&stadium)?;
+            (country.continent >= 0
+                && (!country.active_league || capacity >= 5_000)
+                && ground.label != "City of Manchester Stadium")
+                .then(|| {
+                    let mut row = [0; 16];
+                    row[..4].copy_from_slice(&country.id.to_le_bytes());
+                    row[4..8].copy_from_slice(&country.continent.to_le_bytes());
+                    row[8..12].copy_from_slice(
+                        &i32::from(country.national_stadium == stadium).to_le_bytes(),
+                    );
+                    row[12..].copy_from_slice(&stadium.to_le_bytes());
+                    row
+                })
+        };
+        let mut affected_groups = BTreeSet::new();
+        let mut after = before.clone();
+        for (&stadium, edit) in &profiles.ground_edits {
+            if !moved.contains_key(&stadium) && !resized.contains(&stadium) {
+                continue;
+            }
+            let [old_capacity, _, _, old_city, ..] = profiles.stadium_data[&stadium];
+            let [capacity, _, _, city, ..] = edit.values;
+            let old_eligible = eligible_row(stadium, old_capacity, old_city).is_some();
+            let updated = eligible_row(stadium, capacity, city);
+            if let Some(index) = after.iter().position(|row| i32_at(row, 12) == stadium) {
+                if after[index + 1..]
+                    .iter()
+                    .any(|row| i32_at(row, 12) == stadium)
+                {
+                    return Err(invalid_table());
+                }
+                affected_groups.insert(group(&after[index]));
+                match updated {
+                    Some(row) if moved.contains_key(&stadium) => {
+                        affected_groups.insert(group(&row));
+                        after[index] = row;
+                    }
+                    None if old_eligible => {
+                        after.remove(index);
+                    }
+                    _ => {}
+                }
+            } else if let Some(row) = updated.filter(|_| !old_eligible) {
+                affected_groups.insert(group(&row));
+                after.push(row);
+            }
+        }
+        if affected_groups.is_empty() {
+            return Ok(None);
+        }
+        after.sort_by_key(|row| {
+            let key = group(row);
+            let capacity = if affected_groups.contains(&key) {
+                profiles
+                    .ground_values(i32_at(row, 12))
+                    .map_or(0, |values| values[0])
+            } else {
+                0
+            };
+            (key, std::cmp::Reverse(capacity))
+        });
+        if before.len() == after.len() {
+            let first_patch = patches.len();
+            patches.extend(
+                before
+                    .into_iter()
+                    .zip(after.iter().copied())
+                    .enumerate()
+                    .filter(|(_, (old, new))| old != new)
+                    .map(|(index, (old, new))| Patch::bytes(start + index as u64 * 16, old, new)),
+            );
+            if patches.len() == first_patch {
+                return Ok(None);
+            }
+            let mut footer = [0; 4];
+            self.source.read_exact(&mut footer)?;
+            let mut tail = Vec::with_capacity(13 + after.len() * 16);
+            tail.extend(header);
+            tail.extend(sort_mode);
+            tail.extend(after.into_iter().flatten());
+            tail.extend(footer);
+            return Ok(Some((block, tail)));
+        }
+        let new_count = after.len() as u32;
+        let size = second_header + 13 + u64::from(new_count) * 16;
+        if length
+            .checked_add(size)
+            .is_none_or(|end| end > u64::from(u32::MAX))
+        {
+            return Err(invalid_table());
+        }
+        let mut footer = [0; 4];
+        self.source.read_exact(&mut footer)?;
+        output.seek(SeekFrom::Start(length))?;
+        self.source.seek(SeekFrom::Start(block.offset))?;
+        if io::copy(&mut self.source.by_ref().take(second_header), output)? != second_header {
+            return Err(invalid_table());
+        }
+        let mut tail = Vec::with_capacity(13 + after.len() * 16);
+        tail.extend(allocated.max(new_count.div_ceil(30) * 30).to_le_bytes());
+        tail.extend(new_count.to_le_bytes());
+        tail.extend(sort_mode);
+        for row in after {
+            tail.extend(row);
+        }
+        tail.extend(footer);
+        output.write_all(&tail)?;
+        patches.extend([
+            Patch::number(entry, block.offset as u32, length as u32),
+            Patch::number(entry + 4, block.size as u32, size as u32),
+        ]);
+        Ok(Some((
+            Block {
+                offset: length,
+                size,
+            },
+            tail,
+        )))
+    }
+
+    fn saved_manager_reputation(&mut self, manager: i32) -> Result<Option<i16>> {
+        let (Some(staff), Some(nonplayers)) = (
+            self.club_profiles.staff_block,
+            self.club_profiles.nonplayer_block,
+        ) else {
+            return Ok(None);
+        };
+        let Some(position) = indexed_record_position(staff, manager, STAFF_SIZE) else {
+            return Ok(None);
+        };
+        let mut person = [0; STAFF_SIZE];
+        self.source.seek(SeekFrom::Start(position))?;
+        self.source.read_exact(&mut person)?;
+        if i32_at(&person, 0) != manager {
+            return Ok(None);
+        }
+        let nonplayer = i32_at(&person, 105);
+        let Some(position) = indexed_record_position(nonplayers, nonplayer, 68) else {
+            return Ok(None);
+        };
+        let mut attributes = [0; 12];
+        self.source.seek(SeekFrom::Start(position))?;
+        self.source.read_exact(&mut attributes)?;
+        Ok((i32_at(&attributes, 0) == nonplayer)
+            .then(|| i16::from_le_bytes([attributes[10], attributes[11]])))
+    }
+
+    fn transfer_budget_estimates(
+        &mut self,
+        id: i32,
+        row: &ClubRecord,
+        effective_weeks: Option<i32>,
+        installment_reserve_delta: i64,
+    ) -> Result<[Option<i64>; 2]> {
+        let (Some(version), Some((_, finance))) = (self.club_profiles.save_version, &row.finance)
+        else {
+            return Ok([None, None]);
+        };
+        if !row.finance_status_known {
+            return Ok([None, None]);
+        }
+        let club = &row.club;
+        let money = |offset| i64::from_le_bytes(finance[offset..offset + 8].try_into().unwrap());
+        let balance = money(0);
+        let edits = self.club_profiles.edits.get(&id);
+        let prepared_balance = edits
+            .and_then(|edits| edits.get(BALANCE.key))
+            .map(|patch| i64::from_le_bytes(patch.after.as_ref().try_into().unwrap()));
+        let prepared_adjustment = edits
+            .and_then(|edits| edits.get("transfer_budget_adjustment"))
+            .map(|patch| i32_at(&patch.after, 0));
+        let prepared_money = |key| {
+            edits
+                .and_then(|edits| edits.get(key))
+                .map(|patch| i64::from_le_bytes(patch.after.as_ref().try_into().unwrap()))
+        };
+        let prepared_expenses = prepared_money("transfer_expenses");
+        let prepared_income = prepared_money("transfer_income");
+        let division = i32_at(club, 87);
+        if division == -1 {
+            return Ok([
+                (balance >= 0).then_some(balance),
+                prepared_balance.filter(|&balance| balance >= 0),
+            ]);
+        }
+        let Some((_, board)) = &row.board else {
+            return Ok([None, None]);
+        };
+        let Some(&division_reputation) = self.club_profiles.division_reputations.get(&division)
+        else {
+            return Ok([None, None]);
+        };
+        let prepared_division = self
+            .club(id)
+            .map_or(division, |club| self.effective_club_division(club));
+        let nation = i32_at(club, 83);
+        let country = self
+            .countries
+            .iter()
+            .find(|country| country.id == nation)
+            .map(|country| budget_country_code(country.code, &country.label));
+        let chairman_changed = self.club_profiles.chairman_swaps.contains_key(&id);
+        let saved_weeks = if chairman_changed {
+            self.transfer_budget_weeks(i32_at(club, CHAIRMAN_SLOT), nation)?
+        } else {
+            effective_weeks
+        };
+        let Some(weeks) = saved_weeks else {
+            return Ok([None, None]);
+        };
+        let manager = i32_at(club, MANAGER_SLOT);
+        let manager_reputation = self.saved_manager_reputation(manager)?;
+        if manager != -1 && manager_reputation.is_none() {
+            return Ok([None, None]);
+        }
+        let stadium = i32_at(club, 105);
+        let capacity = if stadium == -1 {
+            None
+        } else if let Some(values) = self.club_profiles.stadium_data.get(&stadium) {
+            Some(values[0])
+        } else {
+            return Ok([None, None]);
+        };
+        let net_spending = |expenses: i64, income: i64| {
+            expenses
+                .checked_sub(income)
+                .and_then(|value| i32::try_from(value.max(0)).ok())
+        };
+        let Some(spending) = net_spending(money(272), money(280)) else {
+            return Ok([None, None]);
+        };
+        let saved = TransferBudget {
+            official: matches!(version, ClubSaveVersion::Official),
+            country,
+            balance,
+            adjustment: i32_at(board, 40),
+            weeks,
+            wages: i32_at(finance, 12),
+            installments: i32_at(finance, INSTALLMENT_RESERVE),
+            spending,
+            capacity,
+            owns_stadium: club[109] != 0,
+            professional: club[100] == 1,
+            continental: i32_at(club, 475) != -1,
+            listed: club[130] != 0,
+            training: club[127],
+            attendance: i32_at(club, 115),
+            reputation: i16::from_le_bytes([club[128], club[129]]),
+            division_reputation,
+            manager_reputation,
+        };
+        let incoming_manager = self
+            .club_profiles
+            .managers
+            .as_ref()
+            .and_then(|market| market.incoming_manager(id));
+        let effective_manager_reputation = if let Some(manager) = incoming_manager {
+            self.saved_manager_reputation(manager)?
+        } else {
+            saved.manager_reputation
+        };
+        let mut prepared_club = *club;
+        let mut club_inputs_changed = false;
+        if let Some(edits) = self.club_profiles.edits.get(&id) {
+            for (key, offset) in [
+                (MAIN_STADIUM.key, MAIN_STADIUM.offset),
+                (STADIUM_OWNERSHIP.key, STADIUM_OWNERSHIP.offset),
+                (PROFESSIONAL_STATUS.key, PROFESSIONAL_STATUS.offset),
+                (REPUTATION.key, REPUTATION.offset),
+                ("attendance", 115),
+                ("training", 127),
+                ("public_listing", 130),
+            ] {
+                if let Some(patch) = edits.get(key) {
+                    prepared_club[offset..offset + patch.after.len()].copy_from_slice(&patch.after);
+                    club_inputs_changed = true;
+                }
+            }
+        }
+        let prepared_stadium = i32_at(&prepared_club, MAIN_STADIUM.offset);
+        let prepared_capacity = self
+            .club_profiles
+            .ground_values(prepared_stadium)
+            .map(|values| values[0]);
+        let prepared = if (prepared_balance.is_some()
+            || prepared_adjustment.is_some()
+            || chairman_changed
+            || incoming_manager.is_some()
+            || prepared_division != division
+            || prepared_expenses.is_some()
+            || prepared_income.is_some()
+            || installment_reserve_delta != 0
+            || club_inputs_changed
+            || capacity != prepared_capacity)
+            && (incoming_manager.is_none() || effective_manager_reputation.is_some())
+            && (prepared_stadium == -1 || prepared_capacity.is_some())
+        {
+            effective_weeks.and_then(|weeks| {
+                let division_reputation = *self
+                    .club_profiles
+                    .division_reputations
+                    .get(&prepared_division)?;
+                let installments =
+                    i32::try_from(i64::from(saved.installments) + installment_reserve_delta)
+                        .ok()?;
+                let spending = net_spending(
+                    prepared_expenses.unwrap_or_else(|| money(272)),
+                    prepared_income.unwrap_or_else(|| money(280)),
+                )?;
+                project_transfer_budget(TransferBudget {
+                    balance: prepared_balance.unwrap_or(saved.balance),
+                    adjustment: prepared_adjustment.unwrap_or(saved.adjustment),
+                    weeks,
+                    manager_reputation: effective_manager_reputation,
+                    installments,
+                    spending,
+                    capacity: prepared_capacity,
+                    owns_stadium: prepared_club[109] != 0,
+                    professional: prepared_club[100] == 1,
+                    listed: prepared_club[130] != 0,
+                    training: prepared_club[127],
+                    attendance: i32_at(&prepared_club, 115),
+                    reputation: i16::from_le_bytes([prepared_club[128], prepared_club[129]]),
+                    division_reputation,
+                    ..saved
+                })
+            })
+        } else {
+            None
+        };
+        Ok([project_transfer_budget(saved), prepared])
+    }
+
+    fn transfer_budget_weeks(&mut self, chairman: i32, nation: i32) -> Result<Option<i32>> {
+        let (Some(staff), Some(nonplayers)) = (
+            self.club_profiles.staff_block,
+            self.club_profiles.nonplayer_block,
+        ) else {
+            return Ok(None);
+        };
+        let staff_weeks = match chairman {
+            -1 => 16,
+            chairman => {
+                let Some(position) = indexed_record_position(staff, chairman, STAFF_SIZE) else {
+                    return Ok(None);
+                };
+                let mut person = [0; STAFF_SIZE];
+                self.source.seek(SeekFrom::Start(position))?;
+                self.source.read_exact(&mut person)?;
+                if i32_at(&person, 0) != chairman {
+                    return Ok(None);
+                }
+                let nonplayer = i32_at(&person, 105);
+                if nonplayer == -1 {
+                    16
+                } else {
+                    let Some(position) = indexed_record_position(nonplayers, nonplayer, 68) else {
+                        return Ok(None);
+                    };
+                    let mut attributes = [0; 16];
+                    self.source.seek(SeekFrom::Start(position))?;
+                    self.source.read_exact(&mut attributes)?;
+                    if i32_at(&attributes, 0) != nonplayer {
+                        return Ok(None);
+                    }
+                    let business = i32::from(attributes[15] as i8);
+                    let ambition = i32::from(person[87] as i8);
+                    6 + business - (ambition - 15).max(0)
+                }
+            }
+        };
+        let german_club = self.countries.iter().any(|country| {
+            country.id == nation && budget_country_code(country.code, &country.label) == *b"GER"
+        });
+        Ok(Some(staff_weeks + if german_club { 5 } else { 0 }))
+    }
+
     fn roster_payroll(&self, id: i32, club: &[u8]) -> Option<ContractPayroll> {
         let mut payroll = ContractPayroll::default();
         let roster = &club[super::CLUB_ROSTER_OFFSET..][..4 * super::CLUB_ROSTER_SIZE];
@@ -2904,6 +3632,19 @@ impl Session {
             // Also reserve the destination. The original role may be restored by undo.
             *linked.occupied_roles.entry(target.job).or_default() += 1;
         }
+        if let Some(edit) = &self.club_profiles.staff_club_move
+            && edit.clubs[1] == partner_id
+            && let Some(person) = self.person(edit.staff)
+        {
+            linked.members.push(edit.staff);
+            *linked.occupied_roles.entry(person.job).or_default() += 1;
+        }
+        if let Some(hire) = self.club_profiles.staff_hires.get(&partner_id)
+            && let Some(person) = self.person(hire.staff)
+        {
+            linked.members.push(hire.staff);
+            *linked.occupied_roles.entry(person.job).or_default() += 1;
+        }
         Ok(Some(linked))
     }
 
@@ -2996,6 +3737,341 @@ impl Session {
         Ok(())
     }
 
+    fn staff_club_destination(
+        &mut self,
+        target: i32,
+        staff: i32,
+        job: u8,
+    ) -> Result<Option<StaffRoleSlot>> {
+        let club = self.profile_club(target)?;
+        if !club.indexed || self.club_profiles.has_staff_role_exchange(target) {
+            return Ok(None);
+        }
+        let offset = club.offset;
+        let Some(linked) = self.linked_club_staff(target)? else {
+            return Ok(None);
+        };
+        let mut row = [0; CLUB_SIZE];
+        self.source.seek(SeekFrom::Start(offset))?;
+        self.source.read_exact(&mut row)?;
+        if i32_at(&row, 0) != target
+            || linked.members.contains(&staff)
+            || staff_slot_offsets().any(|slot| i32_at(&row, slot) == staff)
+        {
+            return Ok(None);
+        }
+        Ok(available_staff_roles(&row, &linked).find(|slot| slot.job == job))
+    }
+
+    pub fn find_staff_club_destinations(
+        &mut self,
+        source: i32,
+        staff: i32,
+        query: &str,
+        start: usize,
+        limit: usize,
+    ) -> Result<Page<ClubOption>> {
+        let query = fold_search(query);
+        let mut result = Page {
+            total: 0,
+            items: Vec::new(),
+        };
+        let from = self.profile_club(source)?;
+        let Some(contract) = self.editable_staff_contract(from, staff) else {
+            return Ok(result);
+        };
+        if !self.can_edit_staff_end(contract)
+            || self.club_profiles.save_version.is_none()
+            || self.club_profiles.staff_club_move.is_some()
+            || self.club_profiles.has_staff_role_exchange(source)
+            || self
+                .club_profiles
+                .staff_terms
+                .keys()
+                .any(|&(_, id, _)| id == staff)
+        {
+            return Ok(result);
+        }
+        let Some(linked) = self.linked_club_staff(source)? else {
+            return Ok(result);
+        };
+        let row = self.club_profile_row(source)?.club;
+        let Some(old_slot) = self
+            .staff_role_targets(source, &row, &linked.members)
+            .find(|slot| slot.staff == staff)
+        else {
+            return Ok(result);
+        };
+        let candidates: Vec<_> = self
+            .clubs
+            .iter()
+            .filter(|club| club.id != source && club.indexed && club.search.contains(&query))
+            .map(|club| club.id)
+            .collect();
+        for target in candidates {
+            if self
+                .staff_club_destination(target, staff, old_slot.job)?
+                .is_some()
+            {
+                if result.total >= start && result.items.len() < limit.min(100) {
+                    result.items.push(ClubOption {
+                        id: target,
+                        label: self.profile_club(target)?.name.clone(),
+                        detail: None,
+                    });
+                }
+                result.total += 1;
+            }
+        }
+        Ok(result)
+    }
+
+    fn staff_hiring_available(&self, club: i32) -> bool {
+        self.club_profiles.save_version.is_some()
+            && self.current_date.is_some()
+            && self.general_links.is_some()
+            && self.accepted_offers.is_some()
+            && !self.club_profiles.has_staff_role_exchange(club)
+    }
+
+    fn staff_hire_link(&mut self, staff: i32) -> Result<Option<u64>> {
+        if self
+            .club_profiles
+            .staff_hires
+            .values()
+            .any(|hire| hire.staff == staff)
+            || !self
+                .accepted_offers
+                .as_ref()
+                .is_some_and(|offers| !offers.contains(staff))
+        {
+            return Ok(None);
+        }
+        let Some(link) = self
+            .general_links
+            .zip(u64::try_from(staff).ok())
+            .filter(|&(_, ordinal)| {
+                self.club_profiles
+                    .staff_block
+                    .is_some_and(|block| ordinal < block.size / STAFF_SIZE as u64)
+            })
+            .and_then(|(base, ordinal)| base.checked_add(ordinal.checked_mul(LINK_SIZE as u64)?))
+        else {
+            return Ok(None);
+        };
+        let mut references = [0; 8];
+        self.source.seek(SeekFrom::Start(link))?;
+        self.source.read_exact(&mut references)?;
+        Ok((references == [u8::MAX; 8]).then_some(link))
+    }
+
+    pub fn find_staff_hires(
+        &mut self,
+        club: i32,
+        query: &str,
+        start: usize,
+        limit: usize,
+    ) -> Result<Page<ClubOption>> {
+        let mut page = Page {
+            total: 0,
+            items: Vec::new(),
+        };
+        if !self.staff_hiring_available(club) {
+            return Ok(page);
+        }
+        let Some(linked) = self.linked_club_staff(club)? else {
+            return Ok(page);
+        };
+        let row = self.club_profile_row(club)?.club;
+        let vacancies: BTreeMap<_, _> = available_staff_roles(&row, &linked)
+            .map(|slot| (slot.job, slot.role))
+            .collect();
+        let query = fold_search(query);
+        let candidates: Vec<_> = self
+            .people
+            .iter()
+            .filter(|person| {
+                person.club.is_none()
+                    && person.record_player.is_none()
+                    && vacancies.contains_key(&person.job)
+                    && person.search.contains(&query)
+            })
+            .map(|person| person.id)
+            .collect();
+        for staff in candidates {
+            if self.staff_hire_link(staff)?.is_none() {
+                continue;
+            }
+            if page.total >= start && page.items.len() < limit.min(100) {
+                let person = self.person(staff).unwrap();
+                page.items.push(ClubOption {
+                    id: staff,
+                    label: person.name.clone(),
+                    detail: Some(vacancies[&person.job].into()),
+                });
+            }
+            page.total += 1;
+        }
+        Ok(page)
+    }
+
+    pub fn stage_staff_hire(
+        &mut self,
+        target: i32,
+        staff: i32,
+        wage: i32,
+        end: &str,
+    ) -> Result<()> {
+        let unavailable = || {
+            invalid("Escolha um integrante sem clube, uma vaga e termos de contrato válidos.")
+                .at("staff_hire")
+        };
+        if !self.staff_hiring_available(target) || !(0..=MAX_WAGE).contains(&wage) {
+            return Err(unavailable());
+        }
+        let today = self.current_date.ok_or_else(unavailable)?;
+        let end = Date::parse(end)
+            .ok()
+            .filter(|end| *end > today)
+            .ok_or_else(unavailable)?;
+        let job = self
+            .person(staff)
+            .filter(|person| person.club.is_none() && person.record_player.is_none())
+            .map(|person| person.job)
+            .ok_or_else(unavailable)?;
+        let (staff_offset, staff_row) = self.read_staff_role_record(-1, staff, job, unavailable)?;
+        let link = self.staff_hire_link(staff)?.ok_or_else(unavailable)?;
+        let vacancy = self
+            .staff_club_destination(target, staff, job)?
+            .ok_or_else(unavailable)?;
+        let club_offset = self.profile_club(target)?.offset;
+        let mut contract = [0; CONTRACT_SIZE];
+        contract[0..4].copy_from_slice(&staff.to_le_bytes());
+        contract[4..8].copy_from_slice(&target.to_le_bytes());
+        contract[12..16].copy_from_slice(&wage.to_le_bytes());
+        contract[16..28].fill(u8::MAX);
+        contract[37..45].copy_from_slice(&today.encode());
+        contract[45..53].copy_from_slice(&end.encode());
+        // Fixed-term, full-time record observed in the Chicago Fire hiring.
+        contract[53..58].copy_from_slice(&[2, 0, 2, 0xec, 0xf9]);
+        contract[74..78].fill(u8::MAX);
+        contract[78..80].copy_from_slice(&[4, 0x5a]);
+        let mut employment: [u8; 20] = [0; 20];
+        employment[..8].copy_from_slice(&today.encode());
+        employment[8..16].copy_from_slice(&end.encode());
+        employment[16..].copy_from_slice(&wage.to_le_bytes());
+        let patches = vec![
+            Patch::bytes(
+                club_offset + vacancy.offset as u64,
+                (-1i32).to_le_bytes(),
+                staff.to_le_bytes(),
+            ),
+            Patch::bytes(
+                staff_offset + STAFF_CLUB_OFFSET as u64,
+                (-1i32).to_le_bytes(),
+                target.to_le_bytes(),
+            ),
+            Patch::bytes(
+                staff_offset + 62,
+                staff_row[62..82].try_into().unwrap(),
+                employment,
+            ),
+        ];
+        self.club_profiles.staff_hires.insert(
+            target,
+            StaffHire {
+                slot: vacancy.offset,
+                staff,
+                link,
+                contract,
+                patches,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn stage_staff_club_move(&mut self, source: i32, target: i32, staff: i32) -> Result<()> {
+        let unavailable = || {
+            invalid("Escolha um integrante da comissão com contrato ativo e um clube com vaga para o cargo.")
+                .at("staff_club_move")
+        };
+        if source == target
+            || self.club_profiles.save_version.is_none()
+            || self.club_profiles.staff_club_move.is_some()
+            || [source, target]
+                .into_iter()
+                .any(|id| self.club_profiles.has_staff_role_exchange(id))
+        {
+            return Err(unavailable());
+        }
+        let from = self.profile_club(source)?;
+        let to = self.profile_club(target)?;
+        let club_offsets = [from.offset, to.offset];
+        let contract = self
+            .editable_staff_contract(from, staff)
+            .ok_or_else(unavailable)?;
+        if !self.can_edit_staff_end(contract)
+            || self
+                .club_profiles
+                .staff_terms
+                .keys()
+                .any(|&(_, id, _)| id == staff)
+        {
+            return Err(unavailable());
+        }
+
+        let from_link = self.linked_club_staff(source)?.ok_or_else(unavailable)?;
+        let from_row = self.club_profile_row(source)?.club;
+        let old_slot = self
+            .staff_role_targets(source, &from_row, &from_link.members)
+            .find(|slot| slot.staff == staff)
+            .ok_or_else(unavailable)?;
+        let new_slot = self
+            .staff_club_destination(target, staff, old_slot.job)?
+            .ok_or_else(unavailable)?;
+        let (staff_offset, row) =
+            self.read_staff_role_record(source, staff, old_slot.job, unavailable)?;
+        let today = self.current_date.ok_or_else(unavailable)?.encode();
+        let terms = contract.terms.ok_or_else(unavailable)?;
+        let mut patches = vec![
+            Patch::bytes(
+                club_offsets[0] + old_slot.offset as u64,
+                staff.to_le_bytes(),
+                (-1i32).to_le_bytes(),
+            ),
+            Patch::bytes(
+                club_offsets[1] + new_slot.offset as u64,
+                (-1i32).to_le_bytes(),
+                staff.to_le_bytes(),
+            ),
+            Patch::bytes(
+                staff_offset + STAFF_CLUB_OFFSET as u64,
+                source.to_le_bytes(),
+                target.to_le_bytes(),
+            ),
+            Patch::bytes(
+                contract.offset + 4,
+                source.to_le_bytes(),
+                target.to_le_bytes(),
+            ),
+        ];
+        for (offset, before) in [
+            (staff_offset + 62, &row[62..70]),
+            (contract.offset + 37, &terms.raw[25..33]),
+        ] {
+            if before != today {
+                patches.push(Patch::bytes(offset, before.try_into().unwrap(), today));
+            }
+        }
+        self.club_profiles.staff_club_move = Some(StaffClubMove {
+            clubs: [source, target],
+            slots: [old_slot.offset, new_slot.offset],
+            staff,
+            patches,
+        });
+        Ok(())
+    }
+
     fn stage_staff_role_exchange(
         &mut self,
         id: i32,
@@ -3010,7 +4086,7 @@ impl Session {
         };
         let club = self.profile_club(id)?;
         let vacant_supported = self.club_profiles.save_version.is_some();
-        if self.club_profiles.staff_roles.contains_key(&id) {
+        if self.club_profiles.has_staff_role_exchange(id) {
             return Err(
                 invalid("Desfaça a alteração de cargo pendente para preparar outra.")
                     .at("staff_role_swap"),
@@ -3050,6 +4126,40 @@ impl Session {
         Ok(())
     }
 
+    fn read_staff_role_record(
+        &mut self,
+        id: i32,
+        staff: i32,
+        job: u8,
+        unavailable: impl Fn() -> crate::Error,
+    ) -> Result<(u64, [u8; STAFF_SIZE])> {
+        let block = self.club_profiles.staff_block.ok_or_else(&unavailable)?;
+        let relative = u64::try_from(staff)
+            .ok()
+            .and_then(|id| id.checked_mul(STAFF_SIZE as u64))
+            .filter(|offset| {
+                offset
+                    .checked_add(STAFF_SIZE as u64)
+                    .is_some_and(|end| end <= block.size)
+            })
+            .ok_or_else(&unavailable)?;
+        let offset = block
+            .offset
+            .checked_add(relative)
+            .ok_or_else(&unavailable)?;
+        let mut row = [0; STAFF_SIZE];
+        self.source.seek(SeekFrom::Start(offset))?;
+        self.source.read_exact(&mut row)?;
+        if i32_at(&row, 0) != staff
+            || i32_at(&row, STAFF_CLUB_OFFSET) != id
+            || i32_at(&row, STAFF_PLAYER_OFFSET) != -1
+            || row[STAFF_JOB] != job
+        {
+            return Err(unavailable());
+        }
+        Ok((offset, row))
+    }
+
     fn staff_role_patches(
         &mut self,
         id: i32,
@@ -3058,28 +4168,8 @@ impl Session {
         right: StaffRoleSlot,
         unavailable: impl Fn() -> crate::Error + Copy,
     ) -> Result<StaffRoleEdit> {
-        let block = self.club_profiles.staff_block.ok_or_else(unavailable)?;
         let mut read_staff_patch = |staff: i32, before: u8, after: u8| -> Result<Patch> {
-            let relative = u64::try_from(staff)
-                .ok()
-                .and_then(|id| id.checked_mul(STAFF_SIZE as u64))
-                .filter(|offset| {
-                    offset
-                        .checked_add(STAFF_SIZE as u64)
-                        .is_some_and(|end| end <= block.size)
-                })
-                .ok_or_else(unavailable)?;
-            let offset = block.offset.checked_add(relative).ok_or_else(unavailable)?;
-            let mut row = [0; STAFF_SIZE];
-            self.source.seek(SeekFrom::Start(offset))?;
-            self.source.read_exact(&mut row)?;
-            if i32_at(&row, 0) != staff
-                || i32_at(&row, STAFF_CLUB_OFFSET) != id
-                || i32_at(&row, STAFF_PLAYER_OFFSET) != -1
-                || row[STAFF_JOB] != before
-            {
-                return Err(unavailable());
-            }
+            let (offset, _) = self.read_staff_role_record(id, staff, before, unavailable)?;
             Ok(Patch::bytes(offset + STAFF_JOB as u64, [before], [after]))
         };
         let mut patches = vec![
@@ -3175,6 +4265,7 @@ impl Session {
             Ok(DivisionSwapSide {
                 division: club.division,
                 club: club.id,
+                stadiums: club.stadiums,
                 block: *block,
                 name,
                 members,
@@ -3212,7 +4303,7 @@ impl Session {
         } else {
             None
         };
-        let mut patches = preseason_division_swap(
+        let calendar = preseason_division_swap(
             &mut self.source,
             &self.club_profiles.fixture_files,
             today,
@@ -3221,6 +4312,7 @@ impl Session {
             reschedule,
         )?
         .ok_or_else(unavailable)?;
+        let mut patches = calendar.patches;
         for (from, to) in [(&club, &other), (&other, &club)] {
             patches.push(Patch::bytes(
                 from.offset + 87,
@@ -3230,7 +4322,9 @@ impl Session {
         }
         self.club_profiles.division_swap = Some(DivisionSwap {
             clubs: [club.id, other.id],
+            stadiums: [club.stadiums, other.stadiums],
             patches,
+            venues: calendar.venues,
             reschedule,
         });
         Ok(())
@@ -3745,6 +4839,66 @@ impl Session {
         Some(i32::from(bytes[MATCH_GOALS_FIXTURE + FIXTURE_SCORE]))
     }
 
+    pub fn club_directory<'a>(
+        &'a self,
+        query: &str,
+        start: usize,
+        limit: usize,
+    ) -> Page<ClubDirectoryEntry<'a>> {
+        let page = self.clubs(query, start, limit);
+        let names: HashSet<_> = page.items.iter().map(|club| club.name.as_str()).collect();
+        let countries: HashMap<_, _> = self
+            .countries
+            .iter()
+            .map(|country| (country.id, country.label.as_str()))
+            .collect();
+        let identify = |club: &'a Club| {
+            let [stadium, _] = self.club_profiles.linked_stadiums(club);
+            let ground_city = self.club_profiles.ground_city(stadium);
+            let city = ground_city.map(|city| city.label.as_str());
+            let country = ground_city
+                .and_then(|city| self.club_profiles.city_nations.get(&city.id))
+                .and_then(|nation| countries.get(nation))
+                .or_else(|| countries.get(&club.nation))
+                .copied();
+            let division = self
+                .club_profiles
+                .divisions
+                .get(&self.effective_club_division(club))
+                .map(|division| division.label.as_str());
+            ((club.name.as_str(), city, country), division)
+        };
+        // A club with the same visible identity may be on a different page.
+        let mut locations = HashMap::<_, usize>::new();
+        let mut divisions = HashMap::<_, usize>::new();
+        for club in self
+            .clubs
+            .iter()
+            .filter(|club| names.contains(club.name.as_str()))
+        {
+            let (location, division) = identify(club);
+            *locations.entry(location).or_default() += 1;
+            *divisions.entry((location, division)).or_default() += 1;
+        }
+        Page {
+            total: page.total,
+            items: page
+                .items
+                .into_iter()
+                .map(|club| {
+                    let (location @ (_, city, country), division) = identify(club);
+                    ClubDirectoryEntry {
+                        club,
+                        city,
+                        country,
+                        division: division.filter(|_| locations[&location] > 1),
+                        show_id: divisions[&(location, division)] > 1,
+                    }
+                })
+                .collect(),
+        }
+    }
+
     pub fn club_stadiums(&self, query: &str, start: usize, limit: usize) -> Page<ClubOption> {
         let query = fold_search(query.trim());
         let Page { total, items } = page(
@@ -4255,10 +5409,27 @@ impl Session {
             }
         }
         let row = self.club_profile_row(id)?;
+        let budget_weeks = if row.finance_status_known && row.board.is_some() {
+            let chairman = self.club_profiles.chairman_swaps.get(&id).map_or_else(
+                || i32_at(&row.club, CHAIRMAN_SLOT),
+                |swap| swap.slots[1].staff,
+            );
+            self.transfer_budget_weeks(chairman, nation)?
+        } else {
+            None
+        };
         let rows = self
             .transfer_installments(id)
             .filter(|_| row.finance_status_known)
             .unwrap_or_default();
+        let installment_reserve_delta = rows
+            .iter()
+            .filter_map(|entry| {
+                let edit = self.club_profiles.installments.get(&entry.offset)?;
+                let sign = if entry.seller == id { 1 } else { -1 };
+                Some(i64::from(edit.reserve_delta) * sign)
+            })
+            .sum::<i64>();
         let installment_total = rows.len();
         let installment_start = installment
             .and_then(|offset| rows.iter().position(|entry| entry.offset == offset))
@@ -4272,6 +5443,8 @@ impl Session {
             .copied()
             .map(|entry| (entry, false))
             .collect::<Vec<_>>();
+        let [saved_transfer_budget, prepared_transfer_budget] =
+            self.transfer_budget_estimates(id, &row, budget_weeks, installment_reserve_delta)?;
         for (entry, editable) in &mut installment_rows {
             *editable = self.installment_finances(*entry)?.is_some();
         }
@@ -4506,6 +5679,10 @@ impl Session {
         let mut staff = Vec::new();
         let mut staff_ids = BTreeSet::new();
         let staff_swap = self.club_profiles.staff_roles.get(&id);
+        let staff_club_move = self.club_profiles.staff_club_move.as_ref();
+        let incoming_staff = staff_club_move.filter(|edit| edit.clubs[1] == id);
+        let pending_hire = self.club_profiles.staff_hires.get(&id);
+        let outgoing_staff = staff_club_move.filter(|edit| edit.clubs[0] == id);
         let incoming_manager = self
             .club_profiles
             .managers
@@ -4563,6 +5740,15 @@ impl Session {
                     {
                         return self.person(manager);
                     }
+                    if outgoing_staff.is_some_and(|edit| edit.slots[0] == position) {
+                        return None;
+                    }
+                    if let Some(edit) = incoming_staff.filter(|edit| edit.slots[1] == position) {
+                        return self.person(edit.staff);
+                    }
+                    if let Some(hire) = pending_hire.filter(|hire| hire.slot == position) {
+                        return self.person(hire.staff);
+                    }
                     let person = staff_swap
                         .and_then(|swap| {
                             swap.slots
@@ -4576,6 +5762,8 @@ impl Session {
                 .filter(|person| {
                     person.club == Some(id)
                         || offset == MANAGER_SLOT && incoming_manager == Some(person.id)
+                        || incoming_staff.is_some_and(|edit| edit.staff == person.id)
+                        || pending_hire.is_some_and(|hire| hire.staff == person.id)
                 })
                 .collect();
             let names: Vec<_> = people.iter().map(|person| person.name.as_str()).collect();
@@ -4589,11 +5777,15 @@ impl Session {
                 if !staff_ids.insert(person.id) {
                     continue;
                 }
-                let contract = self
-                    .club_staff_contracts
-                    .get(&person.id)
-                    .and_then(|contract| contract.terms)
-                    .map(|terms| ContractRecord::terms(terms.raw));
+                let contract = pending_hire
+                    .filter(|hire| hire.staff == person.id)
+                    .map(|hire| ContractRecord::terms(hire.contract[12..54].try_into().unwrap()))
+                    .or_else(|| {
+                        self.club_staff_contracts
+                            .get(&person.id)
+                            .and_then(|contract| contract.terms)
+                            .map(|terms| ContractRecord::terms(terms.raw))
+                    });
                 let editable = self.editable_staff_contract(club, person.id);
                 let staff_terms = &self.club_profiles.staff_terms;
                 let wage = staff_terms
@@ -4853,7 +6045,7 @@ impl Session {
                     financial_status(balance, reputation, receivership).map(str::to_owned),
                 );
                 if row.board.is_some()
-                    && let Some(rate) = monthly_interest_rate(balance, reputation)
+                    && let Some((rate, basis_points)) = monthly_interest_rate(balance, reputation)
                 {
                     read(
                         "monthly_interest_rate",
@@ -4861,14 +6053,44 @@ impl Session {
                         FINANCE,
                         Some(rate.into()),
                     );
+                    read(
+                        "monthly_interest_estimate",
+                        "Juros mensais estimados pelo saldo atual (£)",
+                        FINANCE,
+                        Some((balance * basis_points / 10_000).to_string()),
+                    );
                 }
             }
             read(
                 "wages",
-                "Folha salarial (£/semana)",
+                "Folha salarial gravada (£/semana)",
                 FINANCE,
                 Some(i32_at(finance, 12).to_string()),
             );
+            if let Some(weeks) = budget_weeks {
+                read(
+                    "transfer_budget_weeks",
+                    "Horizonte da folha na verba de transferências (semanas)",
+                    FINANCE,
+                    Some(weeks.to_string()),
+                );
+            }
+            if let Some(budget) = saved_transfer_budget {
+                read(
+                    "saved_transfer_budget_estimate",
+                    "Verba de transferências estimada (£)",
+                    FINANCE,
+                    Some(budget.to_string()),
+                );
+            }
+            if let Some(budget) = prepared_transfer_budget {
+                read(
+                    "prepared_transfer_budget_estimate",
+                    "Verba com alterações pendentes (£)",
+                    FINANCE,
+                    Some(budget.to_string()),
+                );
+            }
             if row.finance_status_known {
                 for (payroll, key, label, change_key, change_label) in [
                     (
@@ -4903,9 +6125,18 @@ impl Session {
             if row.finance_status_known
                 && let Some(rows) = self.transfer_installments(id)
             {
+                if !rows.is_empty() {
+                    read(
+                        "installments_next_closing_month",
+                        "Mês previsto do próximo pagamento de parcelas",
+                        FINANCE,
+                        self.current_date.and_then(|date| date.month_year_after(0)),
+                    );
+                }
                 let mut next = [0_i64; 2];
                 let mut pending = [0_i64; 2];
-                let mut reserve = i64::from(i32_at(finance, INSTALLMENT_RESERVE));
+                let reserve =
+                    i64::from(i32_at(finance, INSTALLMENT_RESERVE)) + installment_reserve_delta;
                 for entry in rows {
                     let edit = self.club_profiles.installments.get(&entry.offset);
                     let amount = i64::from(edit.map_or(entry.amount, |edit| edit.amount));
@@ -4913,9 +6144,6 @@ impl Session {
                     let direction = usize::from(entry.seller == id);
                     next[direction] += amount;
                     pending[direction] += amount * months;
-                    if let Some(edit) = edit {
-                        reserve += i64::from(edit.reserve_delta) * [-1, 1][direction];
-                    }
                 }
                 for (key, label, amount) in [
                     ("installments_payable", "Total a pagar (£)", pending[0]),
@@ -5140,6 +6368,7 @@ impl Session {
                     label: FINANCIAL_NEWS_LABELS[usize::from(variant - 1)],
                     date: event.date.iso(),
                     amount: event.amount,
+                    transfer_budget: event.transfer_budget,
                 })
                 .collect(),
             installment_start,
@@ -5186,6 +6415,10 @@ impl Session {
             needs_club_name_catalog: self.club_profiles.needs_club_name_catalog(),
             staff,
             staff_role_options,
+            can_hire_staff: self.staff_hiring_available(id)
+                && linked_staff.as_ref().is_some_and(|linked| {
+                    available_staff_roles(&row.club, linked).next().is_some()
+                }),
             staff_role_members,
             staff_role_vacancies,
             chairman_swap_options,
@@ -5649,6 +6882,14 @@ impl Session {
             if let Some((field, staff)) = StaffTerm::from_key(key) {
                 let unavailable = || invalid("Contrato da comissão indisponível.").at(key);
                 let staff = staff.parse::<i32>().map_err(|_| unavailable())?;
+                if self
+                    .club_profiles
+                    .staff_club_move
+                    .as_ref()
+                    .is_some_and(|edit| edit.staff == staff)
+                {
+                    return Err(unavailable());
+                }
                 if !STAFF_SLOTS.into_iter().any(|(_, _, _, start, count, _)| {
                     (0..count).any(|slot| i32_at(&row.club, start + 4 * slot) == staff)
                 }) {
@@ -6090,6 +7331,24 @@ impl Session {
             edits.remove(&offset);
             return Ok(());
         }
+        if key == "staff_hire" {
+            if self.club_profiles.staff_hires.remove(&id).is_some() {
+                return Ok(());
+            }
+            return Err(invalid("Contratação pendente indisponível."));
+        }
+        if key == "staff_club_move" {
+            if self
+                .club_profiles
+                .staff_club_move
+                .as_ref()
+                .is_some_and(|edit| edit.clubs.contains(&id))
+            {
+                self.club_profiles.staff_club_move = None;
+                return Ok(());
+            }
+            return Err(invalid("Mudança de clube pendente indisponível."));
+        }
         if key == "manager_swap" {
             if let Some(market) = &mut self.club_profiles.managers
                 && market
@@ -6420,6 +7679,52 @@ impl Session {
                 honour_clubs: Vec::new(),
             });
         }
+        for (&target, hire) in &self.club_profiles.staff_hires {
+            let (Some(club), Some(person)) = (self.club(target), self.person(hire.staff)) else {
+                continue;
+            };
+            let terms = ContractRecord::terms(hire.contract[12..54].try_into().unwrap());
+            changes.push(ClubChange {
+                id: club.id,
+                name: club.name.clone(),
+                field: "staff_hire".into(),
+                label: person.name.clone().into(),
+                section: "squad",
+                before: "—".into(),
+                after: format!(
+                    "{} · £{} · {}",
+                    club.name,
+                    terms.wage,
+                    terms.ends_on.unwrap_or_default()
+                ),
+                ground_id: None,
+                ground_name: None,
+                ground_clubs: Vec::new(),
+                honour_id: None,
+                honour_competition: None,
+                honour_clubs: Vec::new(),
+            });
+        }
+        if let Some(edit) = &self.club_profiles.staff_club_move
+            && let [Some(source), Some(target)] = edit.clubs.map(|id| self.club(id))
+            && let Some(person) = self.person(edit.staff)
+        {
+            changes.push(ClubChange {
+                id: source.id,
+                name: source.name.clone(),
+                field: "staff_club_move".into(),
+                label: person.name.clone().into(),
+                section: "squad",
+                before: source.name.clone(),
+                after: target.name.clone(),
+                ground_id: None,
+                ground_name: None,
+                ground_clubs: Vec::new(),
+                honour_id: None,
+                honour_competition: None,
+                honour_clubs: Vec::new(),
+            });
+        }
         if let Some(market) = &self.club_profiles.managers
             && let Some(swap) = &market.swap
         {
@@ -6580,23 +7885,293 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn applies_each_official_country_budget_limit_at_its_boundary() {
+        let cases = [
+            (*b"ARG", 5_000_000, 2_500_000, 20),
+            (*b"BRA", 2_500_000, 2_500_000, 4),
+            (*b"BEL", 15_000_000, 15_000_000, 4),
+            (*b"POR", 15_000_000, 15_000_000, 4),
+            (*b"FRA", 17_500_000, 17_500_000, 4),
+        ];
+        for (country, raw_limit, capped_limit, reduction_step) in cases {
+            let estimate = |official, adjustment| {
+                super::project_transfer_budget(super::TransferBudget {
+                    official,
+                    country: Some(country),
+                    balance: 0,
+                    adjustment,
+                    weeks: 0,
+                    wages: 0,
+                    installments: 0,
+                    spending: 0,
+                    capacity: None,
+                    owns_stadium: false,
+                    professional: true,
+                    continental: false,
+                    listed: false,
+                    training: 0,
+                    attendance: 0,
+                    reputation: 0,
+                    division_reputation: 0,
+                    manager_reputation: None,
+                })
+            };
+            let first_increase = raw_limit + reduction_step;
+            assert_eq!(estimate(true, raw_limit - 1), Some(capped_limit - 1));
+            assert_eq!(estimate(true, raw_limit), Some(capped_limit));
+            assert_eq!(estimate(true, first_increase - 1), Some(capped_limit));
+            assert_eq!(estimate(true, first_increase), Some(capped_limit + 1));
+            assert_eq!(
+                estimate(false, first_increase),
+                Some(i64::from(first_increase))
+            );
+        }
+    }
+
+    #[test]
+    fn applies_budget_floor_to_clubs_above_the_reputation_threshold() {
+        let input = |reputation| super::TransferBudget {
+            official: true,
+            country: Some(*b"ENG"),
+            balance: -10_000_000,
+            adjustment: 0,
+            weeks: 0,
+            wages: 0,
+            installments: 0,
+            spending: 0,
+            capacity: None,
+            owns_stadium: false,
+            professional: true,
+            continental: false,
+            listed: false,
+            training: 0,
+            attendance: 0,
+            reputation,
+            division_reputation: 18,
+            manager_reputation: None,
+        };
+        assert_eq!(super::project_transfer_budget(input(9_000)), Some(847_058));
+        assert_eq!(super::project_transfer_budget(input(5_001)), Some(50_000));
+        assert_eq!(super::project_transfer_budget(input(5_000)), Some(0));
+    }
+
+    #[test]
+    fn truncates_base_budget_threshold_before_applying_manager_reputation() {
+        let input = super::TransferBudget {
+            official: true,
+            country: Some(*b"ENG"),
+            balance: 15_000_000,
+            adjustment: 0,
+            weeks: 0,
+            wages: 0,
+            installments: 0,
+            spending: 0,
+            capacity: None,
+            owns_stadium: false,
+            professional: true,
+            continental: false,
+            listed: false,
+            training: 0,
+            attendance: 0,
+            reputation: 6_001,
+            division_reputation: 0,
+            manager_reputation: Some(5_000),
+        };
+        assert_eq!(super::project_transfer_budget(input), Some(12_749_999));
+    }
+
+    #[test]
+    fn applies_official_budget_cap_when_country_is_missing() {
+        let input = super::TransferBudget {
+            official: true,
+            country: None,
+            balance: 100_000_000,
+            adjustment: 0,
+            weeks: 0,
+            wages: 0,
+            installments: 0,
+            spending: 12_000_000,
+            capacity: None,
+            owns_stadium: false,
+            professional: true,
+            continental: false,
+            listed: false,
+            training: 0,
+            attendance: 0,
+            reputation: 6_000,
+            division_reputation: 0,
+            manager_reputation: None,
+        };
+        assert_eq!(super::project_transfer_budget(input), Some(37_500_000));
+    }
+
+    #[test]
+    fn applies_english_budget_factors_with_portuguese_country_code() {
+        for country in [*b"ENG", *b"ING"] {
+            let input = super::TransferBudget {
+                official: true,
+                country: Some(super::budget_country_code(country, "Inglaterra")),
+                balance: 15_778_716,
+                adjustment: -2_000_000,
+                weeks: 16,
+                wages: 551_703,
+                installments: 0,
+                spending: 0,
+                capacity: Some(55_000),
+                owns_stadium: false,
+                professional: true,
+                continental: true,
+                listed: true,
+                training: 19,
+                attendance: 50_000,
+                reputation: 9_100,
+                division_reputation: 18,
+                manager_reputation: Some(5_418),
+            };
+            assert_eq!(super::project_transfer_budget(input), Some(12_937_860));
+        }
+    }
+
+    #[test]
+    fn resolves_localized_country_codes_for_budget_rules() {
+        for (code, label, expected) in [
+            (*b"ALE", "Alemanha", *b"GER"),
+            (*b"DIN", "Dinamarca", *b"DEN"),
+            (*b"ESC", "Escócia", *b"SCO"),
+            (*b"EUA", "Estados Unidos", *b"USA"),
+            (*b"PGA", "País de Gales", *b"WAL"),
+            (*b"SUE", "Suécia", *b"SWE"),
+            (*b"ARG", "Argélia", *b"ALG"),
+            (*b"ARG", "Argentina", *b"ARG"),
+            (*b"IRN", "Irlanda do Norte", *b"NIR"),
+            (*b"IRN", "Iran", *b"IRN"),
+        ] {
+            assert_eq!(super::budget_country_code(code, label), expected);
+        }
+    }
+
+    #[test]
+    fn recognizes_dutch_budget_rules_under_both_saved_country_codes() {
+        for (official, code, expected) in
+            [(true, *b"HOL", 20_917_500), (false, *b"NED", 31_170_000)]
+        {
+            assert_eq!(
+                super::project_transfer_budget(super::TransferBudget {
+                    official,
+                    country: Some(code),
+                    balance: 0,
+                    adjustment: 30_000_000,
+                    weeks: 0,
+                    wages: 0,
+                    installments: 0,
+                    spending: 0,
+                    capacity: None,
+                    owns_stadium: false,
+                    professional: true,
+                    continental: true,
+                    listed: false,
+                    training: 0,
+                    attendance: 0,
+                    reputation: 6_000,
+                    division_reputation: 0,
+                    manager_reputation: None,
+                }),
+                Some(expected)
+            );
+        }
+    }
+
     use super::*;
+
+    #[test]
+    fn exports_swapped_venues_with_the_effective_stadium_links() {
+        let stage_swap = |profiles: &mut ClubProfiles| {
+            profiles.division_swap = Some(DivisionSwap {
+                clubs: [1, 2],
+                stadiums: [[10, 11], [20, -1]],
+                patches: vec![Patch::bytes(80, 1_i32.to_le_bytes(), 2_i32.to_le_bytes())],
+                venues: vec![
+                    DivisionSwapVenue::new(100, 10, 1, 0),
+                    DivisionSwapVenue::new(179, 11, 1, 1),
+                    DivisionSwapVenue::new(258, 20, 0, 0),
+                ],
+                reschedule: None,
+            });
+        };
+        let stage_stadium = |profiles: &mut ClubProfiles| {
+            profiles.edits.insert(
+                2,
+                BTreeMap::from([(
+                    MAIN_STADIUM.key,
+                    Patch::bytes(40, 20_i32.to_le_bytes(), 30_i32.to_le_bytes()),
+                )]),
+            );
+        };
+        let exported = |profiles: &ClubProfiles| {
+            profiles
+                .patches()
+                .map(|patch| (patch.offset, i32_at(&patch.after, 0)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let mut stadium_first = ClubProfiles::default();
+        stage_stadium(&mut stadium_first);
+        stage_swap(&mut stadium_first);
+        let mut swap_first = ClubProfiles::default();
+        stage_swap(&mut swap_first);
+        stage_stadium(&mut swap_first);
+        let expected = BTreeMap::from([(40, 30), (80, 2), (100, 30), (179, 30), (258, 10)]);
+        assert_eq!(exported(&stadium_first), expected);
+        assert_eq!(exported(&swap_first), expected);
+
+        let edits = swap_first.edits.get_mut(&2).unwrap();
+        edits.insert(
+            RESERVE_STADIUM.key,
+            Patch::bytes(44, (-1_i32).to_le_bytes(), 31_i32.to_le_bytes()),
+        );
+        assert_eq!(
+            exported(&swap_first),
+            BTreeMap::from([(40, 30), (44, 31), (80, 2), (100, 30), (179, 31), (258, 10)])
+        );
+
+        swap_first
+            .edits
+            .get_mut(&2)
+            .unwrap()
+            .remove(MAIN_STADIUM.key);
+        assert_eq!(
+            exported(&swap_first),
+            BTreeMap::from([(44, 31), (80, 2), (100, 20), (179, 31), (258, 10)])
+        );
+
+        swap_first
+            .edits
+            .get_mut(&2)
+            .unwrap()
+            .remove(RESERVE_STADIUM.key);
+        assert_eq!(
+            exported(&swap_first),
+            BTreeMap::from([(80, 2), (100, 20), (179, 20), (258, 10)])
+        );
+    }
 
     #[test]
     fn selects_the_latest_financial_news_from_complete_records() {
         let date = Date::parse("2027-03-12").unwrap();
         let mut data = (NEWS_INBOX_CAPACITY as u32).to_le_bytes().to_vec();
-        for (id, club, variant, amount, today) in [
-            (50_i32, 0_i32, 6_i32, 90_000_i32, date),
-            (51, 0, 6, 150_000, date),
-            (49, 0, 6, 10_000, date),
-            (52, 0, 6, 200_000, date.next_day().unwrap()),
-            (53, 1, 6, 250_000, date),
+        for (id, club, variant, amount, budget, today) in [
+            (50_i32, 0_i32, 6_i32, 90_000_i32, 180_000_i32, date),
+            (51, 0, 6, 150_000, 300_000, date),
+            (49, 0, 6, 10_000, 20_000, date),
+            (52, 0, 6, 200_000, 400_000, date.next_day().unwrap()),
+            (53, 1, 6, 250_000, 500_000, date),
+            (54, 0, 4, 100_000, 0, date),
         ] {
             let mut row = [0; 223];
             row[..4].copy_from_slice(&0x1779_i32.to_le_bytes());
             row[5..9].copy_from_slice(&club.to_le_bytes());
             row[9..13].copy_from_slice(&amount.to_le_bytes());
+            row[13..17].copy_from_slice(&budget.to_le_bytes());
             row[17..21].copy_from_slice(&variant.to_le_bytes());
             row[205..213].copy_from_slice(&today.encode());
             row[214..218].copy_from_slice(&id.to_le_bytes());
@@ -6625,7 +8200,7 @@ mod tests {
         data.copy_within(4..4 + NEWS_ROW_SIZE, inactive);
         data[inactive + 9..inactive + 13].copy_from_slice(&1_000_000_i32.to_le_bytes());
         data[inactive + 214..inactive + 218].copy_from_slice(&99_i32.to_le_bytes());
-        for number in [1_i32, 0, 9, 0, 100] {
+        for number in [1_i32, 0, 10, 0, 100] {
             data.extend(number.to_le_bytes());
         }
         let block = Block {
@@ -6634,11 +8209,15 @@ mod tests {
         };
         let mut input = std::io::Cursor::new(data);
         let news = read_financial_news(&mut input, block, 1, date).unwrap();
-        assert_eq!(news.len(), 4);
+        assert_eq!(news.len(), 5);
+        assert_eq!(news[&(0, 4)].amount, 100_000);
+        assert_eq!(news[&(0, 4)].transfer_budget, None);
         assert_eq!(news[&(0, 6)].amount, 150_000);
+        assert_eq!(news[&(0, 6)].transfer_budget, Some(300_000));
         assert_eq!(news[&(0, 6)].date, date);
         assert_eq!(news[&(0, SEASON_END_PAYMENT_NEWS)].amount, 300_000);
         assert_eq!(news[&(0, SHAREHOLDER_DIVIDEND_NEWS)].amount, 700_000);
+        assert_eq!(news[&(0, SHAREHOLDER_DIVIDEND_NEWS)].transfer_budget, None);
         assert_eq!(news[&(0, 7)].amount, 90_000);
         let truncated = Block {
             size: block.size - 1,
@@ -6760,7 +8339,10 @@ mod tests {
             (-11_249_999, "1,80% a pagar"),
             (-11_250_000, "2,40% a pagar"),
         ] {
-            assert_eq!(monthly_interest_rate(balance, 4_500), Some(expected));
+            assert_eq!(
+                monthly_interest_rate(balance, 4_500).map(|(label, _)| label),
+                Some(expected)
+            );
         }
         assert_eq!(monthly_interest_rate(i64::MIN, 4_500), None);
         assert_eq!(monthly_interest_rate(-1, 10_001), None);

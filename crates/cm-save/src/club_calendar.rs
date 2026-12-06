@@ -1197,9 +1197,46 @@ pub(super) fn swap_fixture_years(
 pub(super) struct DivisionSwapSide<'a> {
     pub(super) division: i32,
     pub(super) club: i32,
+    pub(super) stadiums: [i32; 2],
     pub(super) block: Block,
     pub(super) name: &'a str,
     pub(super) members: BTreeSet<i32>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DivisionSwapVenue {
+    offset: u64,
+    original: i32,
+    pub(super) destination: usize,
+    role: usize,
+}
+
+impl DivisionSwapVenue {
+    pub(super) fn new(offset: u64, original: i32, destination: usize, role: usize) -> Self {
+        Self {
+            offset,
+            original,
+            destination,
+            role,
+        }
+    }
+
+    pub(super) fn patch(self, stadiums: [i32; 2]) -> Option<Patch> {
+        let stadium = stadiums[self.role];
+        let stadium = if stadium >= 0 { stadium } else { stadiums[0] };
+        (stadium != self.original).then(|| {
+            Patch::bytes(
+                self.offset,
+                self.original.to_le_bytes(),
+                stadium.to_le_bytes(),
+            )
+        })
+    }
+}
+
+pub(super) struct DivisionSwapCalendar {
+    pub(super) patches: Vec<Patch>,
+    pub(super) venues: Vec<DivisionSwapVenue>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1450,15 +1487,16 @@ pub(super) fn grouped_preseason(
     Ok(Some(GroupedPreseason { eligible, patches }))
 }
 
-pub(crate) fn preseason_division_swap(
+pub(super) fn preseason_division_swap(
     input: &mut (impl Read + Seek),
     calendars: &[(u16, Block)],
     today: Date,
     sides: &[DivisionSwapSide<'_>; 2],
     format: DivisionSwapFormat,
     reschedule: Option<RescheduledLeagueFixture>,
-) -> Result<Option<Vec<Patch>>> {
+) -> Result<Option<DivisionSwapCalendar>> {
     let mut patches = Vec::new();
+    let mut venues = Vec::new();
     let season = format.season_year(today);
     let with_opponents = format.has_opponents();
     let grouped = sides
@@ -1578,14 +1616,29 @@ pub(crate) fn preseason_division_swap(
                     if i32_at(&row, 8) != -1 {
                         return Ok(None);
                     }
-                    let replacement = sides[1 - i].club;
+                    let destination = &sides[1 - i];
+                    let replacement = destination.club;
+                    let fixture_offset = block.offset + 4 + FIXTURE_SIZE * fixture;
                     patches.push(Patch::bytes(
-                        block.offset + 4 + FIXTURE_SIZE * fixture + 12 + 4 * position as u64,
+                        fixture_offset + 12 + 4 * position as u64,
                         side.club.to_le_bytes(),
                         replacement.to_le_bytes(),
                     ));
+                    let venue = i32_at(&row, 4);
+                    if position == 0
+                        && venue >= 0
+                        && let Some(role) =
+                            side.stadiums.iter().position(|&stadium| stadium == venue)
+                    {
+                        venues.push(DivisionSwapVenue::new(
+                            fixture_offset + 4,
+                            venue,
+                            1 - i,
+                            role,
+                        ));
+                    }
                     clubs[position] = replacement;
-                    let offset = block.offset + 4 + FIXTURE_SIZE * fixture + 42;
+                    let offset = fixture_offset + 42;
                     if let Some(change) = reschedule.filter(|change| change.date_offset == offset) {
                         if change.before != date
                             || change.club != replacement
@@ -1622,7 +1675,7 @@ pub(crate) fn preseason_division_swap(
     }) {
         return Ok(None);
     }
-    Ok(Some(patches))
+    Ok(Some(DivisionSwapCalendar { patches, venues }))
 }
 
 fn swap_opponents(
@@ -1713,6 +1766,7 @@ mod tests {
         let side = DivisionSwapSide {
             division: 65,
             club: 10,
+            stadiums: [-1; 2],
             block: Block {
                 offset: 0,
                 size: bytes.len() as u64,
@@ -1800,6 +1854,7 @@ mod tests {
             DivisionSwapSide {
                 division: 7,
                 club: 10,
+                stadiums: [101, 102],
                 block: write_league(first, 7, [10, 11]),
                 name: first,
                 members: BTreeSet::from([10, 11]),
@@ -1807,6 +1862,7 @@ mod tests {
             DivisionSwapSide {
                 division: 8,
                 club: 20,
+                stadiums: [201, -1],
                 block: write_league(second, 8, [20, 21]),
                 name: second,
                 members: BTreeSet::from([20, 21]),
@@ -1814,15 +1870,16 @@ mod tests {
         ];
         let fixtures = save.len();
         save.extend(5_u32.to_le_bytes());
-        for (division, home, away, day) in [
-            (7_i32, 10_i32, 11_i32, 220_i16),
-            (7, 11, 10, 221),
-            (8, 20, 21, 220),
-            (8, 21, 20, 221),
-            (9, 10, 22, 222),
+        for (division, venue, home, away, day) in [
+            (7_i32, 102_i32, 10_i32, 11_i32, 220_i16),
+            (7, 101, 11, 10, 221),
+            (8, 999, 20, 21, 220),
+            (8, -1, 21, 20, 221),
+            (9, 101, 10, 22, 222),
         ] {
             let mut row = [0; 79];
             row[0..4].copy_from_slice(&division.to_le_bytes());
+            row[4..8].copy_from_slice(&venue.to_le_bytes());
             row[8..12].fill(255);
             row[12..16].copy_from_slice(&home.to_le_bytes());
             row[16..20].copy_from_slice(&away.to_le_bytes());
@@ -1851,7 +1908,22 @@ mod tests {
             )
             .unwrap()
         };
-        assert_eq!(preview(&save).unwrap().len(), 8);
+        let calendar = preview(&save).unwrap();
+        assert_eq!(calendar.patches.len(), 8);
+        let [venue] = calendar.venues.as_slice() else {
+            panic!("expected one home fixture with a linked venue");
+        };
+        assert_eq!(venue.destination, 1);
+        for (stadiums, expected) in [(sides[1].stadiums, 201_i32), ([301, -1], 301)] {
+            assert!(
+                venue.patch(stadiums)
+                    == Some(Patch::bytes(
+                        (fixtures + 8) as u64,
+                        102_i32.to_le_bytes(),
+                        expected.to_le_bytes(),
+                    ))
+            );
+        }
         let result = fixtures + 4 + 67;
         save[result] = 0;
         assert!(preview(&save).is_none());
@@ -1909,6 +1981,7 @@ mod tests {
             DivisionSwapSide {
                 division,
                 club: first,
+                stadiums: [-1; 2],
                 name,
                 block,
                 members: clubs.collect(),
@@ -1958,7 +2031,7 @@ mod tests {
             )
             .unwrap()
         };
-        assert_eq!(verify(&save).unwrap().len(), 99);
+        assert_eq!(verify(&save).unwrap().patches.len(), 99);
         let first_in_c = start + 4 + 380 * FIXTURE_SIZE as usize;
         save[first_in_c + 52] = 19;
         assert!(verify(&save).is_none());
@@ -2601,6 +2674,7 @@ mod tests {
                 &DivisionSwapSide {
                     division: 367,
                     club,
+                    stadiums: [-1; 2],
                     name,
                     block: league.1,
                     members: (0..14).collect(),
@@ -2669,6 +2743,7 @@ mod tests {
         let side = DivisionSwapSide {
             division: 64,
             club: 0,
+            stadiums: [-1; 2],
             name,
             block: Block {
                 offset: 0,

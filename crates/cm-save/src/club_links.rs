@@ -75,11 +75,18 @@ fn parse_names(names: &str) -> Result<HashMap<u32, &str>> {
     Ok(names_by_key)
 }
 
-fn clubs_by_name(clubs: &[Club]) -> HashMap<String, Option<&Club>> {
+pub(super) fn installation_club_name_key(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+fn clubs_by_name(
+    clubs: &[Club],
+    name_key: impl Fn(&str) -> String,
+) -> HashMap<String, Option<&Club>> {
     let mut clubs_by_name = HashMap::<String, Option<&Club>>::new();
     for club in clubs {
         clubs_by_name
-            .entry(club.name.to_lowercase())
+            .entry(name_key(&club.name))
             .and_modify(|entry| *entry = None)
             .or_insert(Some(club));
     }
@@ -109,7 +116,7 @@ pub(super) fn is_official_link_name(name: &str) -> bool {
 }
 
 pub(super) fn official_links(clubs: &[Club]) -> HashMap<i32, LinkedTeam> {
-    let clubs = clubs_by_name(clubs);
+    let clubs = clubs_by_name(clubs, str::to_lowercase);
     let find = |aliases: &str| {
         let mut found = None;
         for alias in aliases.split('|') {
@@ -141,7 +148,7 @@ fn resolve(
     pairs: &str,
 ) -> Result<(HashMap<i32, LinkedTeam>, bool)> {
     let bad_config = || invalid("A lista de clubes e vínculos da instalação é inválida.");
-    let clubs_by_name = clubs_by_name(clubs);
+    let clubs_by_name = clubs_by_name(clubs, installation_club_name_key);
     let mut paired_keys = HashSet::new();
     let mut links = HashMap::new();
     for row in config_rows(pairs) {

@@ -18,12 +18,31 @@ A interface remete ao Championship Manager 01/02 pelo ritmo de navegação, pela
 
 Use Segoe UI ou a fonte de sistema. Títulos de tela de 20–22 px, controles e texto de 14 px, metadados de 13 px. Use numerais tabulares e alinhamento à direita nas colunas de CA e PA. Prefira bordas de 1 px, cantos de 2 a 4 px e linhas de tabela com 32 px de altura. Use azul-claro para orientar a navegação e âmbar para indicar uma edição pendente, sempre com texto quando o estado tiver impacto no fluxo.
 
+## Seletores de opções fixas
+
+Use o `<select>` nativo com a regra compartilhada de `src/style.css`, inclusive em filtros e no seletor de idioma. A largura acompanha o espaço disponível no formulário ou na barra.
+
+| Estado | Estilo |
+| --- | --- |
+| Padrão | Altura mínima de 34 px, espaçamento interno de 5 px na vertical e 8 px na horizontal. Borda de 1 px em `#60758C`, cantos de 3 px, fundo de painel e texto principal. |
+| Foco visível | Contorno azul-claro de 2 px, afastado 2 px da borda. |
+| Desabilitado | Atributo `disabled`, fundo da janela, texto secundário e cursor padrão. |
+| Erro | Atributo `aria-invalid="true"`, borda na cor de erro e mensagem junto ao campo, associada ao controle. O contorno azul-claro permanece visível quando o campo recebe foco pelo teclado. |
+
+Nas cores dos uniformes, mostre uma amostra de 18 × 18 px com borda ao lado do nome, no campo fechado e na lista. Use o RGB do save e represente **Nenhuma** com uma amostra riscada. Os nomes continuam disponíveis em ambientes que exibem o seletor nativo sem personalização.
+
+## Ajuda contextual dos campos
+
+Use o componente compartilhado de `src/field-help.ts` para explicações opcionais nas fichas de clubes e jogadores. Coloque um botão `?` de 24 × 24 px ao lado do rótulo ou da legenda do grupo, com nome acessível que identifique o assunto. Associe a explicação ao campo ou grupo por `aria-describedby`.
+
+A ajuda abre ao passar o mouse ou focar o botão com Tab. Um clique, toque ou Enter mantém a explicação aberta para leitura. Esc ou um clique fora fecha a ajuda. Mantenha visíveis junto ao campo as mensagens de validação e os avisos que orientam uma ação ou indicam um impedimento.
+
 ## Estrutura e telas
 
 | Tela | Composição e comportamento |
 | --- | --- |
 | **Abrir save** | Botão **Abrir save** e até cinco saves recentes, com nome e pasta. A seleção reabre o arquivo. A ação **Remover** tira a entrada do histórico local. Se um recente estiver indisponível, oriente a localizá-lo pelo seletor. |
-| **Clubes** | Busca ao lado do título, cabeçalho da tabela e paginação visíveis enquanto a lista rola. O nome abre a ficha e a ação **Elenco** abre a lista de jogadores. |
+| **Clubes** | Busca ao lado do título, cabeçalho da tabela e paginação visíveis enquanto a lista rola. Mostre a cidade do estádio e o país do clube abaixo do nome, quando disponíveis. Se nome e localização coincidirem no catálogo, inclua a divisão disponível. Se a identidade exibida ainda coincidir, inclua o ID do clube no save. O nome abre a ficha e a ação **Elenco** abre a lista de jogadores. |
 | **Clube** | Ficha dividida nas cinco seções do roadmap. **Estádio e instalações** identifica o registro principal e o alternativo pelo nome. A revisão mostra os vínculos afetados e devolve o foco ao campo do estádio editado. A seção **Elenco e comissão** leva à ficha dos jogadores pelo elenco. |
 | **Finanças e diretoria** | Saldo, folha semanal e presidente acima do seletor de período. As parcelas de transferências ficam agrupadas por compromisso, com contraparte, valor e prazo. A tabela de cláusulas mostra jogador, direção, contraparte e condição. A ação **Editar** abre o percentual ou o valor da cláusula, e a revisão identifica os dois clubes. O demonstrativo agrupa receitas e despesas em libras. A ficha mantém os valores em preenchimento ao alternar períodos ou páginas de cláusulas e volta ao período da rubrica selecionada na revisão. |
 | **Elenco** | Nome do clube no cabeçalho, filtros de nome e equipe e tabela com jogador, CA, PA e a ação **Movimentações**. Essa ação abre o painel de contrato e leva o foco às operações da ficha do jogador. Ao voltar, a lista restaura a busca, a equipe e o controle de origem quando ele ainda está disponível. |
@@ -36,6 +55,8 @@ O cabeçalho identifica o arquivo ativo. O rodapé informa estados como **Lendo 
 Na janela do Tauri, o cabeçalho funciona como barra de título. A área livre e a marca permitem arrastar a janela e alternar entre maximizar e restaurar com dois cliques. Os controles de minimizar, maximizar ou restaurar e fechar ficam à direita de **Abrir save**, com foco visível e rótulos acessíveis.
 
 O rodapé inclui o seletor **Idioma**, com os nomes dos idiomas escritos na própria língua. A troca atualiza as fichas, os campos da revisão e a tela Sobre e preserva o formulário aberto, a busca e as edições da sessão. Os catálogos da interface validam os parâmetros de interpolação em TypeScript. A ponte Tauri envia chaves de atributos, grupos e tipos de seleção. A apresentação dos clubes traduz o vocabulário conhecido do editor sem reinterpretar os nomes vindos do save.
+
+O seletor **Moeda** fica no rodapé junto a **Idioma**. **Automática** mostra a moeda lida do `game.cfg` na pasta indicada ou em uma pasta superior à do save. Se a preferência estiver indisponível, use GBP. Ofereça também a seleção manual da moeda. Nas fichas e na revisão, mostre o valor convertido com o símbolo da moeda e ofereça o valor exato em libras no `?`. Indique a moeda selecionada no rótulo dos campos editáveis. Use os separadores do idioma ativo e aceite até duas casas decimais. Mostre embaixo quanto será gravado em libras inteiras sempre que houver conversão ou arredondamento. Ao trocar de moeda, recalcule a apresentação a partir do valor originalmente digitado.
 
 O rodapé mostra a versão do aplicativo em texto secundário junto de **Sobre**. O aviso de nova versão usa âmbar e abre o mesmo modal sem interromper o editor. A seção **Atualizações** mostra o estado da consulta e a barra de progresso do download. Após a verificação do pacote, **Reiniciar e instalar** solicita a instalação.
 

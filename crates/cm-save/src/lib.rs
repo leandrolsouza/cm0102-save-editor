@@ -6,6 +6,7 @@ mod club_honours;
 mod club_records;
 mod contracts;
 mod date;
+mod game_currency;
 mod history;
 mod index;
 mod national;
@@ -18,13 +19,14 @@ mod transfers;
 
 pub use attributes::AttributeValue;
 pub use contracts::{ContractTerms, LoanContract, NewLoanRequest};
+pub use game_currency::{GameCurrency, game_currency};
 pub use history::{CareerRow, CareerStats};
 pub use index::{Block, Index};
 pub use national::{CallUp, NationalSquad};
 pub use preferences::{PreferenceIds, PreferenceTarget, Preferences};
 pub use session::{
-    Abilities, AttributeCopyDraft, AttributeCopyRow, Change, Club, ClubChange, ClubField,
-    ClubFinancialNews, ClubHonour, ClubOption, ClubPodium, ClubProfile, ClubStaffRow,
+    Abilities, AttributeCopyDraft, AttributeCopyRow, Change, Club, ClubChange, ClubDirectoryEntry,
+    ClubField, ClubFinancialNews, ClubHonour, ClubOption, ClubPodium, ClubProfile, ClubStaffRow,
     ClubTransferClause, FutureTransfer, Identity, InternationalRecord, Page, PendingLoan, Player,
     ProfileEdit, Session,
 };

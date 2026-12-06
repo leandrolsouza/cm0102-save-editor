@@ -19,15 +19,25 @@ The Windows x64 installer was tested locally. The installed app exported an abil
 
 The `3.0.0-beta.12` Windows x64 preview covers club identity and links, stadiums and facilities, finances and board targets, squads and staff, competitions and history. Both the original CM 3.9.68 and Restructures 26/27 V1.1 loaded, advanced and re-saved exports combining club and player edits. Coverage varies by field. [Beta.12 package validation (Portuguese)](release-validation.md#v300-beta12) · [Field-by-field club matrix (Portuguese)](release-validation.md#matriz-de-compatibilidade-da-v30)
 
+The development build shows an estimate of the current transfer budget in the selected currency, with a separate preview for pending edits. The amount in a financial notice comes from the date of that notice. Both game versions re-saved edits to the board's transfer budget adjustment and immediate credits recorded under Investments. [Finance validation (Portuguese)](release-validation.md#finanças-e-diretoria)
+
+Sponsorship notices can be read from the manager's inbox when present. The notice format was checked against both game executables and tested with synthetic data. The surveyed saves contained board changes and stock market notices. Debt due dates and sponsorship contract terms remain unmapped. [Financial notice evidence (Portuguese)](release-validation.md#notícias-de-patrocínio-e-outros-eventos-financeiros)
+
+The development build moves staff between clubs with a confirmed vacancy and hires unattached staff into the supported roles. The original 3.9.68 and Restructures both retained tested moves and hires after matches and a re-save. The player profile can display an academy arrival date when a matching news item is available. [Staff and player validation (Portuguese)](release-validation.md#contratações-da-comissão-observadas-no-restructures)
+
 | Preseason swap | Validation status |
 | --- | --- |
 | Original CM 3.9.68, top three English divisions | Tested swaps between adjacent divisions. The game finished the season and generated the next season's fixtures. [Top two divisions (Portuguese)](release-validation.md#troca-de-divisão-antes-da-primeira-rodada-inglesa) · [Second and third divisions (Portuguese)](release-validation.md#troca-entre-segunda-e-terceira-divisões-inglesas) |
 | Restructures 26/27 V1.1, selected English, Brazilian, French, Portuguese, German and Chilean divisions | The game re-saved supported swaps. Results and season rollover coverage vary by case. The club matrix lists the tested divisions and conditions. [Competition matrix (Portuguese)](release-validation.md#competições-e-histórico) |
 | Restructures 26/27 V1.1, top two Uruguayan divisions | The game re-saved Torque–Plaza Colonia and Torque–Cerro after matches in the new divisions. Torque–Fénix also completed the season rollover. [Uruguayan evidence (Portuguese)](release-validation.md#cópias-experimentais-da-troca-uruguaia) |
 | Restructures 26/27 V1.1, top two Argentine divisions | The game re-saved Boca Juniors–Acassuso after matches in both divisions and after the rollover. The 2028 groups, archived scores and previous finishes were checked. [Argentine evidence (Portuguese)](release-validation.md#virada-da-temporada-argentina) |
-| Restructures 26/27 V1.1, Liga Portugal 2–Liga 3 | The export passed binary checks. In-game progress and season rollover remain pending. [Portuguese evidence (Portuguese)](release-validation.md#troca-entre-liga-portugal-2-e-liga-3) |
+| Restructures 26/27 V1.1, Liga Portugal 2–Liga 3 | The game re-saved Vizela–Belenenses after the opening rounds and season rollover. The new entrants, fixtures and previous finishes were checked. [Portuguese evidence (Portuguese)](release-validation.md#virada-da-temporada-portuguesa) |
 
-The stable 3.0 release and its clean Windows installer test are pending. [Roadmap](../ROADMAP.md#previews-and-goals-for-the-stable-30-release) · [Release acceptance checklist (Portuguese)](release-validation.md#aceite-do-lançamento-da-v30)
+The development build updates a swapped home fixture when its venue matches a registered ground of the outgoing club. Restructures played and re-saved the corrected Argentine fixtures at La Bombonera and La Quema. A separate export also moved Boca's main stadium to Arena do Grêmio. Restructures showed Boca's first home league match at Arena do Grêmio, and the February 17 re-save confirmed the venue and 4–1 result. [Argentine venue evidence (Portuguese)](release-validation.md#cópia-experimental-da-troca-argentina)
+
+Stadium edits update the saved candidate table and preserve existing venue reservations. The game selects venues when it schedules new fixtures. In Restructures, two runs from the same save selected different grounds for the same Supercopa Rei match. [Neutral venue validation (Portuguese)](release-validation.md#sede-da-supercopa-rei-no-restructures)
+
+The stable 3.0 release and validation of its Windows installer and updater are pending. [Roadmap](../ROADMAP.md#previews-and-goals-for-the-stable-30-release) · [Release acceptance checklist (Portuguese)](release-validation.md#aceite-do-lançamento-da-v30)
 
 ## Initial release
 

@@ -1,6 +1,8 @@
-import { copy, displayNumber, pounds, resolveCopy } from "./profile-copy";
+import { copy, displayMoney, displayNumber, moneyInputLabel, resolveCopy, withoutPoundsUnit } from "./profile-copy";
 import { injuryName, injuryOptions } from "./injury-types";
 import { mountSearchCombo, searchCombo } from "./search-combo";
+import { fieldHelp, fieldHelpLabel } from "./field-help";
+import { moneyMarkup } from "./money-display";
 
 export type SquadState = {
   club_team: number | null;
@@ -49,7 +51,7 @@ const roles = {
 };
 const transfer = { 0: copy("unavailable"), 1: copy("transferListed"), 2: copy("availableForLoan") };
 const fields: { key: keyof Omit<SquadState, "injury">; label: string; scale?: number; options?: Record<number, string> }[] = [
-  { key: "club_team", label: copy("clubSquad"), options: { 1: copy("firstTeam"), 2: copy("reserves"), 3: copy("linkedBTeam") } },
+  { key: "club_team", label: copy("clubSquad"), options: { 1: copy("firstTeam"), 2: copy("reserves"), 3: copy("linkedTeam") } },
   { key: "morale", label: copy("morale") },
   { key: "fitness", label: copy("baseCondition"), scale: 100 },
   { key: "match_fitness", label: copy("matchFitness"), scale: 100 },
@@ -62,7 +64,7 @@ function format(field: (typeof fields)[number], value: number | null): string {
   if (value === null) return copy("unavailableInThisSave");
   if (field.options) return field.options[value] ?? copy("unknownCode", value);
   if (field.scale) return `${displayNumber(value / field.scale, 2)}%`;
-  if (field.key === "asking_price") return pounds(value);
+  if (field.key === "asking_price") return displayMoney(value);
   if (field.key === "shirt_number" && value === 0) return copy("noNumber");
   return String(value);
 }
@@ -76,7 +78,7 @@ function authorityLabel(id: number): string {
   return id === 0 ? copy("international") : copy("authorityById", id);
 }
 
-export function showSquad(original: SquadState, pending: SquadState | null, editable: boolean, availability: SquadAvailability, parentClub: string): string {
+export function showSquad(original: SquadState, pending: SquadState | null, editable: boolean, availability: SquadAvailability, parentClub: string, escape: (text: string) => string): string {
   const { can_add_injury: canAdd, suspensions, suspension_authorities: authorities, pending_new_suspension: newSuspension } = availability;
   const state = pending ?? original;
   const changed = pending || newSuspension || suspensions.some((item) => item.value !== item.original);
@@ -90,6 +92,7 @@ export function showSquad(original: SquadState, pending: SquadState | null, edit
       const value = state[key];
       const previous = original[key];
       if ((key === "asking_price" || key === "club_team") && value === null) return "";
+      const hint = key === "asking_price" ? copy("cmMayRecalculateThePriceWhenAssessing") : null;
       let control = "";
       if (editable && value !== null) {
         if (options) {
@@ -103,20 +106,23 @@ export function showSquad(original: SquadState, pending: SquadState | null, edit
           </select>`;
         } else {
           control = `<input id="${id}" name="${id}" type="number" step="${scale ? "0.01" : "1"}"
-            ${key === "asking_price" ? `min="${Math.min(0, previous ?? 0)}" max="2147483647"` : ""}
-            value="${value / (scale ?? 1)}" required aria-describedby="${id}-saved">`;
+            ${key === "asking_price" ? `min="${Math.min(0, previous ?? 0)}" max="2147483647" data-money-input data-money-original="${previous ?? ""}"` : ""}
+            value="${value / (scale ?? 1)}" required aria-describedby="${id}-saved${hint ? ` ${id}-note` : ""}">`;
         }
       }
-      return `<div class="ability-field${options ? " squad-choice" : ""}">
-        ${control ? `<label for="${id}">${label}</label>${control}` : `<span>${label}</span>`}
-        <small id="${id}-saved">${value === null ? format(field, value) : copy("savedWithStatus", format(field, previous), value !== previous ? " " + copy("pendingChange") : "")}</small>
+      const fieldLabel = hint ? control ? moneyInputLabel(label) : withoutPoundsUnit(label) : label;
+      const caption = control ? `<label for="${id}">${fieldLabel}</label>` : `<span>${fieldLabel}</span>`;
+      const heading = !hint ? caption : control ? fieldHelpLabel(id, fieldLabel, hint, escape)
+        : `<div class="field-heading">${caption}${fieldHelp(`${id}-note`, fieldLabel, hint, escape)}</div>`;
+      return `<div class="ability-field${options ? " squad-choice" : ""}${hint ? " squad-asking-price" : ""}">
+        ${heading}${control}
+        <small id="${id}-saved">${moneyMarkup(value === null ? format(field, value) : copy("savedWithStatus", format(field, previous), value !== previous ? " " + copy("pendingChange") : ""))}</small>
       </div>`;
     }).join("")}</div>
     ${state.club_team !== original.club_team ? '<p class="muted">' + copy("movingThePlayerRemovesThemFromThe") + '</p>' : ""}
     ${parentClub ? `<p class="muted">${availability.linked_club_team
       ? copy("contractClubAfterSquadMove", parentClub)
       : copy("squadStatusAndAvailabilityReferToThe", parentClub)}</p>` : ""}
-    ${state.asking_price !== null ? '<p class="muted">' + copy("cmMayRecalculateThePriceWhenAssessing") + '</p>' : ""}
     ${editable ? '<p class="muted">' + copy("moraleRangesFrom1To20Condition") + '</p>' : ""}
     ${recovery || discipline ? `<div class="squad-availability">
       ${recovery}

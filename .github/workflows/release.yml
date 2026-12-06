@@ -7,9 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag de release existente
+        description: Versão no formato de tag (por exemplo, v3.0.0-rc.1)
         required: true
         type: string
+      package_only:
+        description: Empacotar a revisão selecionada para validação sem publicar uma release
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -30,7 +34,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ inputs.package_only && github.sha || format('refs/tags/{0}', env.RELEASE_TAG) }}
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -41,8 +45,12 @@ jobs:
           rustup default stable
           rustup target add x86_64-pc-windows-msvc
           npm ci
-      - name: Testar núcleo
-        run: cargo test --locked --manifest-path crates/cm-save/Cargo.toml
+      - name: Testar núcleo e atualizador
+        run: |
+          cargo test --locked --manifest-path crates/cm-save/Cargo.toml
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+      - name: Verificar interface e catálogo de diagnósticos
+        run: npm run check
       - name: Empacotar e assinar o instalador
         env:
           RELEASE_ASSETS: ${{ runner.temp }}/cm-release
@@ -50,8 +58,29 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: ./tools/build-release.ps1 -Tag $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY -OutputDirectory $env:RELEASE_ASSETS
+      - name: Registrar revisão e hash do instalador
+        shell: pwsh
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP 'cm-release'
+          $installer = "cm0102-save-editor_$($env:RELEASE_TAG.Substring(1))_x64-setup.exe"
+          $hash = (Get-FileHash -LiteralPath (Join-Path $directory $installer) -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $installer" | Set-Content -LiteralPath (Join-Path $directory 'SHA256SUMS.txt') -Encoding utf8NoBOM
+          git rev-parse HEAD | Set-Content -LiteralPath (Join-Path $directory 'SOURCE-COMMIT.txt') -Encoding utf8NoBOM
+      - name: Disponibilizar pacote e dados do build
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64-validation
+          path: |
+            ${{ runner.temp }}/cm-release/*_x64-setup.exe
+            ${{ runner.temp }}/cm-release/*_x64-setup.exe.sig
+            ${{ runner.temp }}/cm-release/latest.json
+            ${{ runner.temp }}/cm-release/SHA256SUMS.txt
+            ${{ runner.temp }}/cm-release/SOURCE-COMMIT.txt
+          if-no-files-found: error
       - name: Publicar instalador, manifesto e notas de versão
+        if: '!inputs.package_only'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ASSETS: ${{ runner.temp }}/cm-release
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
         run: ./tools/publish-release.ps1 -Tag $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY -AssetsDirectory $env:RELEASE_ASSETS

@@ -1,5 +1,6 @@
 import { locale } from "./i18n";
 import { profileMessages } from "./profile-messages";
+import { displayCurrency, formatMoney } from "./currency";
 
 type CopyKey = keyof typeof profileMessages;
 type CopyArg = string | number;
@@ -26,8 +27,16 @@ export function boundText(portuguese: string, english: string): string {
   return binding("literal", [portuguese, english]);
 }
 
-export function pounds(amount: number): string {
-  return binding("formatPounds", [amount]);
+export function displayMoney(amount: number | string): string {
+  return binding("formatMoney", [String(amount)]);
+}
+
+export function withoutPoundsUnit(text: string): string {
+  return binding("withoutPoundsUnit", [text]);
+}
+
+export function moneyInputLabel(text: string): string {
+  return binding("moneyInputLabel", [text]);
 }
 
 export function displayInteger(value: string): string {
@@ -43,27 +52,48 @@ export function displayDate(value: string | null): string {
 }
 
 const formatters = {
-  formatPounds: (value: CopyArg) => new Intl.NumberFormat(locale, { style: "currency", currency: "GBP", maximumFractionDigits: 0 }).format(Number(value)),
   formatNumber: (value: CopyArg, precision: CopyArg) => Number(value).toLocaleString(locale, { maximumFractionDigits: Number(precision) }),
   formatDate: (value: CopyArg) => new Intl.DateTimeFormat(locale, { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" })
     .format(new Date(value + "T00:00:00Z")),
 };
 
+function decodeBinding(payload: string): [string, ...CopyArg[]] | undefined {
+  try {
+    const decoded: unknown = JSON.parse(decodeURIComponent(payload));
+    if (Array.isArray(decoded) && typeof decoded[0] === "string" &&
+        decoded.slice(1).every((arg) => typeof arg === "number" || typeof arg === "string")) {
+      return decoded as [string, ...CopyArg[]];
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+export function moneyAmounts(text: string): string[] {
+  return Array.from(text.matchAll(pattern)).flatMap(([, payload]) => {
+    const binding = decodeBinding(payload);
+    if (!binding) return [];
+    const [key, ...args] = binding;
+    if (key === "formatMoney") return [String(args[0])];
+    return args.flatMap((arg) => typeof arg === "string" ? moneyAmounts(arg) : []);
+  });
+}
+
 export function resolveCopy(value: string): string {
   if (!value.includes(start)) return value;
   return value.replace(pattern, (original, payload: string) => {
-    let decoded: unknown;
-    try {
-      decoded = JSON.parse(decodeURIComponent(payload));
-    } catch {
-      return original;
-    }
-    if (!Array.isArray(decoded) || typeof decoded[0] !== "string" ||
-        decoded.slice(1).some((arg) => typeof arg !== "number" && typeof arg !== "string")) return original;
-    const [key, ...args] = decoded as [string, ...CopyArg[]];
+    const decoded = decodeBinding(payload);
+    if (!decoded) return original;
+    const [key, ...args] = decoded;
     if (key === "literal") return resolveCopy(String(args[locale === "pt-BR" ? 0 : 1]));
     if (key === "formatInteger") return BigInt(args[0]).toLocaleString(locale);
-    if (key === "formatPounds") return formatters.formatPounds(args[0]);
+    if (key === "formatMoney" || key === "exactPounds") return formatMoney(args[0], locale, key === "exactPounds");
+    if (key === "withoutPoundsUnit") return resolveCopy(String(args[0])).replace(/ \(£\)/g, "").replace(/\(£[ /]/g, "(");
+    if (key === "moneyInputLabel") {
+      const label = resolveCopy(String(args[0]));
+      const convertedLabel = label.replace(/\(£(?=[/) ])/g, `(${displayCurrency.code}`);
+      return convertedLabel === label ? `${label} (${displayCurrency.code})` : convertedLabel;
+    }
     if (key === "formatNumber") return formatters.formatNumber(args[0], args[1]);
     if (key === "formatDate") return formatters.formatDate(args[0]);
     if (!Object.hasOwn(profileMessages, key)) return original;
@@ -73,6 +103,10 @@ export function resolveCopy(value: string): string {
         return arg === undefined ? placeholder : resolveCopy(String(arg));
       });
   });
+}
+
+export function exactPounds(amount: string): string {
+  return binding("exactPounds", [amount]);
 }
 
 const textSources = new WeakMap<Text, { source: string; rendered: string }>();

@@ -25,9 +25,63 @@ struct Manager {
 
 pub(in crate::session) struct ManagerMarket {
     board: Block,
-    referenced: BTreeSet<i32>,
+    references: MarketReferences,
     managers: BTreeMap<i32, Manager>,
     pub(super) swap: Option<ManagerSwap>,
+}
+
+#[derive(Default)]
+struct MarketReferences {
+    staff: BTreeSet<i32>,
+    clubs: BTreeSet<i32>,
+    unclassified: BTreeSet<i32>,
+}
+
+impl MarketReferences {
+    fn record(&mut self, row: &[u8], staff_count: u64, club_count: u64) {
+        let valid = |id, count| u64::try_from(id).is_ok_and(|id| id < count);
+        match row.len() {
+            38 => {
+                // A vacancy stores three staff references and the club with the opening.
+                self.staff.extend(
+                    [2, 6, 10]
+                        .map(|offset| i32_at(row, offset))
+                        .into_iter()
+                        .filter(|&id| valid(id, staff_count)),
+                );
+                let club = i32_at(row, 14);
+                if valid(club, club_count) {
+                    self.clubs.insert(club);
+                }
+            }
+            6 | 4 => {
+                // Both pending departures and board ultimatums apply to the club's current manager.
+                let club = i32_at(row, row.len() - 4);
+                if valid(club, club_count) {
+                    self.clubs.insert(club);
+                }
+            }
+            25 => {
+                // A suspension appeal starts with the player, followed by its outcome and dates.
+                let staff = i32_at(row, 0);
+                if valid(staff, staff_count) {
+                    self.staff.insert(staff);
+                }
+            }
+            _ => self.unclassified.extend(
+                row.windows(4)
+                    .map(|bytes| i32_at(bytes, 0))
+                    .filter(|&id| valid(id, staff_count.max(club_count))),
+            ),
+        }
+    }
+
+    fn blocks_swap(&self, staff: i32, club: i32) -> bool {
+        self.staff.contains(&staff)
+            || self.clubs.contains(&club)
+            || self.unclassified.contains(&staff)
+            || self.unclassified.contains(&club)
+    }
 }
 
 pub(super) struct ManagerSwap {
@@ -65,10 +119,11 @@ impl ManagerMarket {
         if u64::from(u32_at(&count_bytes, 0)) != count {
             return Ok(None);
         }
-        let max_id = (staff.size / STAFF_SIZE as u64).max(count);
+        let staff_count = staff.size / STAFF_SIZE as u64;
+        let max_id = staff_count.max(count);
         input.seek(SeekFrom::Start(board.offset + lists_start))?;
         let mut remaining = board.size - lists_start;
-        let mut referenced = BTreeSet::new();
+        let mut references = MarketReferences::default();
         for width in MANAGEMENT_LIST_SIZES {
             if remaining < 4 {
                 return Ok(None);
@@ -83,11 +138,7 @@ impl ManagerMarket {
             let mut row = [0; MANAGEMENT_LIST_SIZES[0]];
             for _ in 0..records {
                 input.read_exact(&mut row[..width])?;
-                // Protect IDs in all five lists, including candidates and prior employers.
-                referenced.extend(row[..width].windows(4).filter_map(|bytes| {
-                    let id = i32_at(bytes, 0);
-                    u64::try_from(id).is_ok_and(|id| id < max_id).then_some(id)
-                }));
+                references.record(&row[..width], staff_count, count);
             }
             remaining -= size;
         }
@@ -96,7 +147,7 @@ impl ManagerMarket {
                 offset: board.offset + 4,
                 size: lists_start - 4,
             },
-            referenced,
+            references,
             managers: BTreeMap::new(),
             swap: None,
         }))
@@ -124,8 +175,7 @@ impl ManagerMarket {
             || club < 0
             || i32_at(row, NATIONAL_JOB) != -1
             || i32_at(row, STAFF_PLAYER_OFFSET) != -1
-            || self.referenced.contains(&id)
-            || self.referenced.contains(&club)
+            || self.references.blocks_swap(id, club)
         {
             return;
         }
@@ -257,5 +307,44 @@ impl Session {
             patches,
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MarketReferences;
+
+    #[test]
+    fn manager_market_distinguishes_staff_clubs_and_vacancy_scores() {
+        let mut references = MarketReferences::default();
+        let mut vacancy = [0; 38];
+        for (offset, id) in [(2, 10i32), (6, 11), (10, 12), (14, 13), (18, 14)] {
+            vacancy[offset..offset + 4].copy_from_slice(&id.to_le_bytes());
+        }
+        references.record(&vacancy, 100, 100);
+        references.record(&[1, 0, 15, 0, 0, 0], 100, 100);
+        references.record(&16i32.to_le_bytes(), 100, 100);
+        let mut unclassified = [0; 14];
+        unclassified[..4].copy_from_slice(&17i32.to_le_bytes());
+        references.record(&unclassified, 100, 100);
+        let mut appeal = [0; 25];
+        appeal[..4].copy_from_slice(&18i32.to_le_bytes());
+        appeal[13..17].copy_from_slice(&19i32.to_le_bytes());
+        references.record(&appeal, 100, 100);
+
+        assert!(references.blocks_swap(10, 50));
+        assert!(references.blocks_swap(11, 50));
+        assert!(references.blocks_swap(12, 50));
+        assert!(references.blocks_swap(50, 13));
+        assert!(references.blocks_swap(50, 15));
+        assert!(!references.blocks_swap(16, 50));
+        assert!(references.blocks_swap(50, 16));
+        assert!(references.blocks_swap(17, 50));
+        assert!(references.blocks_swap(50, 17));
+        assert!(references.blocks_swap(18, 50));
+        assert!(!references.blocks_swap(50, 18));
+        assert!(!references.blocks_swap(19, 19));
+        assert!(!references.blocks_swap(13, 10));
+        assert!(!references.blocks_swap(14, 14));
     }
 }

@@ -17,6 +17,7 @@ const actionLabels: Record<Phase, string> = {
 const updateFailures = {
   unavailable: "updateUnavailable", checkFirst: "updateCheckFirst", downloadFirst: "updateDownloadFirst",
   pendingChanges: "updatePendingChanges", invalidFeed: "updateInvalidFeed", network: "updateNetworkError",
+  releaseUnavailable: "updateReleaseUnavailable",
   unsupportedPlatform: "updateUnsupportedPlatform", insecureEndpoint: "updateInsecureEndpoint",
   invalidSignature: "updateInvalidSignature", missingSignedVersion: "updateMissingSignedVersion",
   invalidInstaller: "updateInvalidInstaller",
@@ -95,7 +96,8 @@ export function setupAbout(installationBlock: () => string | null): void {
       render("ready", text);
       if (!dialog.open) announcement.textContent = text;
     } catch (error) {
-      render("available", updateError(error, copy("theDownloadDidNotFinishTryAgain")));
+      version = "";
+      render("idle", updateError(error, copy("theDownloadDidNotFinishTryAgain")));
     }
   }
 

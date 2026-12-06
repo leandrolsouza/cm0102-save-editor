@@ -349,9 +349,11 @@ version = "2.0.0"
 
 [[package]]
 name = "cm0102-save-editor"
-version = "3.0.0-beta.12"
+version = "3.0.0-rc.1"
 dependencies = [
+ "base64 0.23.1",
  "cm-save",
+ "minisign-verify",
  "serde",
  "serde_json",
  "tauri",

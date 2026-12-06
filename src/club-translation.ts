@@ -1,4 +1,4 @@
-import { boundText, copy, displayDate, displayInteger, displayNumber, pounds } from "./profile-copy";
+import { boundText, copy, displayDate, displayInteger, displayMoney, displayNumber } from "./profile-copy";
 
 // The core uses these labels in its CLI and diagnostics. Translate only editor-owned text
 // in the relevant fields. Names of clubs, people, places and competitions are save data.
@@ -102,11 +102,14 @@ const english: Readonly<Record<string, string>> = {
   "Instalações de treino e da base": "Training and youth facilities",
   "Proporção de carnês na bilheteria (%)": "Season ticket share of gate receipts (%)",
   "Ajuste da verba de transferências (£)": "Transfer budget adjustment (£)",
+  "Horizonte da folha na verba de transferências (semanas)": "Transfer budget payroll horizon (weeks)",
+  "Verba de transferências estimada (£)": "Estimated transfer budget (£)",
+  "Verba com alterações pendentes (£)": "Transfer budget with pending edits (£)",
   "Ações em bolsa": "Publicly listed",
   "Objetivo da temporada": "Season objective",
   "Meta de melhorar as finanças": "Improve the club’s finances",
   "Maior salário registrado (£/semana)": "Highest recorded wage (£/week)",
-  "Limite salarial registrado (£/semana)": "Recorded wage limit (£/week)",
+  "Limite salarial registrado da comissão (£/semana)": "Recorded staff wage limit (£/week)",
   "Divisão anterior": "Previous division",
   "Colocação anterior": "Previous position",
   "Bilheteria": "Gate receipts",
@@ -154,6 +157,7 @@ const english: Readonly<Record<string, string>> = {
   "Total a pagar (£)": "Total payable (£)",
   "Total a receber (£)": "Total receivable (£)",
   "A pagar no próximo fechamento (£)": "Payable at next month end (£)",
+  "Mês previsto do próximo pagamento de parcelas": "Expected month of next instalment settlement",
   "A receber no próximo fechamento (£)": "Receivable at next month end (£)",
   "Reserva líquida das parcelas (£)": "Net instalment reserve (£)",
   "Valor do crédito (£)": "Credit amount (£)",
@@ -206,7 +210,8 @@ const english: Readonly<Record<string, string>> = {
   "Posição no campeonato": "League position",
   "Situação financeira": "Financial status",
   "Taxa de juros mensal pelo saldo atual": "Monthly interest rate on current balance",
-  "Folha salarial (£/semana)": "Wage bill (£/week)",
+  "Juros mensais estimados pelo saldo atual (£)": "Estimated monthly interest on current balance (£)",
+  "Folha salarial gravada (£/semana)": "Recorded wage bill (£/week)",
   "Salários contratuais do elenco (£/semana)": "Contracted squad wages (£/week)",
   "Variação dos salários preparados do elenco (£/semana)": "Staged squad wage change (£/week)",
   "Salários de preparadores, olheiros e fisioterapeutas (£/semana)": "Coach, scout and physiotherapist wages (£/week)",
@@ -348,7 +353,12 @@ const rawTextFields = new Set([
   "manager", "assistant", "coaches", "scouts", "physios", "manager_swap", "state_swap",
 ]);
 
-export function clubFieldValue(key: string, value: string, control?: string, raw?: string): string {
+export function isClubMoney(key: string, label: string): boolean {
+  return label.includes("(£") || /^(?:record|season)_transfer_fee_/.test(key);
+}
+
+export function clubFieldValue(key: string, value: string, control?: string, raw?: string, label = ""): string {
+  if (isClubMoney(key, label) && /^[+-]?\d+$/.test(value)) return displayMoney(value);
   if (!value || rawTextFields.has(key) || (control === "text" && key.endsWith("_name"))) return value;
   if (editorialValues.has(key) || control === "yes_no" || control === "board_goal") return clubTerm(value);
   if (control === "date" || key.endsWith("_date") || key.startsWith("staff_end_") ||
@@ -377,8 +387,8 @@ export function clubFieldValue(key: string, value: string, control?: string, raw
   }
   if (key === "match_ticket_base_price") {
     const prices = /^£(\d+) contra profissional · £(\d+) contra semiprofissional ou amador$/.exec(value);
-    if (prices) return copy("matchTicketPriceByOpponent", pounds(Number(prices[1])), pounds(Number(prices[2])));
-    if (/^£\d+$/.test(value)) return pounds(Number(value.slice(1)));
+    if (prices) return copy("matchTicketPriceByOpponent", displayMoney(prices[1]), displayMoney(prices[2]));
+    if (/^£\d+$/.test(value)) return displayMoney(value.slice(1));
   }
   if (key === "training") {
     const level = /^(\d+) · ((?:com|sem) academia de base)$/.exec(value);
@@ -392,14 +402,14 @@ export function clubFieldValue(key: string, value: string, control?: string, raw
     const decimal = /^(-?\d+(?:,\d+)?)(%)?$/.exec(value);
     if (decimal) return displayNumber(Number(decimal[1].replace(",", ".")), 4) + (decimal[2] ?? "");
   }
-  if ((control === "number" || !control || /^(?:payroll_|wages$|season_ticket_base_price$|installments_)/.test(key)) &&
+  if ((control === "number" || !control || /^(?:payroll_|wages$|monthly_interest_estimate$|(?:saved|prepared)_transfer_budget_estimate$|season_ticket_base_price$|installments_)/.test(key)) &&
       /^[-+]?\d+$/.test(value) && !key.includes("year")) {
     return (value.startsWith("+") ? "+" : "") + displayInteger(value);
   }
   return value;
 }
 
-export function clubReviewValue(key: string, value: string): string {
+export function clubReviewValue(key: string, value: string, label: string): string {
   if (key === "podium" || key === "podium_removal") {
     if (value === "Sem registro") return clubTerm(value);
     return value.split("\n").map((line) => {
@@ -430,16 +440,16 @@ export function clubReviewValue(key: string, value: string): string {
       const term = payment[3].startsWith("jogo")
         ? payment[2] === "1" ? "leagueAppearance" : "leagueAppearances"
         : payment[2] === "1" ? "internationalAppearance" : "internationalAppearances";
-      return copy("clausePaymentAfterAppearances", pounds(Number(payment[1])), payment[2], copy(term));
+      return copy("clausePaymentAfterAppearances", displayMoney(payment[1]), payment[2], copy(term));
     }
   }
   if (key.startsWith("staff_wage_")) {
     const wage = /^£(-?\d+)\/semana$/.exec(value);
-    if (wage) return copy("wagePerWeek", pounds(Number(wage[1])));
+    if (wage) return copy("wagePerWeek", displayMoney(wage[1]));
   }
   if (key.startsWith("installment_edit_")) {
     const terms = /^(\d+) × £(\d+)$/.exec(value);
-    if (terms) return `${terms[1]} × ${pounds(Number(terms[2]))}`;
+    if (terms) return `${terms[1]} × ${displayMoney(terms[2])}`;
   }
-  return clubFieldValue(key, value);
+  return clubFieldValue(key, value, undefined, undefined, label);
 }

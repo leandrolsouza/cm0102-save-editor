@@ -1,4 +1,5 @@
-import { copy, pounds } from "./profile-copy";
+import { copy, displayMoney, moneyInputLabel } from "./profile-copy";
+import { moneyInPounds, moneyMarkup, mountMoneyInputs } from "./money-display";
 import { invoke } from "@tauri-apps/api/core";
 import { showProfileError } from "./profile-validation";
 
@@ -20,7 +21,7 @@ function describe(terms: Terms): string {
   const matches = terms.kind === "league_appearances"
     ? games === 1 ? copy("leagueAppearance") : copy("leagueAppearances")
     : games === 1 ? copy("internationalAppearance") : copy("internationalAppearances");
-  return copy("clausePaymentAfterAppearances", pounds(amount), games, matches);
+  return copy("clausePaymentAfterAppearances", displayMoney(amount), games, matches);
 }
 
 export function mountClubClauses(
@@ -53,7 +54,7 @@ export function mountClubClauses(
           <tbody>${page.items.map(({ id, player, counterpart, receivable, terms, editable, pending }) => `<tr>
             <th scope="row">${escape(player)}</th><td>${receivable ? copy("receivable") : copy("payable")}</td>
             <td>${counterpart === null ? copy("unavailable") : escape(counterpart)}</td>
-            <td>${describe(terms)}${pending ? '<small class="pending"> ' + copy("pending") + '</small>' : ""}</td>
+            <td>${moneyMarkup(describe(terms))}${pending ? '<small class="pending"> ' + copy("pending") + '</small>' : ""}</td>
             ${canEdit ? `<td>${editable ? `<button type="button" class="row-link" data-edit-clause="${id}"
               aria-label="${escape(copy("editPlayerClause", player, describe(terms)))}">${copy("edit")}</button>` : ""}</td>` : ""}
           </tr>`).join("")}</tbody></table></div>
@@ -92,10 +93,10 @@ export function mountClubClauses(
     dialog.className = "club-podium-dialog";
     dialog.setAttribute("aria-labelledby", "clause-heading");
     dialog.innerHTML = `<h2 id="clause-heading">${copy("clauseForPlayer", clause.player)}</h2>
-      <p class="muted">${escape(clause.counterpart ?? copy("clubUnavailable"))} · ${describe(terms)}</p>
+      <p class="muted">${escape(clause.counterpart ?? copy("clubUnavailable"))} · ${moneyMarkup(describe(terms))}</p>
       <form>
-        <div class="club-field"><label for="clause-value">${resale ? copy("shareOfNextSale") : copy("amountPayable")}</label>
-          <input id="clause-value" type="number" min="1" max="${resale ? 100 : 2147483647}" step="1" required value="${value}" autofocus>
+        <div class="club-field"><label for="clause-value">${resale ? copy("shareOfNextSale") : moneyInputLabel(copy("amountPayable"))}</label>
+          <input id="clause-value" type="number" min="1" max="${resale ? 100 : 2147483647}" step="1" required value="${value}" ${resale ? "" : "data-money-input"} autofocus>
         </div>
         ${gamesField}
         ${clause.appearances === null ? "" : `<p id="clause-progress" class="muted">${copy("appearancesAlreadyCounted", clause.appearances)}</p>`}
@@ -105,6 +106,7 @@ export function mountClubClauses(
       </form>`;
     host.closest(".profile-sheet")!.append(dialog);
     const form = dialog.querySelector("form")!;
+    mountMoneyInputs(form);
     const input = dialog.querySelector<HTMLInputElement>("#clause-value")!;
     const gamesInput = dialog.querySelector<HTMLSelectElement>("#clause-games");
     const cancel = dialog.querySelector<HTMLButtonElement>("[data-cancel-clause]")!;
@@ -119,7 +121,9 @@ export function mountClubClauses(
       void work(async () => {
         cancel.disabled = prepare.disabled = true;
         try {
-          await submit(clause.id, input.valueAsNumber, gamesInput ? Number(gamesInput.value) : undefined);
+          const amount = moneyInPounds(input);
+          if (amount === null) return;
+          await submit(clause.id, Number(amount), gamesInput ? Number(gamesInput.value) : undefined);
           dialog.close();
           await load(pageStart);
           focusRow();

@@ -54,8 +54,8 @@ mod club_profile;
 mod undo;
 pub use attribute_copy::{AttributeCopyDraft, AttributeCopyRow};
 pub use club_profile::{
-    ClubChange, ClubField, ClubFinancialNews, ClubHonour, ClubOption, ClubPodium, ClubProfile,
-    ClubStaffRow,
+    ClubChange, ClubDirectoryEntry, ClubField, ClubFinancialNews, ClubHonour, ClubOption,
+    ClubPodium, ClubProfile, ClubStaffRow,
 };
 
 const CLUB_SIZE: usize = 581;
@@ -137,6 +137,7 @@ pub struct Player {
     pub club_id: Option<i32>,
     pub abilities: Abilities,
     pub editable: bool,
+    academy_arrival: Option<Date>,
     offset: u64,
     staff_offset: u64,
     staff_id: i32,
@@ -258,6 +259,10 @@ pub struct ProfileEdit<'a> {
 
 struct Country {
     id: i32,
+    code: [u8; 3],
+    continent: i32,
+    national_stadium: i32,
+    active_league: bool,
     label: String,
     search: String,
     archive_year: Option<u16>,
@@ -367,6 +372,7 @@ struct NameGrowth {
 }
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(crate) struct Patch {
     offset: u64,
     before: Box<[u8]>,
@@ -393,6 +399,18 @@ impl Session {
         let length = file.metadata()?.len();
         let mut source = BufReader::new(file);
         let index = Index::read(&mut source, length)?;
+        if index
+            .block("news.dat")
+            .is_ok_and(|news| news.offset + news.size == length)
+            && index.block("human_manager.dat").is_ok()
+            && index.block("scout_manager.dat").is_ok()
+            && index.block("finance.dat").is_err()
+            && index.block("man_conf.dat").is_err()
+        {
+            return Err(invalid(
+                "A gravação do save terminou antes dos blocos financeiros e da diretoria. Abra uma cópia anterior ou grave o jogo novamente.",
+            ));
+        }
         let current_date = read_current_date(&mut source, &index)?;
         let countries = read_countries(&mut source, &index, current_date)?;
         let english_loan_rules = read_english_loan_rules(&mut source, &index)?;
@@ -596,6 +614,7 @@ impl Session {
                 club_id,
                 abilities,
                 editable: true,
+                academy_arrival: None,
                 offset,
                 staff_offset,
                 staff_id,
@@ -658,6 +677,12 @@ impl Session {
             Ok(())
         })?;
         let mut players: Vec<_> = linked.into_values().collect();
+        if staff_in_order && let (Ok(news), Some(today)) = (index.block("news.dat"), current_date) {
+            let arrivals = club_profile::read_academy_arrivals(&mut source, news, today)?;
+            for player in &mut players {
+                player.academy_arrival = arrivals.get(&(player.staff_id, player.name_ids)).copied();
+            }
+        }
         let release_queue = if staff_in_order
             && contract_links.is_some()
             && let Ok(transfer) = index.block("transfer.dat")
@@ -1156,6 +1181,10 @@ impl Session {
             start,
             limit,
         )
+    }
+
+    pub fn academy_arrival(&self, player: &Player) -> Option<String> {
+        player.academy_arrival.map(Date::iso)
     }
 
     pub fn current_date(&self) -> Option<String> {
@@ -3815,7 +3844,7 @@ impl Session {
                 .find(|&(slot, &owner)| owner == -1 && roster_slots.insert((destination.id, slot)))
                 .map(|(slot, _)| slot)
                 .ok_or_else(|| invalid("O elenco de destino está sem vagas para o empréstimo."))?;
-            let index = offers.loan_index(rows.len())?;
+            let index = offers.next_active_index(rows.len())?;
             rows.push(loan_record(player.staff_id, today, loan));
             edits.extend([
                 Patch::number(
@@ -3855,8 +3884,12 @@ impl Session {
         Ok(rows)
     }
 
+    pub fn has_pending_changes(&self) -> bool {
+        self.club_profiles.has_changes() || self.changed_players().next().is_some()
+    }
+
     pub fn export(&mut self, destination: &Path) -> Result<()> {
-        if self.changed_players().next().is_none() && !self.club_profiles.has_changes() {
+        if !self.has_pending_changes() {
             return Err(invalid("Prepare ao menos uma alteração antes de exportar."));
         }
         self.validate_completed_clause_edits()?;
@@ -4248,6 +4281,10 @@ impl Session {
             }
         }
         let mut length = self.length;
+        let stadium_venues = self.write_stadium_venues(&mut output, length, &mut edits)?;
+        if let Some((block, _)) = &stadium_venues {
+            length = length.max(block.offset + block.size);
+        }
         length = self
             .club_profiles
             .write_club_honours(&mut output, length, &mut edits)?;
@@ -4288,7 +4325,13 @@ impl Session {
                 &mut edits,
             )?;
         }
-        let loans = self.build_new_loans(&mut edits, &mut roster_slots)?;
+        let mut active_records = self.build_new_loans(&mut edits, &mut roster_slots)?;
+        for hire in self.club_profiles.staff_hires.values() {
+            let offers = self.accepted_offers.as_ref().unwrap();
+            let index = offers.next_active_index(active_records.len())?;
+            edits.push(Patch::number(hire.link, u32::MAX, index));
+            active_records.push(hire.contract);
+        }
         let mut deals: Vec<_> = self.transfer_edits.values().copied().collect();
         deals.sort_unstable_by_key(|deal| deal.owner);
         let existing: Vec<_> = self.scheduled_transfer_edits.values().copied().collect();
@@ -4340,9 +4383,11 @@ impl Session {
                 &mut edits,
             )?;
         }
-        if !deals.is_empty() || !loans.is_empty() || !existing.is_empty() {
-            let (queue, _) = self.release_queue.as_ref().unwrap();
-            let position = club_info_position.unwrap_or(queue.club_info_position);
+        if !deals.is_empty() || !active_records.is_empty() || !existing.is_empty() {
+            let first_slot = self
+                .release_queue
+                .as_ref()
+                .map_or(0, |(queue, _)| queue.first_new_slot());
             let mut counts = BTreeMap::new();
             for loan in self.new_loan_edits.values() {
                 let club = self.club(loan.destination).unwrap();
@@ -4353,6 +4398,8 @@ impl Session {
             for (club, count) in counts {
                 let (relative, before, after) =
                     self.english_loan_count_change(self.club(club).unwrap(), count)?;
+                let position = club_info_position
+                    .unwrap_or(self.release_queue.as_ref().unwrap().0.club_info_position);
                 edits.push(Patch::bytes(position + relative, [before], [after]));
             }
             let offers = self.accepted_offers.as_ref().unwrap();
@@ -4361,9 +4408,9 @@ impl Session {
                 &mut output,
                 length,
                 ContractExpansion {
-                    first_slot: queue.first_new_slot(),
+                    first_slot,
                     deals: &deals,
-                    loans: &loans,
+                    active_records: &active_records,
                     existing: &existing,
                 },
             )?;
@@ -4412,6 +4459,24 @@ impl Session {
         }
         output.seek(SeekFrom::Start(0))?;
         let index = Index::read(BufReader::new(&mut output), length)?;
+        if let Some((expected, tail)) = stadium_venues {
+            let block = index.block("Stadium.tmp")?;
+            if block.offset != expected.offset || block.size != expected.size {
+                return Err(invalid(
+                    "A verificação da cópia falhou. Tente exportar novamente.",
+                ));
+            }
+            output.seek(SeekFrom::Start(
+                block.offset + block.size - tail.len() as u64,
+            ))?;
+            let mut actual = vec![0; tail.len()];
+            output.read_exact(&mut actual)?;
+            if actual != tail {
+                return Err(invalid(
+                    "A verificação da cópia falhou. Tente exportar novamente.",
+                ));
+            }
+        }
         self.club_profiles
             .verify_club_honours(&mut output, &index)?;
         if !self.new_suspensions.is_empty()
@@ -4471,7 +4536,7 @@ impl Session {
                 ));
             }
         }
-        if !loans.is_empty() {
+        if !self.new_loan_edits.is_empty() {
             let moves = self
                 .new_loan_edits
                 .keys()
@@ -4690,6 +4755,10 @@ fn read_countries(
             }
             countries.push(Country {
                 id,
+                code: row[83..86].try_into().unwrap(),
+                continent: i32_at(row, 113),
+                national_stadium: i32_at(row, 128),
+                active_league: row[284] != 0,
                 label,
                 search,
                 archive_year: archive_cutoff(row)

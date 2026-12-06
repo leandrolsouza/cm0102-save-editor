@@ -45,9 +45,42 @@ struct SaveInfo {
 }
 
 #[derive(Serialize)]
+struct GameCurrencyItem {
+    index: u8,
+    multiplier: f64,
+}
+
+#[tauri::command]
+async fn read_game_currency(
+    save_path: Option<PathBuf>,
+    installation: Option<PathBuf>,
+) -> Result<Option<GameCurrencyItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        cm_save::game_currency(save_path.as_deref(), installation.as_deref()).map(|settings| {
+            GameCurrencyItem {
+                index: settings.index,
+                multiplier: settings.multiplier,
+            }
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[derive(Serialize)]
 struct ClubItem {
     id: i32,
     name: String,
+}
+
+#[derive(Serialize)]
+struct ClubDirectoryItem {
+    id: i32,
+    name: String,
+    city: Option<String>,
+    country: Option<String>,
+    division: Option<String>,
+    show_id: bool,
 }
 
 #[derive(Serialize)]
@@ -147,6 +180,7 @@ struct ClubProfileItem {
     staff: Vec<ClubStaffRowItem>,
     staff_role_options: Vec<ClubOptionItem>,
     staff_role_members: Vec<ClubOptionItem>,
+    can_hire_staff: bool,
     staff_role_vacancies: Vec<ClubOptionItem>,
     chairman_swap_options: Vec<ClubOptionItem>,
     can_swap_manager: bool,
@@ -162,6 +196,7 @@ struct ClubFinancialNewsData {
     label: &'static str,
     date: String,
     amount: i32,
+    transfer_budget: Option<i32>,
 }
 
 #[derive(Serialize)]
@@ -240,6 +275,7 @@ struct PlayerProfile {
     can_create_names: [bool; 3],
     identity: IdentityItem,
     pending_identity: Option<IdentityItem>,
+    academy_arrival: Option<String>,
     international: InternationalItem,
     pending_international: Option<InternationalItem>,
     call_up: Option<CallUpItem>,
@@ -886,6 +922,7 @@ impl PlayerProfile {
                 .map(|can_create| player.editable && can_create),
             identity: save.identity(player).into(),
             pending_identity: save.pending_identity(player).map(Into::into),
+            academy_arrival: save.academy_arrival(player),
             international: InternationalItem(international),
             pending_international: pending_international.map(InternationalItem),
             call_up: if include_all_attributes {
@@ -1089,7 +1126,10 @@ impl From<String> for SaveOperationError {
 }
 
 #[tauri::command]
-async fn open_save(path: PathBuf, editor: State<'_, Editor>) -> Result<SaveInfo, SaveOperationError> {
+async fn open_save(
+    path: PathBuf,
+    editor: State<'_, Editor>,
+) -> Result<SaveInfo, SaveOperationError> {
     let state = editor.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let save = Session::open(&path)?;
@@ -1126,6 +1166,32 @@ fn find_clubs(
                 .map(|club| ClubItem {
                     id: club.id,
                     name: club.name.clone(),
+                })
+                .collect(),
+        })
+    })
+}
+
+#[tauri::command]
+fn find_club_directory(
+    query: String,
+    start: usize,
+    editor: State<Editor>,
+) -> Result<Page<ClubDirectoryItem>, String> {
+    editor.use_session(|save| {
+        let page = save.club_directory(&query, start, 50);
+        Ok(Page {
+            total: page.total,
+            items: page
+                .items
+                .into_iter()
+                .map(|entry| ClubDirectoryItem {
+                    id: entry.club.id,
+                    name: entry.club.name.clone(),
+                    city: entry.city.map(str::to_owned),
+                    country: entry.country.map(str::to_owned),
+                    division: entry.division.map(str::to_owned),
+                    show_id: entry.show_id,
                 })
                 .collect(),
         })
@@ -1211,6 +1277,7 @@ fn club_profile(
                 .into_iter()
                 .map(ClubOptionItem)
                 .collect(),
+            can_hire_staff: profile.can_hire_staff,
             staff_role_members: profile
                 .staff_role_members
                 .into_iter()
@@ -1542,6 +1609,78 @@ fn stage_club_staff_role_move(
 }
 
 #[tauri::command]
+fn find_staff_hires(
+    id: i32,
+    query: String,
+    start: usize,
+    editor: State<Editor>,
+) -> Result<Page<ClubOptionItem>, String> {
+    editor.use_session(|save| {
+        let page = save
+            .find_staff_hires(id, &query, start, 15)
+            .map_err(|error| error.to_string())?;
+        Ok(Page {
+            total: page.total,
+            items: page.items.into_iter().map(ClubOptionItem).collect(),
+        })
+    })
+}
+
+#[tauri::command]
+fn stage_staff_hire(
+    id: i32,
+    staff: i32,
+    wage: i32,
+    end: String,
+    editor: State<Editor>,
+) -> Result<Vec<ClubChangeItem>, ProfileError> {
+    editor.use_session(|save| {
+        save.stage_staff_hire(id, staff, wage, &end)?;
+        Ok(save
+            .club_changes()
+            .into_iter()
+            .map(ClubChangeItem)
+            .collect())
+    })
+}
+
+#[tauri::command]
+fn find_staff_club_destinations(
+    id: i32,
+    staff: i32,
+    query: String,
+    start: usize,
+    editor: State<Editor>,
+) -> Result<Page<ClubOptionItem>, String> {
+    editor.use_session(|save| {
+        let page = save
+            .find_staff_club_destinations(id, staff, &query, start, 15)
+            .map_err(|error| error.to_string())?;
+        Ok(Page {
+            total: page.total,
+            items: page.items.into_iter().map(ClubOptionItem).collect(),
+        })
+    })
+}
+
+#[tauri::command]
+fn stage_staff_club_move(
+    id: i32,
+    target: i32,
+    staff: i32,
+    editor: State<Editor>,
+) -> Result<Vec<ClubChangeItem>, ProfileError> {
+    editor.use_session(|save| {
+        save.stage_staff_club_move(id, target, staff)?;
+        Ok(save
+            .club_changes()
+            .into_iter()
+            .map(ClubChangeItem)
+            .collect())
+    })
+}
+
+#[tauri::command]
 fn stage_club_chairman_swap(
     id: i32,
     director: i32,
@@ -1672,9 +1811,9 @@ fn preview_attribute_copy(
                         .groups
                         .iter()
                         .filter_map(|group| {
-                            ATTRIBUTE_GROUPS.iter().find_map(|&(key, name)| {
-                                (key == group).then(|| name.to_owned())
-                            })
+                            ATTRIBUTE_GROUPS
+                                .iter()
+                                .find_map(|&(key, name)| (key == group).then(|| name.to_owned()))
                         })
                         .collect(),
                     copy_ca: draft.copy_ca,
@@ -1943,7 +2082,9 @@ fn main() {
             updates::install_app_update,
             updates::open_project_link,
             open_save,
+            read_game_currency,
             find_clubs,
+            find_club_directory,
             club_profile,
             club_transfer_clauses,
             load_club_links,
@@ -1964,6 +2105,10 @@ fn main() {
             stage_club_state_swap,
             stage_club_staff_role_swap,
             stage_club_staff_role_move,
+            stage_staff_club_move,
+            find_staff_club_destinations,
+            find_staff_hires,
+            stage_staff_hire,
             stage_club_chairman_swap,
             stage_club_transfer_clause,
             stage_club_manager_swap,

@@ -1,4 +1,4 @@
-import { copy, displayDate, observeProfileCopy, refreshProfileCopy, resolveCopy, setCopyValidity } from "./profile-copy";
+import { copy, displayDate, observeProfileCopy, refreshProfileCopy, resolveCopy, setCopyValidity, withoutPoundsUnit } from "./profile-copy";
 import { editorError, translatedDiagnostic } from "./editor-errors";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -12,6 +12,9 @@ import { clearProfileErrors, showProfileError, validateProfileForm } from "./pro
 import { mountSearchCombo, searchCombo } from "./search-combo";
 import { mountAttributeCopy } from "./attribute-copy";
 import { mountClubProfile, type ClubChange, type ClubProfile, type ClubSection, type FinancePeriod } from "./club-profile";
+import { observeFieldHelp } from "./field-help";
+import { moneyFormData, moneyMarkup, mountMoneyInputs, refreshMoneyInputs } from "./money-display";
+import { configureCurrency, gameCurrencies, isCurrencyChoice, type CurrencyChoice, type GameCurrency } from "./currency";
 import { readNewSuspension, readSquad, showSquad, squadChanges, suspensionChanges, wireAvailability, type SquadAvailability, type SquadState } from "./squad";
 import { contractChanges, loanChanges, newLoanChanges, readContract, readNewLoan, readScheduledTransfer, readTransfer, releaseChanges, scheduledTransferChanges, showContract, showFutureTransfer, showLoan, showNewLoanEditor, showRelease, showTransferEditor, transferChanges, wireContract, wireTransfers, type Contract, type FutureTransfer, type Loan, type NewLoan, type Release, type ScheduledTransfer } from "./contracts";
 import { isLocale, locale, setLocale, t, translateMarkup } from "./i18n";
@@ -19,6 +22,7 @@ import "./style.css";
 
 type SaveInfo = { name: string; path: string };
 type Club = { id: number; name: string };
+type ClubDirectoryEntry = Club & { city: string | null; country: string | null; division: string | null; show_id: boolean };
 type Abilities = { ca: number; pa: number };
 type Player = Abilities & { id: number; name: string; club: string | null; editable: boolean; pending: Abilities | null; roster_destination: number | null };
 type Identity = { birth_date: string | null; nationalities: [string, string] };
@@ -29,7 +33,7 @@ type CallUpEditor = { current: number; options: Club[] };
 const internationalFields = [["caps", copy("internationalCaps")], ["goals", copy("internationalGoals")]] as const;
 const eligibilityLabel = copy("restrictToPrimaryNationality");
 type Attribute = { key: string; group: string; original: number; value: number; raw: number | null; original_raw: number | null; minimum: number; maximum: number; edited: boolean };
-type PlayerProfile = Player & SquadAvailability & { names: [string, string, string]; pending_names: [string, string, string] | null; can_create_names: [boolean, boolean, boolean]; identity: Identity; pending_identity: Identity | null; international: InternationalRecord; pending_international: InternationalRecord | null; call_up: CallUp | null; call_up_editor: CallUpEditor | null; pending_call_up: Club | null; current_date: string | null; has_country_catalog: boolean; attributes: Attribute[]; preferences: Preferences | null; squad_state: SquadState | null; pending_squad_state: SquadState | null; contract: Contract | null; contract_club: string | null; loan: Loan | null; release: Release | null; future_transfer: FutureTransfer | null; pending_transfer: FutureTransfer | null; scheduled_transfer: ScheduledTransfer | null; can_schedule_transfer: boolean; free_signing_date: string | null; pre_contract_date: string | null; can_create_loan: boolean; pending_new_loan: NewLoan | null; has_career_history: boolean; career_history_changes: CareerRow[] };
+type PlayerProfile = Player & SquadAvailability & { names: [string, string, string]; pending_names: [string, string, string] | null; can_create_names: [boolean, boolean, boolean]; identity: Identity; pending_identity: Identity | null; academy_arrival: string | null; international: InternationalRecord; pending_international: InternationalRecord | null; call_up: CallUp | null; call_up_editor: CallUpEditor | null; pending_call_up: Club | null; current_date: string | null; has_country_catalog: boolean; attributes: Attribute[]; preferences: Preferences | null; squad_state: SquadState | null; pending_squad_state: SquadState | null; contract: Contract | null; contract_club: string | null; loan: Loan | null; release: Release | null; future_transfer: FutureTransfer | null; pending_transfer: FutureTransfer | null; scheduled_transfer: ScheduledTransfer | null; can_schedule_transfer: boolean; free_signing_date: string | null; pre_contract_date: string | null; can_create_loan: boolean; pending_new_loan: NewLoan | null; has_career_history: boolean; career_history_changes: CareerRow[] };
 const nationalityLabels = [copy("primaryNationality"), copy("secondaryNationality")];
 const nameLabels = [copy("firstName"), copy("surname"), copy("commonName")];
 type Page<T> = { items: T[]; total: number };
@@ -50,6 +54,9 @@ const navigation = document.querySelectorAll<HTMLButtonElement>("[data-nav]");
 const replaceDialog = document.querySelector<HTMLDialogElement>("#replace-dialog")!;
 const draftDialog = document.querySelector<HTMLDialogElement>("#draft-dialog")!;
 const localeSelect = document.querySelector<HTMLSelectElement>("#locale")!;
+const currencySelect = document.querySelector<HTMLSelectElement>("#display-currency")!;
+const currencyInstallationButton = document.querySelector<HTMLButtonElement>("#currency-installation")!;
+const currencyFromSaveButton = document.querySelector<HTMLButtonElement>("#currency-from-save")!;
 const saveFilters = () => [{ name: t("saveFilter"), extensions: ["sav"] }];
 const pageSize = 50;
 const recentSavesKey = "cm0102.recent-saves";
@@ -68,6 +75,21 @@ let displayedClubs: Club[] = [];
 let displayedPlayers: { total: number; ids: number[] } | undefined;
 let exported = "";
 let profileEditor: { dirty: () => boolean; prepare: () => Promise<boolean>; syncDraft?: () => void } | undefined;
+function readCurrencyPreference(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function saveCurrencyPreference(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch { /* Keep the preference for this session. */ }
+}
+
+const storedCurrency = readCurrencyPreference("cm0102.display-currency");
+let currencyChoice: CurrencyChoice = isCurrencyChoice(storedCurrency) ? storedCurrency : "auto";
+let currencyInstallation = readCurrencyPreference("cm0102.currency-installation");
+let gameCurrency: GameCurrency | null = null;
 
 function escape(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
@@ -114,7 +136,41 @@ function syncLanguage(): void {
   profileEditor?.syncDraft?.();
   status.textContent = statusMessage();
   syncChrome();
+  syncCurrency();
+}
+
+function syncCurrency(): void {
+  configureCurrency(currencyChoice, gameCurrency);
+  refreshMoneyInputs();
+  const detected = gameCurrencies[gameCurrency?.index ?? 0]?.[0] ?? "GBP";
+  const multiplier = gameCurrency && gameCurrency.multiplier !== 1
+    ? ` ×${formatNumber(gameCurrency.multiplier)}` : "";
+  const names = new Intl.DisplayNames(locale, { type: "currency" });
+  currencySelect.replaceChildren(
+    new Option(t("automaticCurrency", { code: detected + multiplier }), "auto"),
+    ...gameCurrencies.map(([code]) => {
+      const name = names.of(code);
+      const label = name && name !== code ? `${code}${multiplier} — ${name}` : code + multiplier;
+      return new Option(label, code);
+    }),
+  );
+  currencySelect.value = currencyChoice;
+  currencyInstallationButton.title = currencyInstallation ?? "";
+  currencyFromSaveButton.hidden = currencyInstallation === null;
   refreshProfileCopy();
+}
+
+async function readGameCurrency(): Promise<void> {
+  try {
+    gameCurrency = await invoke<GameCurrency | null>("read_game_currency", {
+      savePath: active?.path ?? null, installation: currencyInstallation,
+    });
+  } catch (error) {
+    gameCurrency = null;
+    throw error;
+  } finally {
+    syncCurrency();
+  }
 }
 
 function syncChrome(): void {
@@ -122,6 +178,9 @@ function syncChrome(): void {
   source.title = active?.path ?? "";
   openButton.disabled = busy;
   localeSelect.disabled = busy;
+  currencySelect.disabled = busy;
+  currencyInstallationButton.disabled = busy;
+  currencyFromSaveButton.disabled = busy;
   const category = view.kind === "detail" || view.kind === "club"
     ? (typeof view.from === "string" ? view.from : view.from.kind)
     : view.kind;
@@ -303,6 +362,16 @@ async function showClub(next: ClubView): Promise<void> {
         notice(copy("roleChangeStagedForReview"));
         if (view === next) show({ ...next, section: "squad" }, false);
       },
+      async staffClub(staff, target) {
+        clubChanges = await invoke<ClubChange[]>("stage_staff_club_move", { id: next.id, staff, target });
+        notice(copy("staffClubMoveStaged"));
+        if (view === next) show({ ...next, section: "squad" }, false);
+      },
+      async hireStaff(staff, wage, end) {
+        clubChanges = await invoke<ClubChange[]>("stage_staff_hire", { id: next.id, staff, wage, end });
+        notice(copy("staffHireStaged"));
+        if (view === next) show({ ...next, section: "squad" }, false);
+      },
       async manager(other) {
         clubChanges = await invoke<ClubChange[]>("stage_club_manager_swap", { id: next.id, other });
         notice(copy("managerSwapStagedForReview"));
@@ -365,6 +434,17 @@ function showList(list: ListView, focusListItem?: string): void {
   void loadList(list, focusListItem);
 }
 
+function clubDirectoryRow(club: ClubDirectoryEntry): string {
+  const location = [club.city, club.country].filter(Boolean).join(", ") || t("clubLocationUnavailable");
+  const detail = [location, club.division, club.show_id ? t("clubSaveId", { id: club.id }) : null]
+    .filter(Boolean).join(" · ");
+  const detailId = `club-location-${club.id}`;
+  return `<tr><td><button class="row-link" type="button" data-club="${club.id}">${escape(club.name)}
+    <small class="club-directory-detail" id="${detailId}">${escape(detail)}</small></button></td>
+    <td class="club-list-roster"><button class="row-link" type="button" data-roster="${club.id}"
+      aria-label="${escape(t("rosterOf", { name: club.name }))}" aria-describedby="${detailId}">${t("roster")}</button></td></tr>`;
+}
+
 async function loadList(list: ListView, focusSelector?: string): Promise<void> {
   const request = ++ticket;
   const results = main.querySelector<HTMLElement>("#results");
@@ -373,7 +453,7 @@ async function loadList(list: ListView, focusSelector?: string): Promise<void> {
   try {
     const args = { query: list.query, start: list.start };
     const page = list.kind === "clubs"
-      ? await invoke<Page<Club>>("find_clubs", args)
+      ? await invoke<Page<ClubDirectoryEntry>>("find_club_directory", args)
       : await invoke<Page<Player>>("find_players", { ...args, clubId: list.club?.id ?? null, squad: list.squad ?? null });
     if (request !== ticket) return;
     const lastStart = Math.floor(Math.max(0, page.total - 1) / pageSize) * pageSize;
@@ -387,8 +467,7 @@ async function loadList(list: ListView, focusSelector?: string): Promise<void> {
     displayedClubs = isClubs ? page.items as Club[] : [];
     displayedPlayers = isClubs ? undefined : { total: page.total, ids: page.items.map((item) => item.id) };
     const rows = isClubs
-      ? (page.items as Club[]).map((c) => `<tr><td><button class="row-link" type="button" data-club="${c.id}">${escape(c.name)}</button></td>
-        <td class="club-list-roster"><button class="row-link" type="button" data-roster="${c.id}" aria-label="${escape(t("rosterOf", { name: c.name }))}">${t("roster")}</button></td></tr>`).join("")
+      ? (page.items as ClubDirectoryEntry[]).map(clubDirectoryRow).join("")
       : (page.items as Player[]).map((p) => playerRow(p, list.kind === "roster")).join("");
     const clubColumn = `<th scope="col">${t("club")}</th>`;
     const columns = isClubs ? `${clubColumn}<th scope="col" class="club-list-roster">${t("roster")}</th>` : `
@@ -587,6 +666,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
             <h2 id="profile-identity-heading" tabindex="-1">${copy("identity")}</h2>
             ${player.editable ? `<p class="muted">${player.can_create_names.every(Boolean) ? copy("enterANameOrChooseASuggestion") : copy("typeToSearchNamesInThisSave")}</p>` : ""}
           </div>
+          ${player.academy_arrival ? `<p class="muted">${copy("academyArrivalDate", displayDate(player.academy_arrival))}</p>` : ""}
           <div class="identity-grid identity-names">${nameLabels.map((label, index) => {
             const id = `name-${index}`;
             const original = player.names[index];
@@ -661,7 +741,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
           </section>
           ${player.squad_state ? `<section id="profile-squad" class="panel profile-section" aria-labelledby="profile-squad-heading">
             <div data-section-error></div>
-            ${showSquad(player.squad_state, player.pending_squad_state, player.editable, player, player.loan || player.linked_club_team ? escape(player.contract_club ?? "") : "")}
+            ${showSquad(player.squad_state, player.pending_squad_state, player.editable, player, player.loan || player.linked_club_team ? escape(player.contract_club ?? "") : "", escape)}
           </section>` : ""}
           ${hasContractSection ? `
           <section id="profile-contract" class="panel profile-section" aria-labelledby="profile-contract-heading">
@@ -670,10 +750,10 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
           ${showContract(player.contract, player.editable, escape(player.contract_club ?? ""))}
           ${hasMovements || detail.fromMovements ? '<h3 id="player-movements" tabindex="-1">' + copy("transfers") + '</h3>' : ""}
           ${detail.fromMovements && !hasMovements ? '<p class="muted">' + copy("transferOptionsAreUnavailableForThisPlayer") + '</p>' : ""}
-          ${showLoan(player.loan, player.editable, escape(player.loan?.club ?? ""), escape(player.contract_club ?? ""))}
+          ${showLoan(player.loan, player.editable, escape(player.loan?.club ?? ""), escape(player.contract_club ?? ""), escape)}
           ${showFutureTransfer(player.future_transfer, player.scheduled_transfer, escape)}
           ${player.can_schedule_transfer || player.free_signing_date || player.can_create_loan ? `<div class="contract-movements">
-            ${(player.can_schedule_transfer || player.free_signing_date) ? showTransferEditor(player.pending_transfer, player.free_signing_date, player.pre_contract_date) : ""}
+            ${(player.can_schedule_transfer || player.free_signing_date) ? showTransferEditor(player.pending_transfer, player.free_signing_date, player.pre_contract_date, escape) : ""}
             ${player.can_create_loan ? showNewLoanEditor(player.pending_new_loan, player.pending_new_loan?.club ?? "") : ""}
           </div>` : ""}
           ${showRelease(player.release)}
@@ -713,6 +793,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
       </section>`;
     translateMarkup(main);
     const form = main.querySelector<HTMLFormElement>("#player-profile")!;
+    mountMoneyInputs(form);
     const sheet = form.closest<HTMLElement>(".profile-sheet")!;
     const prepareButton = sheet.querySelector<HTMLButtonElement>("[data-prepare]")!;
     const draftStatus = sheet.querySelector<HTMLElement>("[data-draft-status]")!;
@@ -743,7 +824,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
 
     function snapshot(): string {
       return JSON.stringify([
-        [...new FormData(form)], [...attributeControls, ...suspensionControls].map((input) => [input.value, input.validity.badInput]),
+        [...moneyFormData(form)], [...attributeControls, ...suspensionControls].map((input) => [input.value, input.validity.badInput]),
         [...form.querySelectorAll<HTMLInputElement>("input[name]")].filter((input) => input.validity.badInput).map((input) => input.id),
         preferences(), [...attributeCopies],
       ]);
@@ -1017,7 +1098,7 @@ function reviewSection(key: string | undefined): ProfileSection {
 }
 
 function reviewValue(value: ReviewValue): string {
-  return escape(typeof value === "number" ? formatNumber(value) : value || "—");
+  return moneyMarkup(typeof value === "number" ? formatNumber(value) : value || "—");
 }
 
 function showReview(): void {
@@ -1066,13 +1147,13 @@ function showReview(): void {
       <th class="review-field" scope="row"><button class="row-link" type="button" data-club="${id}" data-review-club-section="${section}"
         data-review-club-field="${escape(field)}"
         ${ground_id === null ? "" : `data-review-ground="${ground_id}"`}
-        ${honour_id === null || field === "podium_removal" ? "" : `data-honour="${honour_id}"`}>${escape(clubReviewLabel(field, label))}</button>
+        ${honour_id === null || field === "podium_removal" ? "" : `data-honour="${honour_id}"`}>${escape(withoutPoundsUnit(clubReviewLabel(field, label)))}</button>
         ${ground_name ? `<small>${escape(ground_name)}</small>` : ""}
         ${ground_clubs.length > 1 ? `<details><summary>${t("links", { count: formatNumber(ground_clubs.length) })}</summary><small>${escape(ground_clubs.join(" · "))}</small></details>` : ""}
         ${honour_competition ? `<small>${escape(honour_competition)}</small>` : ""}
         ${honour_clubs.length ? `<details><summary>${t("affectedClubs", { count: formatNumber(honour_clubs.length) })}</summary><small>${escape(honour_clubs.join(" · "))}</small></details>` : ""}
       </th>
-      <td class="review-value">${escape(clubReviewValue(field, before) || "—")}</td><td class="review-value pending">${escape(clubReviewValue(field, after) || "—")}</td>
+      <td class="review-value">${reviewValue(clubReviewValue(field, before, label))}</td><td class="review-value pending">${reviewValue(clubReviewValue(field, after, label))}</td>
       <td class="review-undo"><button class="button" type="button" data-undo-club="${escape(field)}" data-owner="${id}"
         ${ground_id === null ? "" : `data-ground="${ground_id}"`} ${honour_id === null ? "" : `data-honour="${honour_id}"`}
         aria-label="${escape(`${t("undo")} · ${clubReviewLabel(field, label)}`)}">${t("undo")}</button></td>
@@ -1188,6 +1269,7 @@ async function openSave(recent?: SaveInfo): Promise<void> {
       return;
     }
     rememberSave(active);
+    await readGameCurrency().catch(() => undefined);
     changes = [];
     clubChanges = [];
     exported = "";
@@ -1245,7 +1327,7 @@ function wireIdentitySearch(form: HTMLFormElement): void {
 }
 
 function readProfile(form: HTMLFormElement, preferences: PreferenceIds | null, attributeUndos: ReadonlySet<string>, attributeCopies: ReadonlySet<string>) {
-  const data = new FormData(form);
+  const data = moneyFormData(form);
   const contract = readContract(data);
   const trialEnd = data.get("trial-end");
   const transfer = readTransfer(data);
@@ -1310,13 +1392,12 @@ main.addEventListener("click", (event) => {
           ground: button.dataset.ground === undefined ? null : Number(button.dataset.ground),
           honour: button.dataset.honour === undefined ? null : Number(button.dataset.honour) });
       } catch (error) {
-        const cell = button.closest("td");
+        const cell = button.closest("tr")?.querySelector(".review-field");
         cell?.querySelector(".undo-error")?.remove();
         const message = document.createElement("p");
         message.className = "undo-error";
         message.setAttribute("role", "alert");
-        message.textContent = t("undoError");
-        message.title = editorError(error);
+        message.textContent = translatedDiagnostic(error) ?? t("undoError");
         cell?.append(message);
         return;
       }
@@ -1487,8 +1568,35 @@ localeSelect.addEventListener("change", () => {
   if (view.kind !== "club" && view.kind !== "detail") show(view, false);
 });
 
+currencySelect.addEventListener("change", () => {
+  if (!isCurrencyChoice(currencySelect.value) || busy) return;
+  currencyChoice = currencySelect.value;
+  saveCurrencyPreference("cm0102.display-currency", currencyChoice);
+  syncCurrency();
+  if (currencyChoice === "auto" && (active || currencyInstallation)) void work(readGameCurrency);
+});
+
+async function setCurrencyInstallation(installation: string | null): Promise<void> {
+  currencyInstallation = installation;
+  currencyChoice = "auto";
+  saveCurrencyPreference("cm0102.currency-installation", installation);
+  saveCurrencyPreference("cm0102.display-currency", currencyChoice);
+  await readGameCurrency();
+  const detected = gameCurrency && gameCurrencies[gameCurrency.index]?.[0];
+  if (detected) notice(() => t("gameCurrencyFound", { code: detected }));
+  else notice(() => t("gameCurrencyUnavailable"));
+}
+
+currencyInstallationButton.addEventListener("click", () => void work(async () => {
+  const installation = await open({ title: resolveCopy(copy("selectTheChampionshipManager0102Folder")), directory: true, multiple: false });
+  if (installation) await setCurrencyInstallation(installation);
+}));
+currencyFromSaveButton.addEventListener("click", () => void work(() => setCurrencyInstallation(null)));
+
 observeProfileCopy();
+observeFieldHelp();
 syncLanguage();
+if (currencyInstallation && isTauri()) void work(readGameCurrency);
 setupWindowControls();
 show(view, false);
 setupAbout(() => {

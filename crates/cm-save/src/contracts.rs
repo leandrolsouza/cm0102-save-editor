@@ -60,7 +60,7 @@ pub(crate) struct AcceptedOffers {
 pub(crate) struct ContractExpansion<'a> {
     pub first_slot: u32,
     pub deals: &'a [PlannedTransfer],
-    pub loans: &'a [[u8; CONTRACT_SIZE]],
+    pub active_records: &'a [[u8; CONTRACT_SIZE]],
     pub existing: &'a [ExistingTransferChange],
 }
 
@@ -172,7 +172,7 @@ impl AcceptedOffers {
         usize::from(self.count).saturating_add(staged) < i16::MAX as usize
     }
 
-    pub fn loan_index(&self, extra: usize) -> Result<u32> {
+    pub fn next_active_index(&self, extra: usize) -> Result<u32> {
         (self.active.size / CONTRACT_SIZE as u64)
             .checked_add(extra as u64)
             .and_then(|index| i32::try_from(index).ok())
@@ -190,7 +190,7 @@ impl AcceptedOffers {
         let ContractExpansion {
             first_slot,
             deals,
-            loans,
+            active_records,
             existing,
         } = expansion;
         let removed = existing
@@ -209,7 +209,7 @@ impl AcceptedOffers {
             .and_then(|size| {
                 size.checked_add(
                     added as u64 * NEGOTIATION_SIZE as u64
-                        + loans.len() as u64 * CONTRACT_SIZE as u64,
+                        + active_records.len() as u64 * CONTRACT_SIZE as u64,
                 )
             })
             .ok_or_else(|| invalid("Tamanho inválido para o bloco de contratos."))?;
@@ -226,14 +226,15 @@ impl AcceptedOffers {
         }
         source.seek(SeekFrom::Start(self.block.offset))?;
         output.seek(SeekFrom::Start(offset))?;
-        let inserted_loans = offset + (self.active.offset + self.active.size - self.block.offset);
-        if !loans.is_empty() {
+        let inserted_active_records =
+            offset + (self.active.offset + self.active.size - self.block.offset);
+        if !active_records.is_empty() {
             copy_bytes(source, output, self.active.offset - self.block.offset - 4)?;
-            output.write_all(&self.loan_index(loans.len())?.to_le_bytes())?;
+            output.write_all(&self.next_active_index(active_records.len())?.to_le_bytes())?;
             source.seek(SeekFrom::Start(self.active.offset))?;
             copy_bytes(source, output, self.active.size)?;
-            for loan in loans {
-                output.write_all(loan)?;
+            for record in active_records {
+                output.write_all(record)?;
             }
         }
         let position = source.stream_position()?;
@@ -298,12 +299,12 @@ impl AcceptedOffers {
                 }
             }
         }
-        output.seek(SeekFrom::Start(inserted_loans))?;
-        for loan in loans {
+        output.seek(SeekFrom::Start(inserted_active_records))?;
+        for record in active_records {
             let mut bytes = [0; CONTRACT_SIZE];
             output.read_exact(&mut bytes)?;
-            if &bytes != loan {
-                return Err(invalid("A verificação dos novos empréstimos falhou."));
+            if &bytes != record {
+                return Err(invalid("A verificação dos novos contratos ativos falhou."));
             }
         }
         let block = Block { offset, size };

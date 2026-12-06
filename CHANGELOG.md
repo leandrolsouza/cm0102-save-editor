@@ -1,5 +1,36 @@
 # Release Notes
 
+## 3.0.0-rc.1
+
+- Edit supported balances, transfer budget adjustments, wage inputs, income and expenses, investment credits, board roles and targets. Review or undo individual changes and export a new copy. The Arsenal validation checked a negative balance from the currency change and review through the monthly close in CM. [Finance validation](docs/release-validation.md#finanças-e-diretoria)
+- The updater keeps staged edits in the editor and blocks installation until they are exported or undone.
+
+- Restructures B-team links recognise club names with trailing spaces, including FC Lausanne-Sport II.
+- The club list shows each club's location. For clubs with the same name and location, it can also show the division and save ID.
+- View and edit amounts in the selected game currency. The editor can read the currency from the game installation and shows the exact amount to be written in pounds. [Currency validation](docs/release-validation.md#saldo-e-salário-editados-em-reais-no-cm-3968)
+- Changing a stadium's country or capacity updates its eligibility and order in the game's venue selection table. The original 3.9.68 preserved Highbury's entry after advancing and re-saving the edited career. [Stadium validation](docs/release-validation.md#assentos-de-highbury)
+- A preseason division swap updates inherited home fixtures that use a registered ground of the outgoing club. Restructures played and re-saved Boca Juniors' first league home match at Arena do Grêmio after a combined stadium move and division swap. [Combined edit validation](docs/release-validation.md#cópia-experimental-da-troca-argentina)
+- When a club edit cannot be undone, the review shows the reason next to that field and keeps the edit pending.
+- After an update download fails, **About** lets you check for updates again without restarting the editor.
+- Club finances preview how pending edits to finances, club reputation, professional status, attendance, training and the main stadium affect the estimated transfer budget.
+- Club finances estimate monthly interest payable or receivable on the current balance.
+- The financial status help explains how pending changes to balance, reputation and administration affect the displayed rating.
+- Transfer instalments show the expected month of the next settlement.
+- Club finances show a read-only estimate of the transfer budget using the saved figures for supported game versions.
+- Transfer budget estimates recognize country codes saved by the Portuguese installation. All four country limit rules were checked against the original CM 3.9.68. [Budget validation](docs/release-validation.md#prévia-da-verba-com-alterações-combinadas-no-arsenal)
+- The currency selector shows the game installation's multiplier for manually selected currencies.
+- Opening a save that matches the observed interrupted-write pattern prompts you to use an earlier copy or save again in CM.
+- Financial notices show the transfer budget recorded when the notice was issued, when that figure is available.
+- Manager swaps distinguish staff and club IDs in vacancies, pending departures, board ultimatums and suspension appeals.
+
+- Move assistant managers, coaches, scouts and physiotherapists to a vacancy for the same role at another club. The review shows the move as one change, and the staff member keeps the active contract. Both game versions re-saved a tested move. [Staff move validation](docs/release-validation.md#contratações-da-comissão-observadas-no-restructures)
+- Hire unattached staff from the club's squad and staff section. Choose a candidate with a matching vacancy, then set the saved weekly wage in pounds and the contract end date. Stage one hire per club and review or undo each hire independently before exporting. Both game versions re-saved individual hires. [Staff hire validation](docs/release-validation.md#contratações-da-comissão-observadas-no-restructures)
+- Player profiles show the youth academy arrival date when a matching notice is still in the save. [Academy notice evidence](docs/save-format.md#remanejamento-entre-principal-e-reservas)
+
+## 3.0.0-beta.13
+
+- Validated the Vizela–Belenenses preseason swap in Restructures through the opening rounds and season rollover. The 2027/28 save retained the results and previous finishes, and generated the new fixtures. [Portuguese swap validation](docs/release-validation.md#virada-da-temporada-portuguesa)
+
 ## 3.0.0-beta.12
 
 - Validated the Boca Juniors–Acassuso preseason swap in Restructures through the opening rounds and season rollover. The 2028 save retained the 2027 results, recorded both clubs' previous finishes and generated fixtures for the new groups. [Argentine swap validation (Portuguese)](docs/release-validation.md#virada-da-temporada-argentina)
