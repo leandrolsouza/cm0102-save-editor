@@ -118,6 +118,12 @@ Em 6 de dezembro de 2026, no Tauri em Windows a 1024 × 768, exportei uma carrei
 
 [Procedimento de distribuição](distribution.md)
 
+### Release pública 3.1.0
+
+O GitHub Actions assinou e publicou o instalador Windows x64 de `ec2b1c418094bdc3bae404c1990fa2e5efd6ea6d`. Os três anexos públicos coincidiram com o artefato do workflow, e o SHA-256 do instalador foi `5e3e399d10d9c7afe5cac7c0a8f328fdeaaa6341eb912790652bd454809cf2d2`. O verificador local confirmou a assinatura de produção e a versão autenticada 3.1.0. O manifesto público da versão mais recente apontou para o mesmo instalador e assinatura. [Release](https://github.com/leandrolsouza/cm0102-save-editor/releases/tag/v3.1.0) · [Execução de publicação](https://github.com/leandrolsouza/cm0102-save-editor/actions/runs/47897255697)
+
+O executável extraído do instalador abriu `Cruzeiro-editado.sav`, encontrou Gabriel Pec na busca e preparou e desfez 34 alterações de moral na revisão. A 3.0.0 isolada detectou e baixou a atualização pública 3.1.0 até oferecer **Reiniciar e instalar**. O reinício pelo atualizador e a regravação no jogo com os novos atalhos ficaram pendentes neste ensaio.
+
 ## Primeira etapa de internacionalização
 
 Na janela do Tauri em Windows, o seletor alternou entre inglês britânico e português do Brasil com o save local do Arsenal aberto. A busca por Thierry Henry foi preservada. O rascunho de Habilidade atual permaneceu na ficha ao trocar para português e a edição preparada de 181 para 182 permaneceu na revisão ao voltar para inglês. A exportação abriu o diálogo em inglês, sugeriu o sufixo `-edited.sav` e gerou uma cópia. A releitura confirmou CA 182 e PA 189 na cópia. A origem manteve CA 181 e o mesmo SHA-256.
