@@ -18,6 +18,9 @@ fn number<T: std::str::FromStr>(value: &str) -> Result<T> {
 
 impl Session {
     pub fn undo_field(&mut self, id: i32, key: &str) -> Result<()> {
+        if self.undo_quick_squad_player(id, key)? {
+            return Ok(());
+        }
         let player = self.player(id)?;
         if !player.editable {
             return Err(unknown());
@@ -224,9 +227,6 @@ impl Session {
     }
 
     fn undo_squad(&mut self, id: i32, field: &str) -> Result<()> {
-        if self.undo_quick_squad_player(id, field)? {
-            return Ok(());
-        }
         let player = self.player(id)?;
         let original = self.squad_state(player);
         let mut pending = self.pending_squad_state(player).ok_or_else(unknown)?;

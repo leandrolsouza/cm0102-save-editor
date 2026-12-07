@@ -1,5 +1,9 @@
 // Diagnósticos do núcleo e da ponte Tauri. Os nomes e números capturados são parâmetros.
 export const diagnosticMessages: Readonly<Record<string, string>> = {
+  "O aporte cancelaria o saldo preparado. Desfaça essa edição ou escolha outro valor.": "The credit would cancel the staged balance. Undo that edit or choose another amount.",
+  "O saldo deste clube está indisponível para edição rápida.": "This club's balance is unavailable for quick editing.",
+  "O aporte deve ser positivo e manter o saldo dentro da faixa aceita.": "The credit must be positive and keep the balance within the supported range.",
+  "Selecione jogadores da prévia para preparar a edição rápida.": "Select players from the preview to stage the quick edit.",
   "Informe um mínimo válido para a edição rápida.": "Enter a valid minimum for the quick edit.",
   "O elenco excede o limite da edição rápida.": "The squad exceeds the quick edit limit.",
   "O elenco ou as alterações preparadas mudaram. Gere uma nova prévia.": "The squad or staged changes have changed. Generate a new preview.",
@@ -95,7 +99,7 @@ export const diagnosticMessages: Readonly<Record<string, string>> = {
   "Campo desconhecido na ficha do estádio.": "Unknown field on the stadium profile.",
   "Campo indisponível neste save.": "This field is unavailable in this save.",
   "Cancele o pré-contrato antes de alterar o vencimento do vínculo atual.": "Cancel the pre-contract before changing the end date of the current contract.",
-  "Carregue a instalação para verificar quais nomes o Restructures usa internamente.": "Load the game installation to check which names Restructures uses internally.",
+  "Selecione a pasta do jogo para verificar se este nome completo pode ser editado.": "Select the game folder to check whether this full name can be edited.",
   "Catálogo de estádios indisponível.": "The stadium catalogue is unavailable.",
   "Cláusula indisponível para edição.": "This clause is unavailable for editing.",
   "Clube não localizado no save.": "The club was not found in the save.",

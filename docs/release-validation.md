@@ -2,6 +2,16 @@
 
 ## Visão geral e edição rápida do elenco
 
+### Busca na barra superior
+
+No Tauri de desenvolvimento, `Cruzeiro-editado.sav` abriu com a data da carreira e o campo de busca no cabeçalho. Enter abriu Alex Correia pelo resultado da busca. Na ficha do jogador, uma nova busca abriu o Cruzeiro Esporte Clube. Na janela de 700 px, a lupa abriu o campo com foco, e Enter abriu Gabriel Pec e recolheu a busca. O Início manteve os atalhos do clube e as oito ações visíveis. Um lote de moral atualizou o contador lateral para 34, inclusive ao voltar ao Início. O lote foi desfeito pela revisão, sem gravar o save.
+
+### Preparação direta para revisão
+
+No Tauri de desenvolvimento, `Cruzeiro-editado.sav` abriu no Início com oito ações visíveis. **Preparar alterações** abriu a revisão com 34 alterações de moral. O seletor de CA e PA restringiu a edição a Alex Correia, com duas linhas na revisão. Em atributos, a mesma seleção acrescentou 29 linhas para o jogador. A cura de lesões, o aporte e a recuperação combinada também abriram a revisão diretamente. Limpar suspensões e elevar a condição a 95%, ambos sem alterações elegíveis nesse save, mostraram um aviso no Início. Os lotes do teste foram descartados na revisão, sem exportar ou regravar o save.
+
+### Fluxo com prévia na 3.0.0
+
 No Tauri de desenvolvimento, o seletor nativo abriu `magvac.sav` na visão geral com a data de 27/06/2026 e o Benfica selecionado. A busca retornou clubes e encontrou Alexander Bah, cuja ficha abriu pelo teclado. A prévia de condição a 95% mostrou 25 jogadores que já atingiam o mínimo. A prévia de moral mostrou 25 alterações de 10 para 20 e manteve a revisão vazia até a preparação. A revisão desfez o lote completo e, em uma segunda preparação, exportou uma nova cópia. **Abrir cópia** carregou a exportação na visão geral.
 
 Em `Cruzeiro.sav`, aumentar o mínimo de 95% para 100% invalidou a prévia anterior. A nova prévia listou Maurício Nunes, de 99,7% para 100%, e 34 jogadores que já atingiam o mínimo. A revisão exibiu apenas a linha da condição física, e **Desfazer lote** limpou a edição. A busca na visão geral abriu a ficha de Maurício Nunes com Enter.
@@ -26,6 +36,14 @@ O workflow de validação empacotou o commit `7f2e34a4a84ad79b3254b21e5815b9ccee
 A tag pública `v3.0.0` aponta para `c2aafb240b23adbb309a0351bccbec4ca32c429a`, que acrescenta as notas e as evidências à revisão validada. O workflow de publicação recompilou e assinou o instalador. Os três anexos foram baixados sem autenticação, o manifesto do endpoint Latest retornou 3.0.0 e a verificação com a chave de produção conferiu. O instalador público apresentou SHA-256 `d1ba83515d8b397cceba289c4e34a15d0108c4e0032973e746fdcde97b2dff91`, igual ao registro do workflow de publicação. [Release pública](https://github.com/leandrolsouza/cm0102-save-editor/releases/tag/v3.0.0) · [Execução de publicação](https://github.com/leandrolsouza/cm0102-save-editor/actions/runs/47710701865)
 
 Em uma pasta de teste separada, a RC1 pública detectou a 3.0.0, baixou o pacote e reiniciou após **Restart and install**. O executável atualizado declarou 3.0.0. O save do Cruzeiro permaneceu nos recentes e reabriu na visão geral em 5 de janeiro de 2027 com o mesmo SHA-256 da regravação.
+
+### Atalhos adicionais em desenvolvimento
+
+No Tauri, a carreira do Arsenal mostrou seis lesões removíveis. Desfazer o lote na revisão preservou um aporte de £50 milhões. A prévia de CA e PA permitiu selecionar apenas Ashley Cole. A recuperação com ritmo opcional e as alterações já preparadas foram exportadas juntas em 98 linhas de revisão.
+
+A comparação integral confirmou o aporte, a CA e a PA de Ashley Cole em 200, a condição física de 47 jogadores em 100%, a moral de 47 jogadores em 20 e o ritmo de um jogador em 100%. A origem conservou o SHA-256 `3a639cb35437d1e8a76e67c1b15191a5c5031322637dd7e907a1ad141204a887`. A exportação teve SHA-256 `c66de7e5a448c61f42f432eaf91cb933263f136c69ba85c41110837f66a67261`.
+
+No mesmo save, o atalho de suspensões mostrou a de Roberto Holsen, do Club Alianza Lima, antes de preparar e desfazer sua remoção. Na prévia de atributos do clube, a busca localizou Holsen e a seleção exclusiva preparou 32 atributos de um jogador. Os testes sintéticos cobrem a seleção, os valores preparados anteriores, o desfazer e os limites de aportes sucessivos. A abertura, o avanço e a regravação das cópias no jogo permanecem pendentes para os novos atalhos.
 
 ## Tela inicial e saves recentes
 
@@ -645,6 +663,8 @@ O Tauri abriu a carreira oficial do Arsenal e mostrou o vínculo do F.C. Barcelo
 O Tauri abriu a carreira do Restructures 26/27 V1.1 e carregou a pasta da instalação pelo seletor do Windows. A sessão reconheceu 327 dos 330 pares da configuração. A ficha do Paris Saint-Germain abriu o elenco do Paris Saint-Germain B, que tinha cinco jogadores. O retorno recuperou a ficha do clube principal.
 
 A releitura em Rust conferiu os vínculos em ambos os sentidos no PSG, Barcelona, Bayern e Benfica. Os cinco jogadores do PSG B tinham vínculo contratual com o principal. No Barcelona B e no Benfica B também apareceram atletas emprestados de outros clubes. Essa distinção será necessária para validar o remanejamento. O carregamento da instalação não criou alterações para exportar.
+
+No Tauri do Windows, a carreira do Cruzeiro aberta dentro da instalação detectou o catálogo e mostrou o vínculo do Lausanne com a equipe II. A detecção deixou a preferência de pasta vazia. Em uma cópia fora da instalação, o teste forneceu ao WebView os caminhos que seriam retornados pelo seletor. A pasta incompatível foi rejeitada. A pasta válida apareceu em **Configurações**, preservou a moeda escolhida e foi usada ao reabrir a cópia. Ficou pendente repetir a escolha pelo diálogo nativo do Windows neste fluxo.
 
 ### Remanejamento entre Barcelona e Barcelona B
 

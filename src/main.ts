@@ -19,11 +19,13 @@ import { configureCurrency, gameCurrencies, isCurrencyChoice, type CurrencyChoic
 import { readNewSuspension, readSquad, showSquad, squadChanges, suspensionChanges, wireAvailability, type SquadAvailability, type SquadState } from "./squad";
 import { contractChanges, loanChanges, newLoanChanges, readContract, readNewLoan, readScheduledTransfer, readTransfer, releaseChanges, scheduledTransferChanges, showContract, showFutureTransfer, showLoan, showNewLoanEditor, showRelease, showTransferEditor, transferChanges, wireContract, wireTransfers, type Contract, type FutureTransfer, type Loan, type NewLoan, type Release, type ScheduledTransfer } from "./contracts";
 import { isLocale, locale, setLocale, t, translateMarkup } from "./i18n";
+import { icon } from "./icons";
 import { quickSquadLabel, renderOverview, type OverviewState, type QuickSquadBatch } from "./save-overview";
 
 type SaveInfo = { name: string; path: string };
 type ActiveSave = SaveInfo & { current_date: string | null; managed_clubs: Club[] };
 type Club = { id: number; name: string };
+type SaveSearchResult = Club & { kind: "club" | "player"; club: string | null };
 type ClubDirectoryEntry = Club & { city: string | null; country: string | null; division: string | null; show_id: boolean };
 type Abilities = { ca: number; pa: number };
 type Player = Abilities & { id: number; name: string; club: string | null; editable: boolean; pending: Abilities | null; roster_destination: number | null };
@@ -62,6 +64,14 @@ const operationStatusAnnouncement = document.querySelector<HTMLElement>("#operat
 const operationActions = document.querySelector<HTMLElement>("#operation-actions")!;
 const operationRetry = document.querySelector<HTMLButtonElement>("#operation-retry")!;
 const source = document.querySelector<HTMLElement>("#source")!;
+const careerDate = document.querySelector<HTMLElement>("#career-date")!;
+const topSearch = document.querySelector<HTMLElement>("#top-search")!;
+const topSearchToggle = document.querySelector<HTMLButtonElement>("#top-search-toggle")!;
+const topSearchField = document.querySelector<HTMLElement>("#top-search-field")!;
+topSearchField.innerHTML = `<label class="sr-only" for="save-search" data-i18n="searchSave"></label>
+  ${searchCombo("save-search")}`;
+topSearchField.querySelector(".search-combo")!.insertAdjacentHTML("afterbegin", icon("search"));
+const topSearchInput = topSearchField.querySelector<HTMLInputElement>("#save-search")!;
 const reviewCount = document.querySelector<HTMLElement>("#review-count")!;
 const reviewStatus = document.querySelector<HTMLElement>("#review-status")!;
 const openButton = document.querySelector<HTMLButtonElement>("#open")!;
@@ -116,6 +126,7 @@ const storedCurrency = readCurrencyPreference("cm0102.display-currency");
 let currencyChoice: CurrencyChoice = isCurrencyChoice(storedCurrency) ? storedCurrency : "auto";
 let currencyInstallation = readCurrencyPreference("cm0102.currency-installation");
 let gameCurrency: GameCurrency | null = null;
+let automaticClubCatalog: Promise<boolean> | undefined;
 
 function escape(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
@@ -223,6 +234,7 @@ function syncLanguage(): void {
   document.documentElement.lang = locale;
   localeSelect.value = locale;
   translateMarkup(document);
+  topSearchInput.placeholder = t("searchSave");
   if (view.kind === "overview") showOverview();
   profileEditor?.syncDraft?.();
   status.textContent = statusMessage();
@@ -273,7 +285,12 @@ async function readGameCurrency(): Promise<void> {
 function syncChrome(): void {
   source.textContent = active?.name ?? "";
   source.title = active?.path ?? "";
-  source.hidden = openButton.hidden = sidebar.hidden = !active;
+  const date = formatBirthDate(active?.current_date ?? null);
+  careerDate.textContent = date ? t("careerDate", { date }) : "";
+  careerDate.hidden = !date;
+  source.hidden = topSearch.hidden = openButton.hidden = sidebar.hidden = !active;
+  topSearchInput.disabled = topSearchToggle.disabled = busy;
+  if (busy || !active) closeTopSearch();
   openButton.disabled = welcomeOpen.disabled = busy;
   localeSelect.disabled = busy;
   currencySelect.disabled = busy;
@@ -415,8 +432,8 @@ function renderRecentSaves(): string {
 
 function show(next: View, focus = true, focusListItem?: string): void {
   window.clearTimeout(timer);
+  closeTopSearch();
   profileEditor = undefined;
-  if (view.kind === "overview" && next.kind !== "overview") overview.preview = undefined;
   view = next;
   ++ticket;
   main.scrollTop = 0;
@@ -432,8 +449,7 @@ function show(next: View, focus = true, focusListItem?: string): void {
       break;
     case "overview":
       showOverview();
-      if (focus) main.querySelector<HTMLInputElement>("#overview-search")?.focus();
-      return;
+      break;
     case "detail":
       void showDetail(next, focus && next.fromMovements && next.section === "contract");
       break;
@@ -448,28 +464,19 @@ function show(next: View, focus = true, focusListItem?: string): void {
 
 function showOverview(): void {
   if (!active) return;
-  const count = reviewChangeCount();
   const from: OverviewView = { kind: "overview" };
   renderOverview(main, overview, {
-    name: active.name,
-    date: formatBirthDate(active.current_date),
     managedClubs: active.managed_clubs,
-    reviewStatus: count ? reviewChangesLabel(count) : t("noChanges"),
-    hasChanges: count > 0,
     escape,
-    openResult: (item) => navigate(() => {
-      if (item.kind === "club") show({ kind: "club", id: item.id, from, section: "identity" });
-      else show({ kind: "detail", id: item.id, from });
-    }),
     openClub: (club, section) => navigate(() => show({ kind: "club", id: club.id, from, section })),
     openRoster: (club) => navigate(() => show({
       kind: "roster", query: "", start: 0, club, squad: overview.squad ?? undefined, fromOverview: true,
     })),
-    openReview: () => navigate(() => show({ kind: "review" })),
     run: (action) => void work(action),
-    canInteract: () => !busy,
-    async prepare(id) {
-      changes = await invoke<PlayerProfile[]>("stage_quick_squad", { id });
+    async prepare(id, players) {
+      const prepared = await invoke<{ players: PlayerProfile[]; clubs: ClubChange[] }>("stage_quick_squad", { id, players });
+      changes = prepared.players;
+      clubChanges = prepared.clubs;
       resetReviewFilters();
       show({ kind: "review" });
       showSuccess(() => t("quickPrepared"));
@@ -517,12 +524,32 @@ async function showClub(next: ClubView): Promise<void> {
   translateMarkup(main);
   try {
     const installmentKey = next.field?.match(/^installment_edit_(\d+)$/)?.[1];
-    const [profile, { mountClubProfile }] = await Promise.all([
-      invoke<ClubProfile>("club_profile", { id: next.id, installmentStart: next.installmentStart ?? null,
-        installment: installmentKey ? Number(installmentKey) : null }),
+    const readProfile = () => invoke<ClubProfile>("club_profile", { id: next.id, installmentStart: next.installmentStart ?? null,
+      installment: installmentKey ? Number(installmentKey) : null });
+    let catalog = automaticClubCatalog;
+    let catalogLoaded = await catalog;
+    if (request !== ticket) return;
+    let [profile, { mountClubProfile }] = await Promise.all([
+      readProfile(),
       import("./club-profile"),
     ]);
     if (request !== ticket) return;
+    const installation = currencyInstallation;
+    if (active && (profile.needs_club_name_catalog || profile.linked_team_unresolved) && !catalog) {
+      catalog = automaticClubCatalog ??= (installation
+        ? invoke<number>("load_club_links", { installation })
+        : invoke<number | null>("detect_club_links", { savePath: active.path })).then(
+        (count) => count !== null,
+        (error: unknown) => {
+          if (automaticClubCatalog === catalog && view.kind === "club") failure(error);
+          return false;
+        },
+      );
+      catalogLoaded = await catalog;
+      if (request !== ticket) return;
+      if (catalogLoaded) profile = await readProfile();
+      if (request !== ticket) return;
+    }
     next.name = profile.name;
     const back = next.from === "review" ? "reviewShort" : next.from.kind === "overview" ? "overviewNav" : "clubs";
     const financePeriod = next.financePeriod ?? profile.fields.find(({ key }) => key === next.field)?.ledger?.[0] ?? "month";
@@ -589,7 +616,7 @@ async function showClub(next: ClubView): Promise<void> {
       clubChanges = await invoke<ClubChange[]>("stage_club_rival_reciprocal", { id: next.id, field, other, reciprocal });
       showSuccess(copy("reciprocalLinkStagedForReview"));
       if (view === next) show({ ...next, section: "identity", field }, false);
-    }, next.openGroups ??= new Set());
+    }, next.openGroups ??= new Set(), !catalogLoaded || catalog !== automaticClubCatalog);
     translateMarkup(main);
     let field = next.field;
     if (next.groundId !== undefined && field && next.groundId !== profile.ground?.id) {
@@ -1578,9 +1605,9 @@ function showReview(): void {
       const rowKey = key ?? section;
       const occurrence = occurrences.get(rowKey) ?? 0;
       occurrences.set(rowKey, occurrence + 1);
-      const batch = p.quick_squad_batches.find(({ field }) => key === `squad:${field}`);
+      const batch = p.quick_squad_batches.find(({ field }) => key === field);
       const batchUndo = batch ? `<button type="button" class="button review-undo-button" data-undo-batch="${batch.id}"
-        aria-label="${escape(`${t("quickUndoBatch")} · ${quickSquadLabel(batch.field)} · ${batch.club}`)}">${t("quickUndoBatch")}</button>` : "";
+        aria-label="${escape(`${t("quickUndoBatch")} · ${quickSquadLabel(batch.action)} · ${batch.club}`)}">${t("quickUndoBatch")}</button>` : "";
       return `<tr data-review-field-text="${escape(reviewSearchText(resolveCopy(label)))}">
         <th class="review-field" scope="row"><button id="review-player-${p.id}-${escape(rowKey)}-${occurrence}"
         class="row-link" type="button" data-player="${p.id}" data-review-section="${section}" data-review-field="${escape(key ?? "")}"
@@ -1685,6 +1712,11 @@ function navigate(action: () => void | Promise<void>): void {
   });
 }
 
+function closeTopSearch(): void {
+  topSearchToggle.setAttribute("aria-expanded", "false");
+  topSearchCombo.close();
+}
+
 function stepPlayer(detail: DetailView, step: number): void {
   const position = detail.listPosition;
   const list = detail.from;
@@ -1751,7 +1783,9 @@ async function openSave(selection?: { path: string; recent?: SaveInfo }): Promis
     const recentError = main.querySelector<HTMLElement>(".recent-open-error");
     if (recentError) recentError.hidden = true;
     try {
+      await automaticClubCatalog;
       active = await invoke<ActiveSave>("open_save", { path });
+      automaticClubCatalog = undefined;
     } catch (error) {
       if (recent && recentError) {
         failedRecent = recent;
@@ -1761,6 +1795,7 @@ async function openSave(selection?: { path: string; recent?: SaveInfo }): Promis
       showOperationError("openError", error);
       return;
     }
+    topSearchCombo.reset();
     rememberSave({ name: active.name, path: active.path });
     removedRecent = undefined;
     const [, countries] = await Promise.allSettled([
@@ -2085,8 +2120,14 @@ main.addEventListener("click", (event) => {
           const installation = await open({ title: resolveCopy(copy("selectTheChampionshipManager0102Folder")), directory: true, multiple: false });
           if (!installation) return;
           const count = await invoke<number>("load_club_links", { installation });
+          rememberGameInstallation(installation);
+          automaticClubCatalog = Promise.resolve(true);
           notice(count === 0 ? copy("clubCatalogueLoaded") : count === 1 ? copy("oneClubLinkIdentified") : copy("clubLinksIdentified", count));
-          show({ ...current }, false);
+          try {
+            await readGameCurrency();
+          } finally {
+            show({ ...current }, false);
+          }
         });
       }
       break;
@@ -2167,10 +2208,15 @@ currencySelect.addEventListener("change", () => {
   if (currencyChoice === "auto" && (active || currencyInstallation)) void work(readGameCurrency);
 });
 
-async function setCurrencyInstallation(installation: string | null): Promise<void> {
+function rememberGameInstallation(installation: string | null): void {
   currencyInstallation = installation;
-  currencyChoice = "auto";
   saveCurrencyPreference("cm0102.currency-installation", installation);
+}
+
+async function setCurrencyInstallation(installation: string | null): Promise<void> {
+  rememberGameInstallation(installation);
+  automaticClubCatalog = undefined;
+  currencyChoice = "auto";
   saveCurrencyPreference("cm0102.display-currency", currencyChoice);
   await readGameCurrency();
   const detected = gameCurrency && gameCurrencies[gameCurrency.index]?.[0];
@@ -2183,6 +2229,45 @@ currencyInstallationButton.addEventListener("click", () => void work(async () =>
   if (installation) await setCurrencyInstallation(installation);
 }));
 currencyFromSaveButton.addEventListener("click", () => void work(() => setCurrencyInstallation(null)));
+
+const topSearchCombo = mountSearchCombo(topSearchInput, {
+  pageSize: 16,
+  selectFirstOnEnter: true,
+  async load(query, start) {
+    const page = await invoke<Page<SaveSearchResult>>("search_save", { query, start });
+    return { total: page.total, items: page.items.map((item) => ({
+      value: item,
+      label: item.name,
+      detail: item.kind === "club" ? t("club") : item.club ?? t("players"),
+    })) };
+  },
+  onSelect: (item) => navigate(() => {
+    const from = view.kind === "detail" || view.kind === "club" ? view.from
+      : view.kind === "review" ? "review"
+      : view.kind === "welcome" ? { kind: "overview" } as const
+      : view;
+    topSearchCombo.reset();
+    if (item.kind === "club") show({ kind: "club", id: item.id, from, section: "identity" });
+    else show({ kind: "detail", id: item.id, from });
+  }),
+});
+topSearchToggle.addEventListener("click", () => {
+  if (topSearchToggle.getAttribute("aria-expanded") === "true") {
+    closeTopSearch();
+  } else {
+    topSearchToggle.setAttribute("aria-expanded", "true");
+    topSearchInput.focus();
+  }
+});
+topSearch.addEventListener("focusout", (event) => {
+  if (!(event.relatedTarget instanceof Node) || !topSearch.contains(event.relatedTarget)) closeTopSearch();
+});
+topSearch.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented || topSearchToggle.getAttribute("aria-expanded") !== "true") return;
+  event.preventDefault();
+  closeTopSearch();
+  topSearchToggle.focus();
+});
 
 observeProfileCopy();
 observeFieldHelp();

@@ -59,7 +59,7 @@ pub use club_profile::{
     ClubChange, ClubDirectoryEntry, ClubField, ClubFinancialNews, ClubHonour, ClubOption,
     ClubPodium, ClubProfile, ClubStaffRow,
 };
-pub use quick_squad::{QuickSquadField, QuickSquadPreview, QuickSquadRow};
+pub use quick_squad::{QuickSquadAction, QuickSquadField, QuickSquadPreview, QuickSquadRow};
 
 const CLUB_SIZE: usize = 581;
 const CLUB_NATION_OFFSET: usize = 83;
@@ -1688,6 +1688,13 @@ impl Session {
             }
         }
         self.stage_full_profile(id, abilities, names, birth_date, nationalities)?;
+        let previous = self.attribute_edits.get(&id);
+        self.quick_squad.detach(id, |field| match field {
+            QuickSquadField::Attribute(index) => {
+                previous.and_then(|fields| fields.get(&index)) != edits.get(&index)
+            }
+            _ => false,
+        });
         if edits.is_empty() {
             self.attribute_edits.remove(&id);
         } else {
@@ -3621,6 +3628,13 @@ impl Session {
             self.set_squad_edit(id, original_squad, state);
         }
         if let Some(edits) = suspensions {
+            let previous = self.suspension_edits.get(&id);
+            self.quick_squad.detach(id, |field| match field {
+                QuickSquadField::Suspension(record) => {
+                    previous.and_then(|fields| fields.get(&record)) != edits.get(&record)
+                }
+                _ => false,
+            });
             if edits.is_empty() {
                 self.suspension_edits.remove(&id);
             } else {
@@ -3715,6 +3729,12 @@ impl Session {
                 return Err(invalid("Digite um valor de 1 a 200.").at(field));
             }
         }
+        let previous = self.pending(player).unwrap_or(before);
+        self.quick_squad.detach(id, |field| match field {
+            QuickSquadField::Ca => previous.ca != after.ca,
+            QuickSquadField::Pa => previous.pa != after.pa,
+            _ => false,
+        });
         if before == after {
             self.edits.remove(&id);
         } else {

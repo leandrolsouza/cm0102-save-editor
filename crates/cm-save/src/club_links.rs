@@ -192,6 +192,13 @@ impl Session {
             .or_else(|| self.club_links.get(&id))
     }
 
+    pub fn detect_club_links(&mut self, save_path: &Path) -> Option<usize> {
+        save_path
+            .parent()?
+            .ancestors()
+            .find_map(|folder| self.load_club_links(folder).ok())
+    }
+
     pub fn load_club_links(&mut self, installation: &Path) -> Result<usize> {
         let data = installation.join("Data");
         let data = if data.is_dir() {

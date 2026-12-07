@@ -5,7 +5,7 @@ mod updates;
 use cm_save::{
     Abilities, AttributeCopyDraft, AttributeValue, ContractTerms, Error as SaveError, Identity,
     InjuryRecovery, InternationalRecord, LoanContract, NewLoanRequest, NewSuspension, Player,
-    PlayerOrder, PreferenceIds, PreferenceTarget, Preferences, ProfileEdit, QuickSquadField,
+    PlayerOrder, PreferenceIds, PreferenceTarget, Preferences, ProfileEdit, QuickSquadAction,
     ScheduledTransferRequest, Session, SquadState, Suspension, TransferConditions,
     TransferExchangeRequest, TransferKind, TransferRequest,
 };
@@ -979,9 +979,10 @@ impl PlayerProfile {
             pending_squad_state: pending_squad.map(Into::into),
             quick_squad_batches: save
                 .quick_squad_batches(player.id)
-                .map(|(id, field, club)| QuickSquadBatchItem {
+                .map(|(id, action, field, club)| QuickSquadBatchItem {
                     id,
-                    field: field.key(),
+                    action: action.key(),
+                    field: field.review_key(),
                     club: club.name.clone(),
                 })
                 .collect(),
@@ -1257,82 +1258,109 @@ fn search_save(
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum QuickSquadFieldInput {
-    Fitness,
-    Morale,
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum QuickSquadActionInput {
+    Fitness { minimum: i16 },
+    Morale { minimum: i16 },
+    Recover { match_fitness: bool },
+    Heal,
+    Suspensions,
+    Cash { credit: i32 },
+    Abilities { ca: Option<i16>, pa: Option<i16> },
+    Attributes { technical: bool, mental: bool, physical: bool, goalkeeping: bool },
 }
 
 #[derive(Serialize)]
-struct QuickSquadPreviewItem {
+struct QuickSquadPlanItem {
     id: u32,
-    rows: Vec<QuickSquadPreviewRowItem>,
+    has_changes: bool,
+    players: Vec<QuickSquadPlayerItem>,
     skipped: usize,
-    unchanged: usize,
     already_staged: usize,
 }
 
 #[derive(Serialize)]
-struct QuickSquadPreviewRowItem {
+struct QuickSquadPlayerItem {
+    id: i32,
     name: String,
-    before: i16,
-    after: i16,
 }
 
 #[derive(Serialize)]
 struct QuickSquadBatchItem {
     id: u32,
-    field: &'static str,
+    action: &'static str,
+    field: String,
     club: String,
 }
 
 #[tauri::command]
-fn preview_quick_squad(
+fn plan_quick_squad(
     club: i32,
     squad: Option<u8>,
-    field: QuickSquadFieldInput,
-    minimum: i16,
+    action: QuickSquadActionInput,
+    include_players: bool,
     editor: State<Editor>,
-) -> Result<QuickSquadPreviewItem, String> {
+) -> Result<QuickSquadPlanItem, String> {
     editor.use_session(|save| {
-        let field = match field {
-            QuickSquadFieldInput::Fitness => QuickSquadField::Fitness,
-            QuickSquadFieldInput::Morale => QuickSquadField::Morale,
+        use QuickSquadActionInput as Input;
+        let action = match action {
+            Input::Fitness { minimum } => QuickSquadAction::Fitness(minimum),
+            Input::Morale { minimum } => QuickSquadAction::Morale(minimum),
+            Input::Recover { match_fitness } => QuickSquadAction::Recover { match_fitness },
+            Input::Heal => QuickSquadAction::Heal,
+            Input::Suspensions => QuickSquadAction::ClearSuspensions,
+            Input::Cash { credit } => QuickSquadAction::Cash(credit),
+            Input::Abilities { ca, pa } => QuickSquadAction::Abilities { ca, pa },
+            Input::Attributes { technical, mental, physical, goalkeeping } =>
+                QuickSquadAction::Attributes { technical, mental, physical, goalkeeping },
         };
         let preview = save
-            .preview_quick_squad(club, squad, field, minimum)
+            .preview_quick_action(club, squad, action)
             .map_err(|error| error.to_string())?;
-        let rows = preview
-            .rows
-            .iter()
-            .map(|row| {
-                let player = save.player(row.player_id).map_err(|error| error.to_string())?;
-                Ok::<_, String>(QuickSquadPreviewRowItem {
-                    name: player.name.clone(),
-                    before: row.before,
-                    after: row.after,
-                })
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(QuickSquadPreviewItem {
+        let mut players = Vec::new();
+        if include_players {
+            let mut seen = std::collections::HashSet::new();
+            for row in &preview.rows {
+                if seen.insert(row.player_id) {
+                    let player = save.player(row.player_id).map_err(|error| error.to_string())?;
+                    players.push(QuickSquadPlayerItem {
+                        id: row.player_id,
+                        name: player.name.clone(),
+                    });
+                }
+            }
+        }
+        Ok(QuickSquadPlanItem {
             id: preview.id,
-            rows,
+            has_changes: !preview.rows.is_empty() || preview.balance.is_some(),
+            players,
             skipped: preview.skipped,
-            unchanged: preview.unchanged,
             already_staged: preview.already_staged,
         })
     })
 }
 
+#[derive(Serialize)]
+struct QuickSquadChanges {
+    players: Vec<PlayerProfile>,
+    clubs: Vec<ClubChangeItem>,
+}
+
 #[tauri::command]
-fn stage_quick_squad(id: u32, editor: State<Editor>) -> Result<Vec<PlayerProfile>, String> {
+fn stage_quick_squad(
+    id: u32,
+    players: Option<Vec<i32>>,
+    editor: State<Editor>,
+) -> Result<QuickSquadChanges, String> {
     editor.use_session(|save| {
-        save.stage_quick_squad(id)
+        save.stage_quick_selection(id, players.as_deref())
             .map_err(|error| error.to_string())?;
-        Ok(save
-            .changed_players()
-            .map(|player| PlayerProfile::from_player(save, player, false))
-            .collect())
+        Ok(QuickSquadChanges {
+            players: save.changed_players()
+                .map(|player| PlayerProfile::from_player(save, player, false))
+                .collect(),
+            clubs: save.club_changes().into_iter().map(ClubChangeItem).collect(),
+        })
     })
 }
 
@@ -1499,6 +1527,11 @@ fn club_profile(
             honour_add_year_max: profile.honour_add_year_max,
         })
     })
+}
+
+#[tauri::command]
+fn detect_club_links(save_path: PathBuf, editor: State<Editor>) -> Result<Option<usize>, String> {
+    editor.use_session(|save| Ok(save.detect_club_links(&save_path)))
 }
 
 #[tauri::command]
@@ -2342,7 +2375,7 @@ fn main() {
             updates::open_project_link,
             open_save,
             search_save,
-            preview_quick_squad,
+            plan_quick_squad,
             stage_quick_squad,
             undo_quick_squad,
             read_game_currency,
@@ -2352,6 +2385,7 @@ fn main() {
             club_profile,
             club_transfer_clauses,
             load_club_links,
+            detect_club_links,
             find_club_stadiums,
             find_club_cities,
             find_club_record_players,

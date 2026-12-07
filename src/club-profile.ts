@@ -86,6 +86,7 @@ export function mountClubProfile(
   stageSwap: { division: (other: number) => Promise<void>; state: (other: number) => Promise<void>; staff: (first: number, second: number) => Promise<void>; staffVacancy: (staff: number, job: number) => Promise<void>; staffClub: (staff: number, target: number) => Promise<void>; hireStaff: (staff: number, wage: number, end: string) => Promise<void>; manager: (other: number) => Promise<void>; chairman: (director: number) => Promise<void> },
   stageRivalReciprocal: (field: string, other: number, reciprocal: boolean) => Promise<void>,
   openGroups: Set<string>,
+  offerInstallationPicker: boolean,
 ) {
   const preparedChanges = () => changes().filter(({ id, ground_id }) =>
     ground_id === null ? id === profile.id : ground_id === profile.ground?.id || ground_id === profile.alternate_ground?.id);
@@ -293,13 +294,14 @@ export function mountClubProfile(
         const linked = profile.linked_team;
         return `<section id="club-panel-${key}" class="profile-section" data-club-panel="${key}" tabindex="-1" aria-labelledby="club-tab-${key}">
           ${summary.length && (key !== "squad" || !profile.staff.length) ? `<dl class="club-grid club-profile-summary">${summary.map(fieldMarkup).join("")}</dl>` : ""}
-          ${key === "identity" && profile.needs_club_name_catalog && !profile.linked_team_unresolved ? '<button class="button" type="button" data-action="load-club-links">' + copy("loadGameInstallation") + '</button>' : ""}
+          ${key === "identity" && offerInstallationPicker && profile.needs_club_name_catalog && !profile.linked_team_unresolved ? '<button class="button" type="button" data-action="load-club-links">' + copy("selectGameFolder") + '</button>' : ""}
           ${lastSeason.length ? `<div class="club-grid">${lastSeason.map(fieldMarkup).join("")}</div>` : ""}
           ${(key === "identity" || key === "squad") && (linked || profile.linked_team_unresolved) ? `<fieldset class="ground-capacity">
             <legend>${linked?.detail ? clubTerm(linked.detail) : copy("linkedTeam")}</legend>
             ${linked ? `<button class="button" type="button" data-action="linked-team-roster"
               data-team-id="${linked.id}" data-team-name="${escape(linked.label)}"><span data-i18n="openLinkedRoster"></span> ${escape(linked.label)}</button>`
-              : '<p class="muted">' + copy("theSaveIndicatesALinkSelectThe") + '</p><button class="button" type="button" data-action="load-club-links">' + copy("loadLinksFromGameInstallation") + '</button>'}
+              : `<p class="muted">${copy(offerInstallationPicker ? "theSaveIndicatesALinkSelectThe" : "linkedTeamMissingFromInstallation")}</p>
+                ${offerInstallationPicker ? `<button class="button" type="button" data-action="load-club-links">${copy("selectGameFolder")}</button>` : ""}`}
           </fieldset>` : ""}
           ${key === "history" ? '<div id="club-honours"></div>' : ""}
           ${key === "history" && (profile.division_swap_options.length || profile.state_swap_options.length)

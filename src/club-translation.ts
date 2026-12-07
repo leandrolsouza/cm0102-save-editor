@@ -82,7 +82,7 @@ const english: Readonly<Record<string, string>> = {
   "Estádio próximo": "Nearby stadium",
   "O CM 3.9.68 usa este nome completo em referências internas.": "CM 3.9.68 uses this full name in internal references.",
   "O Restructures usa este nome completo no catálogo da instalação.": "Restructures uses this full name in its installation catalogue.",
-  "Carregue a instalação para verificar quais nomes o Restructures usa internamente.": "Load the game installation to check which names Restructures uses internally.",
+  "Selecione a pasta do jogo para verificar se este nome completo pode ser editado.": "Select the game folder to check whether this full name can be edited.",
   "Nome completo": "Full name",
   "Nome curto": "Short name",
   "Apelido": "Nickname",

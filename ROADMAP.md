@@ -1,6 +1,6 @@
-# Roadmap through v6.0.0
+# Roadmap through v7.0.0
 
-Version **1.0.0** introduced current ability (CA) and potential ability (PA) editing and save export. **2.0.0** extends editing across most of the player profile. **3.0.0** extends it to most of the club profile. **4.0.0** adds competitions and career rules. **5.0.0** adds batch editing, save comparison, presets and change history. **6.0.0** adds lineup suggestions and club management tools.
+Version **1.0.0** introduced current ability (CA) and potential ability (PA) editing and save export. **2.0.0** extends editing across most of the player profile. **3.0.0** extends it to most of the club profile. **4.0.0** adds dedicated staff editing. **5.0.0** adds competitions and career rules. **6.0.0** adds batch editing, save comparison, presets and change history. **7.0.0** adds lineup suggestions and club management tools.
 
 ## Public Windows x64 distribution
 
@@ -32,8 +32,9 @@ Version 2.0 edits existing player records. Creating and deleting players is defe
 | --- | --- |
 | Profile sections, compact attribute tables and navigation between players in a squad or search result. Stage edits on the profile and review them grouped by player. | At 1024 × 768, verify that technical attributes use two columns and edit CA, two attributes and the wage. In a narrow window, check that tables stack in tab order. Switch sections with edits in progress, correct an invalid value with focus on the field, move to the next player by keyboard and review both together. Return from the profile and check that the filter, page and selected player were preserved. |
 | One primary action on the home screen and up to five recent saves with distinguishable folder names. | At 1024 × 768 in Tauri, open two saves with the same name from different folders and restart the editor. Use the keyboard to distinguish their paths and reopen each one. Check the list order, visible focus and guidance for a missing file. Remove and undo an entry using the keyboard, then remove it again and verify after restart that the file is still available through the picker. |
-| Open each save on its overview, with player and club search and shortcuts to the club profile, squad, finances and review. Preview and stage minimum physical condition and morale for the first team, reserves or the entire squad. | Open a save in Tauri and check the filename, career date and club selection, including a save without an identified managed club. Open a player through keyboard search and return home. Preview both edits, check that values at or above the minimum stay unchanged and that changing the inputs clears the preview. Stage both fields, undo one batch and export the other. Reread the copy and verify that the original and unrelated fields were preserved. |
+| Open each save on Home with profile, squad, finance and quick edit shortcuts for the identified human-managed club. Provide global player and club search in the save header and show the pending count in the Review navigation. Stage minimum physical condition and morale for the first team, reserves or the entire squad and open Review. | Open a save in Tauri and check the filename, career date and managed club. Check that club shortcuts and quick edits require exactly one identified human-managed club. Open a player through keyboard search and use the header search from a profile and in a narrow window. Stage both fields, verify in Review that values at or above the minimum stay unchanged, undo one batch and export the other. Reread the copy and verify that the original and unrelated fields were preserved. |
 | Group language, display currency and the game folder under **Settings**. Show the number of staged review rows in the sidebar, mark drafts on profiles and explain that export creates a separate file. | At 1024 × 768 in Tauri, open a save and change the settings with a draft. Stage one club field and one player field, verify the sidebar count, switch languages from Review and check that both rows remain. Undo one field and export the other. Confirm the count clears after export and the source file hash is unchanged. |
+| Load the club-name catalogue and B-team links from the configured game folder or detect a compatible installation in the save's folder hierarchy. Offer manual selection when loading fails and remember a validated choice in **Settings**. | Open a Restructures save under its installation with the folder unset and verify that the first relevant profile resolves the catalogue without showing a picker. Open a copy outside the installation, check that an invalid selection leaves Settings unchanged, then select the matching installation and reopen the copy to verify the saved preference. Repeat with an incompatible configured folder to verify manual recovery. |
 | Use day/month/year consistently for dates of birth and preserve navigation context between profiles and Review. | At 1024 × 768 in Tauri, compare an ambiguous date in the field, saved value and Review in both languages. Reject an impossible date and a date after the career date. Scroll in a club section and open another section at the top. Open an edited club field and the birth date from Review and verify that returning restores focus to each source row. |
 | Keep the header and edit actions visible while club and player profile fields scroll. | At 1024 × 768 in Tauri with a save open, scroll a long section of each profile to the end. Check that the actions stay in place, then stage an edit, visit Review and reopen the edited field. |
 | Standardise profile actions and edit indicators. Add a country filter to Clubs and a club filter and CA/PA ordering to Players. | At 1024 × 768 in Tauri, combine name search with each filter, clear the filters and verify that the result starts on page one. Check CA and PA order across page boundaries, including a staged ability. Stage a field on each profile and check the action order, saved value and section count. |
@@ -109,10 +110,27 @@ The stadium review also found that some division swaps retained the previous hom
 | Debt due dates | Identify a stored due date and verify the processed payment in a re-save. |
 | Recurring sponsorship | Identify stored terms and verify a recurring payment over its recorded period. |
 | Youth squad format | Determine whether either supported game stores a separate internal youth squad. If confirmed, define a separate editing milestone. |
-| Additional staff operations | Map and validate one new operation at a time. |
 | Additional competitions and club records | Add one division swap, competition format or record category at a time and validate the affected saves. |
 
-## v4.0.0 — Competitions and career rules
+## v3.1.0 — Quick edits
+
+| Deliverable | Acceptance criteria |
+| --- | --- |
+| Keep every quick edit visible and stage squad recovery, injury and suspension removal, balance credits, CA and PA minimums, and maximum ratings for selected attribute groups directly into Review. Offer an optional player picker for ability and attribute edits. | Use each shortcut and check that staging opens Review. Check the optional match-fitness change and finance bounds. Select players for ability and attribute edits, then verify that excluded players and unrelated fields keep their values. Undo a row and a batch, export a copy and reread it. |
+
+## v4.0.0 — Staff editing
+
+Add a **Staff** directory and individual profiles for managers, assistant managers, coaches, scouts and physiotherapists. Build on the role changes, contract edits, moves and hires already available from club profiles. [Existing staff coverage (Portuguese)](docs/release-validation.md#elenco-e-comissão)
+
+| Milestone | Deliverable | Acceptance criteria |
+| --- | --- | --- |
+| **Alpha — Directory and profiles** | Search staff by name and filter by role, club and employment status. Open profiles from search or from the club's staff list. Show the current club, role and active contract when confirmed, and use the existing wage and expiry edits from the profile. | Find employed and unattached staff, distinguish people with the same name and restore search filters on return. Stage a wage and expiry change, review and undo either field, and re-save the remaining change in CM. |
+| **Beta — Attributes and staff profile** | Edit confirmed coaching, scouting and medical attributes, reputation and role preferences. Show saved and proposed values and identify fields with uncertain mappings. | Compare displayed ratings and bounds with CM for the supported roles. Re-save edits and verify the values, the person's contract and any player fields on a dual-role record. |
+| **Release — Staff appointments and departures** | Bring supported hires, club moves and role changes into the staff profile. Add releases and appointments to vacant manager positions where the saved links and contract handling have been validated. Review the changes to each affected club, staff slot and contract together. | In CM, advance and re-save a hire, transfer, role change, release and manager appointment wherever advertised. Check the person, contract and affected staff lists, including linked teams where supported. Verify that an invalid or ambiguous vacancy prevents staging and that undo preserves unrelated edits. |
+
+Record coverage by operation, role and game version. Start with the original CM 3.9.68 and Restructures 26/27 V1.1. Verify exported copies through the Windows app and confirm persistence after advancing and re-saving in CM.
+
+## v5.0.0 — Competitions and career rules
 
 The **Competitions** screen will edit existing leagues and cups directly and allow review of affected clubs, phases and matches.
 
@@ -122,9 +140,9 @@ The **Competitions** screen will edit existing leagues and cups directly and all
 | **Beta — Fixtures and standings** | Reschedule future matches and add or remove points deductions, with a review of the impact on the table. | Verify that CM plays the match on the new date, updates the table with the deduction and preserves played results. Check fixture clashes for both clubs. |
 | **Release — Season rules** | Edit ranking criteria, qualifying places, promotion and relegation rules where the save fields have been confirmed. Show expected effects before export. | Open the copy in CM, play a round and complete the season. Check that the next season has the expected entrants, places and fixtures. Re-save in CM and verify the records. |
 
-The compatibility matrix will identify which rules live in the save and which depend on the executable. Tests must include at least one league and one cup in the original 3.9.68, plus competitions advertised as supported in patches. Compressed save support can ship independently of v4.0.
+The compatibility matrix will identify which rules live in the save and which depend on the executable. Tests must include at least one league and one cup in the original 3.9.68, plus competitions advertised as supported in patches. Compressed save support can ship independently of v5.0.
 
-## v5.0.0 — Batch editing and save comparison
+## v6.0.0 — Batch editing and save comparison
 
 | Milestone | Deliverable | Acceptance criteria |
 | --- | --- | --- |
@@ -134,7 +152,7 @@ The compatibility matrix will identify which rules live in the save and which de
 
 For release testing, apply batches to players and clubs, undo some changes and export a copy. Compare exported fields with the final review, verify the original hash and load the copy in CM. Advance the career, re-save in CM and confirm that the approved edits persisted. Compressed save support remains a separate deliverable.
 
-## v6.0.0 — Squad and club management assistant
+## v7.0.0 — Squad and club management assistant
 
 The assistant uses the human-controlled club's active tactic to suggest decisions for the next match and support squad planning.
 
@@ -146,7 +164,7 @@ The assistant uses the human-controlled club's active tactic to suggest decision
 
 If the active tactic is unavailable, users can choose a formation for analysis. Missing data, such as eligibility or availability, is shown as unknown. Writing lineups to a save is deferred until starter and bench changes have been validated and the export opens in CM.
 
-## Acceptance criteria for v2.0 through v6.0
+## Acceptance criteria for v2.0 through v7.0
 
 - Before enabling a field, document its block, position, representation, bounds and references. Start with the original CM 3.9.68 and record coverage for each tested patch, including the Cruzeiro sample.
 - Validate fields and links in the Rust core. Keep the review and **Export copy** flow in Tauri, open the source in read-only mode and prevent overwriting existing files.

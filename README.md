@@ -1,15 +1,15 @@
 # CM 01/02 Save Editor
 
-A Windows x64 save editor for Championship Manager 01/02. Edit player and club profiles, preview changes to a whole squad, and export a separate copy of your career.
+A Windows x64 save editor for Championship Manager 01/02. Edit player and club profiles, apply quick edits to a squad, and export a separate copy of your career.
 
 **[Download the latest Windows x64 installer](https://github.com/leandrolsouza/cm0102-save-editor/releases/latest)** · [Release notes](CHANGELOG.md) · [Save compatibility](docs/compatibility.md)
 
-![Save overview showing the Arsenal career date, player and club search, and editing shortcuts](docs/screenshots/save-overview.jpg)
+![Home showing the Cruzeiro club shortcuts and eight quick edits, with player and club search in the header](docs/screenshots/save-overview.png)
 
 ## Getting started
 
 1. Install the editor on Windows 10 or 11 x64 and open an uncompressed `.sav` file.
-2. From **Home**, search for a player or club, or use **My club**, **Squad** or **Finances** for the selected club.
+2. Search for a player or club in the header, or use **My club**, **Squad** or **Finances** on **Home** for your managed club.
 3. Stage edits and open **Review changes** to check the saved and proposed values or undo an edit. Select **Export copy** to write a new save. The original stays read-only.
 
 Use **Settings** to change the display currency, game folder or language. The editor supports British English and Brazilian Portuguese and keeps your draft when you switch languages. Use **About** to check the installed version and download signed updates.
@@ -18,9 +18,7 @@ Use **Settings** to change the display currency, game folder or language. The ed
 
 ### Quick squad edits
 
-Set a minimum for physical condition or morale for the first team, reserves or entire squad. The preview shows each affected player's current and proposed values before you stage the batch.
-
-![Arsenal squad preview listing current physical condition and the proposed minimum of 95%](docs/screenshots/quick-squad-preview.jpg)
+Use **Quick edits** on Home to restore condition or morale, recover the squad, heal injuries, clear suspensions, add club funds, raise CA and PA, or maximise attribute groups. Ability and attribute edits have an optional player picker. **Stage changes** opens **Review changes**, where you can check each affected record and undo edits before exporting.
 
 ### Club finances
 
@@ -32,7 +30,7 @@ The club profile includes identity, stadium and facilities, finances and board, 
 
 - [Save compatibility](docs/compatibility.md) covers supported game versions, editing limitations and preview status.
 - [Release notes](CHANGELOG.md) list the changes in each version.
-- [Roadmap through v6.0.0](ROADMAP.md) covers players, clubs, competitions, batch editing and the club management assistant.
+- [Roadmap through v7.0.0](ROADMAP.md) covers players, clubs, staff, competitions, batch editing and the club management assistant.
 - [Windows distribution](docs/distribution.md) covers updater signing and GitHub Releases.
 
 ## Development

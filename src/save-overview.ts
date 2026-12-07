@@ -1,155 +1,155 @@
 import { invoke } from "@tauri-apps/api/core";
+import { attributeGroupLabel } from "./attribute-labels";
 import { editorError } from "./editor-errors";
+import { icon } from "./icons";
 import { locale, t } from "./i18n";
-import { mountSearchCombo, searchCombo } from "./search-combo";
+import { resolveCopy } from "./profile-copy";
 
 export type OverviewClub = { id: number; name: string };
-export type OverviewSearchResult = OverviewClub & { kind: "club" | "player"; club: string | null };
-export type QuickSquadField = "fitness" | "morale";
-export type QuickSquadBatch = { id: number; field: QuickSquadField; club: string };
+const quickActions = {
+  fitness: "quickFitness", morale: "quickMorale", recover: "quickRecover", heal: "quickHeal",
+  suspensions: "quickSuspensions", cash: "quickCash", abilities: "quickAbilities", attributes: "quickAttributes",
+} as const;
+type QuickAction = keyof typeof quickActions;
+export type QuickSquadBatch = { id: number; action: QuickAction; field: string; club: string };
 
-type Preview = {
+type QuickPlan = {
   id: number;
-  rows: { name: string; before: number; after: number }[];
+  has_changes: boolean;
+  players: { id: number; name: string }[];
   skipped: number;
-  unchanged: number;
   already_staged: number;
 };
-type Page<T> = { items: T[]; total: number };
 
 export type OverviewState = {
   club: OverviewClub | undefined;
   squad: number | null;
-  field: QuickSquadField;
+  field: QuickAction;
   minimum: string;
-  preview?: Preview;
+  ca?: string;
+  pa?: string;
+  cash?: string;
+  matchFitness?: boolean;
+  groups?: Set<string>;
 };
 
-export const quickSquadLabel = (field: QuickSquadField) => t(field === "fitness" ? "quickFitness" : "quickMorale");
+export const quickSquadLabel = (action: QuickAction) => t(quickActions[action]);
+
+const attributeGroups = { technical: "Técnicos", mental: "Mentais", physical: "Físicos", goalkeeping: "Goleiro" } as const;
+const defaultGroups = new Set(["technical", "mental", "physical"]);
+
+function pounds(value: number, compact = false): string {
+  return new Intl.NumberFormat(locale, {
+    style: "currency", currency: "GBP", maximumFractionDigits: 0, notation: compact ? "compact" : "standard",
+  }).format(value);
+}
+
+function quickInputs(state: OverviewState, escape: OverviewOptions["escape"]): string {
+  switch (state.field) {
+    case "fitness":
+    case "morale":
+      return `<div><label for="overview-minimum">${t(state.field === "fitness" ? "quickFitnessMinimum" : "quickMoraleMinimum")}</label>
+        <input id="overview-minimum" name="minimum" type="number" required value="${escape(state.minimum)}"
+          ${state.field === "fitness" ? 'min="0" max="100" step="0.01"' : 'min="1" max="20" step="1"'}></div>`;
+    case "recover":
+      return `<div><p class="muted overview-quick-hint">${t("quickRecoveryTargets")}</p>
+        <label class="quick-check"><input name="match-fitness" type="checkbox"${state.matchFitness ? " checked" : ""}> ${t("quickIncludeMatchFitness")}</label></div>`;
+    case "abilities":
+      return `<div><label for="quick-ca">${t("quickMinimumCa")}</label>
+          <input id="quick-ca" name="ca" type="number" min="1" max="200" value="${escape(state.ca ?? "200")}" aria-describedby="quick-ability-hint"></div>
+        <div><label for="quick-pa">${t("quickMinimumPa")}</label>
+          <input id="quick-pa" name="pa" type="number" min="1" max="200" value="${escape(state.pa ?? "200")}" aria-describedby="quick-ability-hint"></div>`;
+    case "attributes":
+      return `<fieldset class="overview-attribute-groups"><legend>${t("quickAttributeGroups")}</legend>
+        ${Object.entries(attributeGroups).map(([key, label]) => `<label class="quick-check">
+          <input name="attribute-group" type="checkbox" value="${key}"${(state.groups ?? defaultGroups).has(key) ? " checked" : ""}>
+          ${escape(resolveCopy(attributeGroupLabel(label)))}</label>`).join("")}
+        </fieldset>`;
+    case "cash":
+      return `<div><label for="quick-cash">${t("quickCashAmount")}</label>
+        <input id="quick-cash" name="credit" type="number" required min="1" max="2000000000" step="1" value="${escape(state.cash ?? "10000000")}" aria-describedby="quick-cash-hint"></div>
+        <div class="overview-actions">${[10_000_000, 50_000_000].map((amount) => `<button type="button" class="button" data-quick-cash="${amount}">+${escape(pounds(amount, true))}</button>`).join("")}</div>`;
+    default: return "";
+  }
+}
 
 type OverviewOptions = {
-  name: string;
-  date: string | null;
   managedClubs: OverviewClub[];
-  reviewStatus: string;
-  hasChanges: boolean;
   escape: (text: string) => string;
-  openResult: (item: OverviewSearchResult) => void;
   openClub: (club: OverviewClub, section: "identity" | "finance") => void;
   openRoster: (club: OverviewClub) => void;
-  openReview: () => void;
   run: (action: () => Promise<void>) => void;
-  canInteract: () => boolean;
-  prepare: (id: number) => Promise<void>;
+  prepare: (id: number, players: number[] | null) => Promise<void>;
 };
 
 export function renderOverview(root: HTMLElement, state: OverviewState, options: OverviewOptions): void {
-  const { name, date, managedClubs, escape } = options;
+  const { managedClubs, escape } = options;
   const club = state.club;
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
-  const formatValue = (value: number) => state.field === "fitness"
-    ? new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 }).format(value / 10000)
-    : number.format(value);
+  const selectable = state.field === "abilities" || state.field === "attributes";
   root.innerHTML = `
     <section class="save-overview" aria-labelledby="overview-heading">
-      <header>
-        <h1 id="overview-heading">${t("saveOverview")}</h1>
-        <div class="overview-save"><strong>${escape(name)}</strong>
-          ${date ? `<span class="muted">${escape(t("overviewDate", { date }))}</span>` : ""}</div>
-      </header>
-      <div class="overview-search">
-        <label for="overview-search">${t("searchSave")}</label>
-        ${searchCombo("overview-search", { placeholder: t("searchName") })}
-      </div>
-      <div class="overview-shortcuts">
-        <section class="panel overview-club" aria-labelledby="overview-club-heading">
-          <h2 id="overview-club-heading">${t("club")}</h2>
-          ${managedClubs.length > 1 ? `<label for="overview-managed">${t("managedClubs")}</label>
-            <select id="overview-managed">
-              <option value="">${t("quickClubSearch")}</option>
-              ${managedClubs.map(({ id, name }) => `<option value="${id}"${club?.id === id ? " selected" : ""}>${escape(name)}</option>`).join("")}
-            </select>` : ""}
-          <label for="overview-club-search">${t("quickClubSearch")}</label>
-          ${searchCombo("overview-club-search", { value: club?.name, placeholder: t("searchName") })}
-          ${club ? `<div class="overview-actions">
-            <button id="overview-open-club" class="button" type="button">${t(managedClubs.some(({ id }) => id === club.id) ? "myClub" : "clubProfile")}</button>
-            <button id="overview-roster" class="button" type="button">${t("roster")}</button>
-            <button id="overview-finance" class="button" type="button">${t("clubFinanceShortcut")}</button>
-          </div>` : ""}
-        </section>
-        <section class="panel overview-review" aria-labelledby="overview-review-heading">
-          <h2 id="overview-review-heading">${t("pendingChanges")}</h2>
-          <p class="${options.hasChanges ? "pending" : "muted"}">${escape(options.reviewStatus)}</p>
-          <button id="overview-review" class="button" type="button">${t("review")}</button>
-        </section>
-      </div>
+      <h1 id="overview-heading" class="sr-only">${t("overviewNav")}</h1>
+      <section class="panel overview-club" aria-labelledby="overview-club-heading">
+        <h2 id="overview-club-heading">${club ? escape(club.name) : t("club")}</h2>
+        ${club ? `
+          <div class="overview-actions">
+            <button id="overview-open-club" class="button" type="button">${icon("club")}${t("myClub")}</button>
+            <button id="overview-roster" class="button" type="button">${icon("roster")}${t("roster")}</button>
+            <button id="overview-finance" class="button" type="button">${icon("finance")}${t("clubFinanceShortcut")}</button>
+          </div>` : managedClubs.length ? `<ul class="overview-managed-clubs">${managedClubs.map(({ name }) => `<li>${escape(name)}</li>`).join("")}</ul>`
+            : `<p class="muted">${t("managedClubUnavailable")}</p>`}
+      </section>
       <section class="panel overview-quick" aria-labelledby="overview-quick-heading">
         <h2 id="overview-quick-heading">${t("quickSquad")}</h2>
-        ${club ? `<p class="muted overview-quick-club">${escape(club.name)}</p>` : ""}
         ${club ? `
           <form id="overview-quick-form">
             <fieldset class="overview-quick-fields">
               <legend class="sr-only">${t("quickSquad")}</legend>
               <div class="overview-operations">
-                ${(["fitness", "morale"] as const).map((field) => `<button type="button" class="button" data-quick-field="${field}" aria-pressed="${state.field === field}">${quickSquadLabel(field)}</button>`).join("")}
+                ${(Object.keys(quickActions) as QuickAction[]).map((field) => `<button type="button" class="button" data-quick-field="${field}" aria-pressed="${state.field === field}">${icon(field)}${quickSquadLabel(field)}</button>`).join("")}
               </div>
               <div class="overview-quick-inputs">
-                <div><label for="overview-squad">${t("team")}</label>
+                ${state.field !== "cash" ? `<div><label for="overview-squad">${t("team")}</label>
                   <select id="overview-squad">
                     <option value=""${state.squad === null ? " selected" : ""}>${t("all")}</option>
                     <option value="1"${state.squad === 1 ? " selected" : ""}>${t("firstTeam")}</option>
                     <option value="2"${state.squad === 2 ? " selected" : ""}>${t("reserves")}</option>
                   </select>
-                </div>
-                <div><label for="overview-minimum">${t(state.field === "fitness" ? "quickFitnessMinimum" : "quickMoraleMinimum")}</label>
-                  <input id="overview-minimum" type="number" required value="${escape(state.minimum)}"
-                    ${state.field === "fitness" ? 'min="0" max="100" step="0.01"' : 'min="1" max="20" step="1"'}>
-                </div>
-                <button class="button primary" type="submit">${t("quickPreview")}</button>
+                </div>` : ""}
+                ${quickInputs(state, escape)}
+                ${selectable ? `<button class="button" id="quick-choose-players" type="button" aria-haspopup="dialog" aria-describedby="quick-selection-status">${icon("roster")}${t("quickChoosePlayers")}</button>` : ""}
+                <button class="button primary" type="submit">${icon("check")}${t("stageChanges")}</button>
               </div>
+              ${selectable ? '<p class="muted overview-quick-hint" id="quick-selection-status" role="status" hidden></p>' : ""}
+              ${state.field === "abilities" ? `<p class="muted overview-quick-hint" id="quick-ability-hint">${t("quickAbilityHelp")}</p>` : ""}
+              ${state.field === "cash" ? `<p class="muted overview-quick-hint" id="quick-cash-hint">${t("quickCashHelp")}</p>` : ""}
             </fieldset>
           </form>
           <p id="overview-quick-error" role="alert" class="overview-quick-error" hidden></p>
-          <div id="overview-preview"></div>
-        ` : `<p class="muted">${t("quickChooseClub")}</p>`}
+          ${selectable ? `<dialog id="quick-player-dialog" class="quick-player-dialog" aria-labelledby="quick-player-heading">
+            <h2 id="quick-player-heading">${t("quickChoosePlayers")}</h2>
+            <label for="quick-player-search">${t("quickFindPlayer")}</label>
+            <input id="quick-player-search" type="search" autofocus>
+            <div class="overview-actions">
+              <button class="button" type="button" id="quick-select-all">${t("quickSelectAll")}</button>
+              <button class="button" type="button" id="quick-select-none">${t("quickSelectNone")}</button>
+            </div>
+            <fieldset class="quick-player-list">
+              <legend class="sr-only">${t("players")}</legend>
+              <div id="quick-player-options"></div>
+              <p id="quick-player-empty" class="muted" hidden>${t("quickNoPlayerMatches")}</p>
+            </fieldset>
+            <p id="quick-player-count" role="status"></p>
+            <form method="dialog" class="actions">
+              <button class="button" value="cancel" type="submit">${t("cancel")}</button>
+              <button class="button primary" value="apply" type="submit" id="quick-confirm-players">${t("quickConfirmPlayers")}</button>
+            </form>
+          </dialog>` : ""}
+        ` : `<p class="muted">${t("quickRequiresManagedClub")}</p>`}
       </section>
     </section>`;
 
-  const globalSearch = root.querySelector<HTMLInputElement>("#overview-search")!;
-  mountSearchCombo(globalSearch, {
-    pageSize: 16,
-    selectFirstOnEnter: true,
-    async load(query, start) {
-      const page = await invoke<Page<OverviewSearchResult>>("search_save", { query, start });
-      return { total: page.total, items: page.items.map((item) => ({
-        value: item,
-        label: item.name,
-        detail: item.kind === "club" ? t("club") : item.club ?? t("players"),
-      })) };
-    },
-    onSelect: options.openResult,
-  });
-
-  function changeClub(club: OverviewClub | undefined, focus: string): void {
-    if (!options.canInteract()) return;
-    state.club = club;
-    state.preview = undefined;
-    renderOverview(root, state, options);
-    root.querySelector<HTMLElement>(focus)?.focus();
-  }
-
-  mountSearchCombo(root.querySelector<HTMLInputElement>("#overview-club-search")!, {
-    pageSize: 50,
-    async load(query, start) {
-      const page = await invoke<Page<OverviewClub>>("find_clubs", { query, start });
-      return { total: page.total, items: page.items.map((item) => ({ value: item, label: item.name })) };
-    },
-    onSelect: (item) => changeClub(item, "#overview-club-search"),
-  });
-  const managed = root.querySelector<HTMLSelectElement>("#overview-managed");
-  managed?.addEventListener("change", () => changeClub(managedClubs.find(({ id }) => String(id) === managed.value),
-    managed.value ? "#overview-managed" : "#overview-club-search"));
-  root.querySelector("#overview-review")!.addEventListener("click", options.openReview);
   if (!club) return;
   root.querySelector("#overview-open-club")!.addEventListener("click", () => options.openClub(club, "identity"));
   root.querySelector("#overview-roster")!.addEventListener("click", () => options.openRoster(club));
@@ -157,110 +157,165 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
 
   const form = root.querySelector<HTMLFormElement>("#overview-quick-form")!;
   const fields = form.querySelector<HTMLFieldSetElement>("fieldset")!;
-  const squad = form.querySelector<HTMLSelectElement>("#overview-squad")!;
-  const minimum = form.querySelector<HTMLInputElement>("#overview-minimum")!;
+  const squad = form.querySelector<HTMLSelectElement>("#overview-squad");
   const error = root.querySelector<HTMLElement>("#overview-quick-error")!;
-  const previewRoot = root.querySelector<HTMLElement>("#overview-preview")!;
-  const showError = (reason: unknown) => {
-    error.textContent = editorError(reason);
-    error.hidden = false;
-  };
+  const choosePlayers = form.querySelector<HTMLButtonElement>("#quick-choose-players");
+  const selectionStatus = form.querySelector<HTMLElement>("#quick-selection-status");
+  let selected: number[] | null = null;
+  let chosenPlan: QuickPlan | undefined;
 
-  function renderPreview(focus = false): void {
-    const preview = state.preview;
-    if (!preview) {
-      previewRoot.replaceChildren();
-      return;
-    }
-    previewRoot.innerHTML = `
-      <h3 id="overview-preview-heading" tabindex="-1">${t("quickPreviewHeading")}</h3>
-      <p><strong>${escape(club!.name)}</strong> · ${squad.selectedOptions[0].text} · ${t("quickChangedCount", { count: number.format(preview.rows.length) })}</p>
-      <p class="muted overview-preview-status">
-        ${preview.unchanged ? `<span>${t("quickUnchangedCount", { count: number.format(preview.unchanged) })}</span>` : ""}
-        ${preview.skipped ? `<span>${t("quickSkippedCount", { count: number.format(preview.skipped) })}</span>` : ""}
-        ${preview.already_staged ? `<span>${t("quickAlreadyStagedCount", { count: number.format(preview.already_staged) })}</span>` : ""}
-      </p>
-      ${preview.rows.length ? `
-        <div class="table-frame overview-preview-table" role="region" aria-labelledby="overview-preview-heading" tabindex="0">
-          <table>
-            <thead><tr><th scope="col">${t("players")}</th><th scope="col">${t("quickCurrentValue")}</th><th scope="col">${t("newValue")}</th></tr></thead>
-            <tbody>${preview.rows.map(({ name, before, after }) => `<tr>
-              <th scope="row">${escape(name)}</th>
-              <td>${formatValue(before)}</td>
-              <td class="pending">${formatValue(after)}</td>
-            </tr>`).join("")}</tbody>
-          </table>
-        </div>
-        <button id="overview-prepare" class="button primary" type="button">${t("stageChanges")}</button>` : ""}
-    `;
-    const prepare = previewRoot.querySelector<HTMLButtonElement>("#overview-prepare");
-    prepare?.addEventListener("click", () => options.run(async () => {
-      fields.disabled = true;
-      prepare.disabled = true;
-      error.hidden = true;
-      try {
-        await options.prepare(preview.id);
-      } catch (reason) {
-        state.preview = undefined;
-        renderPreview();
-        showError(reason);
-      } finally {
-        fields.disabled = false;
-        prepare.disabled = false;
-      }
-    }));
-    if (focus) {
-      previewRoot.querySelector<HTMLElement>("#overview-preview-heading")?.focus({ preventScroll: true });
-      previewRoot.scrollIntoView({ block: "end" });
-    }
+  function report(message: string, failed = false): void {
+    error.textContent = message;
+    error.classList.toggle("error", failed);
+    error.hidden = false;
   }
 
-  function invalidatePreview(): void {
-    state.preview = undefined;
-    error.hidden = true;
-    renderPreview();
+  function runQuick(action: () => Promise<void>): void {
+    options.run(async () => {
+      fields.disabled = true;
+      error.hidden = true;
+      try {
+        await action();
+      } catch (reason) {
+        chosenPlan = undefined;
+        report(editorError(reason), true);
+      } finally {
+        fields.disabled = false;
+      }
+    });
+  }
+
+  async function planQuick(includePlayers: boolean): Promise<QuickPlan | undefined> {
+    const kind = state.field;
+    const groups = state.groups ?? defaultGroups;
+    const action = {
+      kind,
+      minimum: Math.round(Number(state.minimum) * (kind === "fitness" ? 100 : 1)),
+      match_fitness: state.matchFitness ?? false,
+      ca: state.ca === "" ? null : Number(state.ca ?? 200),
+      pa: state.pa === "" ? null : Number(state.pa ?? 200),
+      credit: Number(state.cash ?? 10_000_000),
+      ...Object.fromEntries(Object.keys(attributeGroups).map((group) => [group, groups.has(group)])),
+    };
+    const plan = await invoke<QuickPlan>("plan_quick_squad", {
+      club: club!.id, squad: kind === "cash" ? null : state.squad, action, includePlayers,
+    });
+    if (plan.has_changes) return plan;
+    report([
+      t("quickNoChanges"),
+      plan.skipped ? t("quickFieldUnavailable", { count: number.format(plan.skipped) }) : "",
+      plan.already_staged ? t("quickAlreadyStagedCount", { count: number.format(plan.already_staged) }) : "",
+    ].filter(Boolean).join(" "));
+  }
+
+  if (choosePlayers && selectionStatus) {
+    const dialog = root.querySelector<HTMLDialogElement>("#quick-player-dialog")!;
+    const search = dialog.querySelector<HTMLInputElement>("#quick-player-search")!;
+    const list = dialog.querySelector<HTMLElement>("#quick-player-options")!;
+    const empty = dialog.querySelector<HTMLElement>("#quick-player-empty")!;
+    const count = dialog.querySelector<HTMLElement>("#quick-player-count")!;
+    const apply = dialog.querySelector<HTMLButtonElement>("#quick-confirm-players")!;
+    const selectAll = dialog.querySelector<HTMLButtonElement>("#quick-select-all")!;
+    const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase(locale);
+    let players: { id: number; name: string; label: HTMLLabelElement; input: HTMLInputElement }[] = [];
+    let pickerPlan: QuickPlan | undefined;
+
+    function refreshCount(): void {
+      const total = players.filter(({ input }) => input.checked).length;
+      count.textContent = t("quickSelectedCount", { count: number.format(total), total: number.format(players.length) });
+      apply.disabled = total === 0;
+    }
+    function filterPlayers(): void {
+      const query = fold(search.value.trim());
+      for (const player of players) player.label.hidden = !player.name.includes(query);
+      empty.hidden = players.some(({ label }) => !label.hidden);
+      selectAll.disabled = !empty.hidden;
+      selectAll.textContent = t(query ? "quickSelectMatches" : "quickSelectAll");
+    }
+    search.addEventListener("input", filterPlayers);
+    list.addEventListener("change", refreshCount);
+    selectAll.addEventListener("click", () => {
+      for (const { label, input } of players) input.checked = !label.hidden;
+      refreshCount();
+    });
+    dialog.querySelector("#quick-select-none")!.addEventListener("click", () => {
+      for (const { input } of players) input.checked = false;
+      refreshCount();
+    });
+    dialog.addEventListener("close", () => {
+      if (dialog.returnValue !== "apply") return;
+      const ids = players.filter(({ input }) => input.checked).map(({ id }) => id);
+      selected = ids.length === players.length ? null : ids;
+      chosenPlan = pickerPlan;
+      selectionStatus.hidden = selected === null;
+      selectionStatus.textContent = count.textContent;
+    });
+    choosePlayers.addEventListener("click", () => {
+      if (!form.reportValidity()) return;
+      runQuick(async () => {
+        const plan = chosenPlan ?? await planQuick(true);
+        if (!plan || !form.isConnected) return;
+        pickerPlan = plan;
+        list.innerHTML = plan.players.map(({ id, name }) => `<label class="quick-check">
+          <input type="checkbox"${selected === null || selected.includes(id) ? " checked" : ""}>
+          ${escape(name)}</label>`).join("");
+        players = [...list.querySelectorAll<HTMLLabelElement>("label")].map((label, index) => ({
+          id: plan.players[index].id,
+          name: fold(plan.players[index].name),
+          label,
+          input: label.querySelector("input")!,
+        }));
+        search.value = "";
+        filterPlayers();
+        refreshCount();
+        // Enable the opener before showing the dialog so focus can return to it.
+        fields.disabled = false;
+        choosePlayers.focus();
+        dialog.returnValue = "cancel";
+        dialog.showModal();
+      });
+    });
   }
 
   form.querySelectorAll<HTMLButtonElement>("[data-quick-field]").forEach((button) => {
     button.addEventListener("click", () => {
-      const field = button.dataset.quickField as QuickSquadField;
+      const field = button.dataset.quickField as QuickAction;
       if (field === state.field) return;
       state.field = field;
       state.minimum = field === "fitness" ? "95" : "20";
-      state.preview = undefined;
       renderOverview(root, state, options);
       root.querySelector<HTMLButtonElement>(`[data-quick-field="${field}"]`)?.focus();
     });
   });
-  minimum.addEventListener("input", () => {
-    state.minimum = minimum.value;
-    invalidatePreview();
-  });
-  squad.addEventListener("change", () => {
-    state.squad = squad.value ? Number(squad.value) : null;
-    invalidatePreview();
+  function readInputs(): void {
+    const data = new FormData(form);
+    state.squad = squad ? (squad.value ? Number(squad.value) : null) : state.squad;
+    if (data.has("minimum")) state.minimum = String(data.get("minimum"));
+    if (data.has("ca")) state.ca = String(data.get("ca"));
+    if (data.has("pa")) state.pa = String(data.get("pa"));
+    if (data.has("credit")) state.cash = String(data.get("credit"));
+    if (state.field === "recover") state.matchFitness = data.has("match-fitness");
+    if (state.field === "attributes") state.groups = new Set(data.getAll("attribute-group").map(String));
+    selected = null;
+    chosenPlan = undefined;
+    if (selectionStatus) {
+      selectionStatus.hidden = true;
+      selectionStatus.textContent = "";
+    }
+    error.hidden = true;
+  }
+  form.addEventListener("input", readInputs);
+  form.querySelectorAll<HTMLButtonElement>("[data-quick-cash]").forEach((button) => {
+    button.addEventListener("click", () => {
+      form.querySelector<HTMLInputElement>("#quick-cash")!.value = button.dataset.quickCash!;
+      readInputs();
+    });
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    options.run(async () => {
-      invalidatePreview();
-      fields.disabled = true;
-      try {
-        const target = minimum.valueAsNumber;
-        const preview = await invoke<Preview>("preview_quick_squad", {
-          club: club.id, squad: state.squad, field: state.field,
-          minimum: state.field === "fitness" ? Math.round(target * 100) : target,
-        });
-        if (form.isConnected) {
-          state.preview = preview;
-          renderPreview(true);
-        }
-      } catch (reason) {
-        showError(reason);
-      } finally {
-        fields.disabled = false;
-      }
+    runQuick(async () => {
+      const plan = chosenPlan ?? await planQuick(false);
+      if (plan) await options.prepare(plan.id, selected);
     });
   });
-  renderPreview();
 }

@@ -738,7 +738,7 @@ const RESERVED_NAME_DETAIL: &str = "O CM 3.9.68 usa este nome completo em refer�
 const INSTALLATION_NAME_DETAIL: &str =
     "O Restructures usa este nome completo no catálogo da instalação.";
 const MISSING_NAME_CATALOG: &str =
-    "Carregue a instalação para verificar quais nomes o Restructures usa internamente.";
+    "Selecione a pasta do jogo para verificar se este nome completo pode ser editado.";
 
 fn official_club_name(name: &str) -> bool {
     super::club_links::is_official_link_name(name)
@@ -6885,6 +6885,35 @@ impl Session {
         Ok(expanded)
     }
 
+    pub(super) fn plan_quick_balance(&mut self, id: i32, credit: i32) -> Result<(i32, i32)> {
+        let row = self.club_profile_row(id)?;
+        let club = self.profile_club(id)?;
+        let saved = row
+            .bytes(&BALANCE)
+            .filter(|_| self.club_profiles.editable(club, &row, &BALANCE))
+            .and_then(|bytes| BALANCE.value(bytes).parse::<i32>().ok())
+            .ok_or_else(|| invalid("O saldo deste clube está indisponível para edição rápida."))?;
+        let before = self
+            .club_profiles
+            .edits
+            .get(&id)
+            .and_then(|fields| fields.get(BALANCE.key))
+            .and_then(|patch| BALANCE.value(&patch.after).parse::<i32>().ok())
+            .unwrap_or(saved);
+        let after = before
+            .checked_add(credit)
+            .filter(|amount| credit > 0 && (-BALANCE_LIMIT..=BALANCE_LIMIT).contains(amount))
+            .ok_or_else(|| {
+                invalid("O aporte deve ser positivo e manter o saldo dentro da faixa aceita.")
+            })?;
+        if after == saved {
+            return Err(invalid(
+                "O aporte cancelaria o saldo preparado. Desfaça essa edição ou escolha outro valor.",
+            ));
+        }
+        Ok((before, after))
+    }
+
     pub fn stage_club(&mut self, id: i32, changes: &BTreeMap<String, String>) -> Result<()> {
         let row = self.club_profile_row(id)?;
         let expanded = changes
@@ -7327,6 +7356,12 @@ impl Session {
             self.club_profiles.put_ground_edit(stadium, edit);
         }
         let edits = self.club_profiles.edits.entry(id).or_default();
+        if updates.get(BALANCE.key).is_some_and(|patch| {
+            patch.as_ref().map(|patch| patch.after.as_ref())
+                != edits.get(BALANCE.key).map(|patch| patch.after.as_ref())
+        }) {
+            self.quick_squad.balance_before.remove(&id);
+        }
         for (field, patch) in updates {
             if let Some(patch) = patch {
                 edits.insert(field, patch);
@@ -7351,6 +7386,12 @@ impl Session {
     }
 
     pub fn undo_club_field(&mut self, id: i32, key: &str, ground: Option<i32>) -> Result<()> {
+        if key == BALANCE.key
+            && let Some(&before) = self.quick_squad.balance_before.get(&id)
+        {
+            self.stage_club(id, &BTreeMap::from([(key.into(), before.to_string())]))?;
+            return Ok(());
+        }
         if let Some(offset) = key
             .strip_prefix("completed_clause_")
             .and_then(|offset| offset.parse::<u64>().ok())

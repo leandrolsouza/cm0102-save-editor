@@ -18,6 +18,8 @@ A interface remete ao Championship Manager 01/02 pelo ritmo de navegação, pela
 
 Use Segoe UI ou a fonte de sistema. Títulos de tela de 20–22 px, controles e texto de 14 px, metadados de 13 px. Use numerais tabulares e alinhamento à direita nas colunas de CA e PA. Prefira bordas de 1 px, cantos de 2 a 4 px e linhas de tabela com 32 px de altura. Use azul-claro para orientar a navegação e âmbar para indicar uma edição pendente, sempre com texto quando o estado tiver impacto no fluxo.
 
+Use ícones SVG de traço na navegação, na barra superior e nos atalhos do Início. A cor acompanha o texto do controle nos estados ativo e desabilitado. Mantenha o rótulo visível junto do ícone. A lupa da busca compacta tem nome acessível e dica ao passar o cursor.
+
 ## Seletores de opções fixas
 
 Use o `<select>` nativo com a regra compartilhada de `src/style.css`, inclusive em filtros e no seletor de idioma. A largura acompanha o espaço disponível no formulário ou na barra.
@@ -62,13 +64,15 @@ O botão **Configurações** no rodapé abre o modal com **Idioma**, **Moeda** e
 
 Em **Moeda**, a opção **Automática** mostra a moeda lida do `game.cfg`. Quando há uma **Pasta do jogo** explícita, mostre seu caminho e ofereça **Detectar pelo save** para voltar a procurar na pasta do save e nas pastas superiores. Se a preferência estiver indisponível, use GBP. Ofereça também a seleção manual da moeda. Nas fichas e na revisão, mostre o valor convertido com o símbolo da moeda e ofereça o valor exato em libras no `?`. Indique a moeda selecionada no rótulo dos campos editáveis. Use os separadores do idioma ativo e aceite até duas casas decimais. Mostre embaixo quanto será gravado em libras inteiras sempre que houver conversão ou arredondamento. Ao trocar de moeda, recalcule a apresentação a partir do valor originalmente digitado.
 
+Quando uma ficha de clube precisa do catálogo da instalação, use a pasta definida em **Configurações**. Sem uma pasta definida, procure na pasta do save e nas pastas superiores. Se o catálogo estiver indisponível, mostre **Selecionar pasta do jogo** junto à orientação sobre nome completo ou equipe vinculada. Guarde a pasta em **Configurações** após validar a escolha manual. A detecção vale para a carreira aberta.
+
 O modal **Sobre** mostra a versão do aplicativo. O aviso de nova versão no rodapé usa âmbar e abre o mesmo modal sem interromper o editor. A seção **Atualizações** mostra o estado da consulta e a barra de progresso do download. Após a verificação do pacote, **Reiniciar e instalar** solicita a instalação.
 
 ## Densidade, teclado e estados
 
-Ao abrir um save, mostre **Visão geral do save** com o nome do arquivo e a data da carreira, quando disponível. Dê foco à busca de jogador ou clube. Ofereça **Início** na barra lateral e atalhos para ficha, elenco, finanças e revisão. Selecione o clube automaticamente quando o save identificar um único treinador humano vinculado. Permita escolher outro clube pela busca.
+Ao abrir um save, mostre o nome do arquivo, a data da carreira quando disponível e a busca de jogadores e clubes na barra superior. A busca fica disponível em todas as telas do save e, em janelas estreitas, abre pelo botão de lupa. Mostre **Início** e **Revisar alterações** com o contador de pendências na barra lateral. No Início, quando o save identificar um único clube com treinador humano, mostre seu nome em uma faixa com atalhos de ficha, elenco e finanças. Quando identificar vários clubes com treinador humano, liste os nomes e mantenha a edição rápida indisponível.
 
-Em **Edição rápida do elenco**, identifique o clube, a equipe e o mínimo escolhido. Mostre os valores atuais e propostos em uma prévia com contagem de jogadores. Ao mudar o clube, a equipe, o campo ou o mínimo, limpe a prévia. Só ofereça **Preparar alterações** quando a prévia tiver jogadores a editar. Na revisão, ofereça **Desfazer lote** junto aos campos preparados pela edição rápida.
+Em **Edição rápida**, mantenha todas as ações visíveis e mostre a equipe e os campos da ação selecionada. **Preparar alterações** adiciona o lote às pendências e abre a revisão. Quando a edição não gera alterações, mostre o resultado no Início. Em CA e PA e nos atributos, ofereça **Escolher jogadores** em um diálogo com busca e rolagem própria. O padrão inclui todos os jogadores elegíveis da equipe selecionada. Na revisão, mostre os valores anteriores e propostos e ofereça **Desfazer lote** junto aos campos de jogador preparados pela edição rápida.
 
 - Em 1024 × 768, mantenha navegação, busca, colunas principais e ações visíveis. Em janelas mais estreitas, compacte a barra lateral e permita rolagem dentro da tabela.
 - Nas listas de jogadores e de elenco, aplique a mesma escala de CA e PA. Use vermelho suave de 1 a 59, dourado de 60 a 99, azul de 100 a 139, verde de 140 a 169 e roxo de 170 a 200. Mostre os números em todas as faixas e mantenha os valores fora da escala em cor neutra. Em uma edição pendente, a seta âmbar liga o valor no save ao valor proposto, cada um com a sua cor.

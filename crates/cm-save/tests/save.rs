@@ -1,7 +1,8 @@
 use cm_save::{
     Abilities, Error, Index, InjuryRecovery, InternationalRecord, NewLoanRequest, NewSuspension,
-    PlayerOrder, PreferenceIds, ProfileEdit, QuickSquadField, ScheduledTransferRequest, Session,
-    SquadState, TransferConditions, TransferExchangeRequest, TransferKind, TransferRequest,
+    PlayerOrder, PreferenceIds, ProfileEdit, QuickSquadAction, QuickSquadField,
+    ScheduledTransferRequest, Session, SquadState, TransferConditions, TransferExchangeRequest,
+    TransferKind, TransferRequest,
 };
 use std::{
     collections::BTreeMap,
@@ -1109,9 +1110,21 @@ fn exports_club_and_player_together_without_changing_other_records() {
     );
     assert!(stage(&mut save, &[("ground_covered", "1")]).is_err());
     assert!(save.club_profile(0).unwrap().linked_team_unresolved);
+    let nested = FixtureDir(dir.0.join("careers"));
+    fs::create_dir(&nested.0).unwrap();
+    let nested_source = nested.0.join("linked.sav");
+    fs::write(&nested_source, &original).unwrap();
+    let mut detected = Session::open(&nested_source).unwrap();
+    assert_eq!(detected.detect_club_links(&nested_source), None);
+    assert!(detected.club_profile(0).unwrap().linked_team_unresolved);
+    fs::write(nested.0.join("clubs_9cf.cfg"), "invalid catalogue").unwrap();
+    fs::write(nested.0.join("main_b_team_links.cfg"), "0x14;0x18").unwrap();
     fs::write(dir.0.join("clubs_9cf.cfg"), "0x14;Clube A\n0X18;Clube B\n").unwrap();
     let links = dir.0.join("main_b_team_links.cfg");
     fs::write(&links, "0x14;0x18 // par").unwrap();
+    assert_eq!(detected.detect_club_links(&nested_source), Some(1));
+    assert_eq!(detected.club_profile(0).unwrap().linked_team.unwrap().id, 1);
+    assert!(!detected.has_pending_changes());
     assert_eq!(save.load_club_links(&dir.0).unwrap(), 1);
     assert_eq!(save.club_profile(0).unwrap().linked_team.unwrap().id, 1);
     assert_eq!(save.club_profile(1).unwrap().linked_team.unwrap().id, 0);
@@ -3168,6 +3181,39 @@ fn posts_an_investment_credit_to_three_finance_fields_atomically() {
         &BTreeMap::from([("investment_income".into(), "700".into())]),
     )
     .unwrap();
+    let quick = save
+        .preview_quick_action(0, None, QuickSquadAction::Cash(1000))
+        .unwrap();
+    assert_eq!(quick.balance, Some((-500, 500)));
+    save.stage_quick_squad(quick.id).unwrap();
+    assert_eq!(save.club_changes().len(), 2);
+    let repeated = save
+        .preview_quick_action(0, None, QuickSquadAction::Cash(1000))
+        .unwrap();
+    assert_eq!(repeated.balance, Some((500, 1500)));
+    save.stage_quick_squad(repeated.id).unwrap();
+    save.undo_club_field(0, "balance", None).unwrap();
+    assert_eq!(save.club_changes().len(), 1);
+    save.stage_club(0, &BTreeMap::from([("balance".into(), "200".into())]))
+        .unwrap();
+    let quick = save
+        .preview_quick_action(0, None, QuickSquadAction::Cash(1000))
+        .unwrap();
+    assert_eq!(quick.balance, Some((200, 1200)));
+    save.stage_quick_squad(quick.id).unwrap();
+    save.undo_club_field(0, "balance", None).unwrap();
+    assert_eq!(save.club_changes().len(), 2);
+    assert_eq!(
+        save.preview_quick_action(0, None, QuickSquadAction::Cash(50))
+            .unwrap()
+            .balance,
+        Some((200, 250))
+    );
+    save.undo_club_field(0, "balance", None).unwrap();
+    assert!(
+        save.preview_quick_action(0, None, QuickSquadAction::Cash(i32::MAX))
+            .is_err()
+    );
     let mut mixed = credit("400");
     mixed.insert("balance".into(), "25".into());
     assert!(save.stage_club(0, &mixed).is_err());
@@ -4710,6 +4756,33 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
         )
     };
     stage(&mut session, &[(0, 5), (1, 6)], None).unwrap();
+    let batch = session
+        .preview_quick_action(88, None, QuickSquadAction::ClearSuspensions)
+        .unwrap();
+    assert!(
+        batch
+            .rows
+            .iter()
+            .any(|row| row.before == 5 && row.after == 0)
+    );
+    session.stage_quick_squad(batch.id).unwrap();
+    assert_eq!(
+        session
+            .suspensions(session.player(121).unwrap())
+            .next()
+            .unwrap()
+            .value,
+        0
+    );
+    session.undo_quick_squad(batch.id).unwrap();
+    assert_eq!(
+        session
+            .suspensions(session.player(121).unwrap())
+            .next()
+            .unwrap()
+            .value,
+        5
+    );
     assert!(stage(&mut session, &[(0, 1)], None).is_err());
     assert!(stage(&mut session, &[(2, 4)], None).is_err());
     assert!(stage(&mut session, &[(0, 4), (0, 5)], None).is_err());
@@ -4877,6 +4950,80 @@ fn quick_squad_checks_the_preview_and_preserves_other_fields_during_undo_and_exp
     );
     assert!(save.export(&source).is_err());
     assert_eq!(save.quick_squad_batches(121).count(), 1);
+    let recovery = save
+        .preview_quick_action(
+            88,
+            Some(2),
+            QuickSquadAction::Recover {
+                match_fitness: true,
+            },
+        )
+        .unwrap();
+    assert_eq!(recovery.rows.len(), 3);
+    assert!(recovery.rows.iter().all(|row| row.player_id == 910));
+    save.stage_quick_squad(recovery.id).unwrap();
+    let reserve = save.player(910).unwrap();
+    let state = save.pending_squad_state(reserve).unwrap();
+    assert_eq!(
+        (state.fitness, state.morale, state.match_fitness),
+        (Some(10_000), 20, Some(10_000))
+    );
+
+    let abilities = save
+        .preview_quick_action(
+            88,
+            None,
+            QuickSquadAction::Abilities {
+                ca: Some(200),
+                pa: Some(200),
+            },
+        )
+        .unwrap();
+    assert!(save.stage_quick_selection(abilities.id, Some(&[])).is_err());
+    assert!(
+        save.stage_quick_selection(abilities.id, Some(&[999]))
+            .is_err()
+    );
+    save.stage_quick_selection(abilities.id, Some(&[910]))
+        .unwrap();
+    assert!(save.pending(save.player(121).unwrap()).is_none());
+    assert_eq!(
+        save.pending(save.player(910).unwrap()),
+        Some(Abilities { ca: 200, pa: 200 })
+    );
+    save.stage(910, Abilities { ca: 190, pa: 200 }).unwrap();
+    save.undo_quick_squad(abilities.id).unwrap();
+    assert_eq!(
+        save.pending(save.player(910).unwrap()),
+        Some(Abilities { ca: 190, pa: 0 })
+    );
+    save.undo_field(910, "ability:ca").unwrap();
+
+    let attributes = save
+        .preview_quick_action(
+            88,
+            None,
+            QuickSquadAction::Attributes {
+                technical: true,
+                mental: false,
+                physical: true,
+                goalkeeping: false,
+            },
+        )
+        .unwrap();
+    assert!(attributes.rows.iter().all(|row| row.after > row.before));
+    save.stage_quick_selection(attributes.id, Some(&[121]))
+        .unwrap();
+    assert!(
+        save.attributes(save.player(121).unwrap())
+            .any(|field| field.key == "pace" && field.value == 20 && field.edited)
+    );
+    assert!(
+        save.attributes(save.player(910).unwrap())
+            .all(|field| !field.edited)
+    );
+    save.undo_quick_squad(attributes.id).unwrap();
+    save.undo_quick_squad(recovery.id).unwrap();
     save.export(&copy).unwrap();
     assert_eq!(fs::read(&source).unwrap(), bytes);
     let reread = Session::open(&copy).unwrap();
@@ -5014,6 +5161,23 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
         ..original
     };
     stage(&mut session, edited).unwrap();
+    let heal = session
+        .preview_quick_action(88, None, QuickSquadAction::Heal)
+        .unwrap();
+    assert_eq!(heal.rows.len(), 1);
+    session.stage_quick_squad(heal.id).unwrap();
+    let healed = session
+        .pending_squad_state(session.player(121).unwrap())
+        .unwrap();
+    assert_eq!(healed.injury, None);
+    assert_eq!(healed.fitness, edited.fitness);
+    session.undo_field(121, "squad:injury").unwrap();
+    assert_eq!(
+        session
+            .pending_squad_state(session.player(121).unwrap())
+            .unwrap(),
+        edited
+    );
     session.undo_field(121, "squad:asking_price").unwrap();
     assert_eq!(
         session.pending_squad_state(session.player(121).unwrap()),

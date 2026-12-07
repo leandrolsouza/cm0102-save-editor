@@ -1,5 +1,14 @@
 # Release Notes
 
+## 3.1.0
+
+- Add quick edits for squad recovery, injury and suspension removal, and club balance credits.
+- Raise CA and PA to chosen minimums or maximise selected attribute groups, with an optional player picker for either action.
+- Keep all quick edits visible and open Review directly after staging a batch.
+- Move player and club search to the save header and give the managed club shortcuts and quick edits the full width of Home.
+- Add SVG icons to the sidebar, header and Home actions.
+- Detect the club name catalogue and linked B squads from a compatible game installation near the save. Settings also accepts a manually selected game folder.
+
 ## 3.0.0
 
 - Edit supported club profiles, including identity, stadium and facilities, finances and board, squad and staff, and competition history. See the [compatibility matrix](docs/release-validation.md#matriz-de-compatibilidade-da-v30) for coverage by game version.
