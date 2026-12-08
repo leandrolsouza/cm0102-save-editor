@@ -134,6 +134,9 @@ const english: Readonly<Record<string, string>> = {
   "Fim do contrato": "Contract end",
   "Treinador": "Manager",
   "Treinador principal": "Manager",
+  "Físico": "Fitness-based",
+  "Geral": "General",
+  "Técnico": "Technique-based",
   "Auxiliar técnico": "Assistant manager",
   "Preparadores físicos": "Coaches",
   "Preparador físico": "Coach",
@@ -297,6 +300,8 @@ export function clubFieldLabel(label: string): string {
 }
 
 export function clubReviewLabel(key: string, label: string): string {
+  if (key === "staff_manager_appointment") return `${boundText("Nomeação de treinador", "Manager appointment")} · ${label}`;
+  if (key === "staff_release") return `${boundText("Dispensa", "Release")} · ${label}`;
   if (key.startsWith("completed_clause_") && label.startsWith("Cláusula de ")) {
     return copy("clauseForPlayer", label.slice("Cláusula de ".length));
   }
@@ -410,6 +415,11 @@ export function clubFieldValue(key: string, value: string, control?: string, raw
 }
 
 export function clubReviewValue(key: string, value: string, label: string): string {
+  if (key === "staff_release" && value === "Sem clube") return boundText(value, "Unattached");
+  if (key === "staff_manager_appointment" && value !== "—") {
+    const [scheduled, wage, end] = value.split(" · ");
+    return [displayDate(scheduled), clubReviewValue("staff_wage_", wage, ""), displayDate(end)].join(" · ");
+  }
   if (key === "podium" || key === "podium_removal") {
     if (value === "Sem registro") return clubTerm(value);
     return value.split("\n").map((line) => {

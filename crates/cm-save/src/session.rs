@@ -66,10 +66,15 @@ pub use attribute_copy::{AttributeCopyDraft, AttributeCopyRow};
 pub(crate) use club_profile::financial_wealth_band;
 pub use club_profile::{
     ClubChange, ClubDirectoryEntry, ClubField, ClubFinancialNews, ClubHonour, ClubOption,
-    ClubPodium, ClubProfile, ClubStaffRow,
+    ClubPodium, ClubProfile, ClubStaffRow, StaffActions, StaffAttribute, StaffAttributeChange,
+    StaffDirectoryEntry, StaffImprovementPreset, StaffImprovementPreview, StaffOrder, StaffProfile,
+    StaffRenewalPreview, StaffSearch,
 };
 pub use player_position::PlayerPosition;
-pub use quick_squad::{QuickSquadAction, QuickSquadField, QuickSquadPreview, QuickSquadRow};
+pub use quick_squad::{
+    QuickAttributePreset, QuickPresetFit, QuickSquadAction, QuickSquadField, QuickSquadPreview,
+    QuickSquadRow, QuickSuggestionSide,
+};
 pub use recruitment::{RecruitmentCandidate, RecruitmentDepth, RecruitmentSelection};
 
 const CLUB_SIZE: usize = 581;
@@ -591,6 +596,7 @@ impl Session {
         visit_rows::<STAFF_SIZE>(&mut source, staff_block, |staff_offset, row| {
             let ordinal = (staff_offset - staff_block.offset) / STAFF_SIZE as u64;
             let staff_id = i32_at(row, 0);
+            club_profiles.record_nonplayer_owner(i32_at(row, 105));
             staff_in_order &= u64::try_from(staff_id) == Ok(ordinal);
             if ordinal < (staff_block.size / STAFF_SIZE as u64).saturating_sub(HUMAN_MANAGER_SLOTS)
                 && u64::try_from(staff_id) == Ok(ordinal)
@@ -635,6 +641,7 @@ impl Session {
                     name,
                     club: club_id,
                     job: row[61],
+                    unattached: club == -1,
                     record_player: (record.is_some() && u64::try_from(staff_id) == Ok(ordinal))
                         .then_some(id),
                 });
@@ -833,6 +840,9 @@ impl Session {
         }
         players.sort_by_cached_key(|p| (fold_search(&p.name), p.id));
         let player_lookup = players.iter().enumerate().map(|(i, p)| (p.id, i)).collect();
+        if let Some(links) = &contract_links {
+            club_profiles.index_staff_release_links(links, &club_staff_contracts);
+        }
         people.sort_by_cached_key(|person| (fold_search(&person.name), person.id));
         let mut people_lookup = HashMap::new();
         for (i, person) in people.iter().enumerate() {
@@ -1948,6 +1958,18 @@ impl Session {
             }
         }
         Ok(Some(lists))
+    }
+
+    fn set_preference_edit(&mut self, id: i32, original: RawPreferences, lists: RawPreferences) {
+        let previous = self.preference_edits.get(&id).unwrap_or(&original);
+        self.quick_squad.detach(id, |field| {
+            matches!(field, QuickSquadField::DislikedClub(slot) if previous[1][slot] != lists[1][slot])
+        });
+        if lists == original {
+            self.preference_edits.remove(&id);
+        } else {
+            self.preference_edits.insert(id, lists);
+        }
     }
 
     pub fn squad_state(&self, player: &Player) -> SquadState {
@@ -3740,14 +3762,10 @@ impl Session {
                 self.international_edits.insert(id, record);
             }
         }
-        match preferences {
-            Some(Some(lists)) => {
-                self.preference_edits.insert(id, lists);
-            }
-            Some(None) => {
-                self.preference_edits.remove(&id);
-            }
-            None => {}
+        if let Some(lists) = preferences {
+            let preference = self.player(id)?.preference_id;
+            let original = self.preferences[&preference].lists;
+            self.set_preference_edit(id, original, lists.unwrap_or(original));
         }
         if let Some(state) = input.squad_state {
             self.set_squad_edit(id, original_squad, state);
@@ -3772,6 +3790,15 @@ impl Session {
             } else {
                 self.new_suspensions.remove(&id);
             }
+        }
+        if let Some(next) = contract
+            && let Some(previous) = self.contract_edits.get(&id)
+            && next
+                .as_ref()
+                .is_none_or(|terms| terms[33..41] != previous[33..41])
+        {
+            self.quick_squad
+                .detach(id, |field| field == QuickSquadField::ContractEnd);
         }
         match contract {
             Some(Some(bytes)) => {

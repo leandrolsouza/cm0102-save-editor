@@ -17,9 +17,27 @@ const sides = {
   centre: ["positionCentre", "C", "C"],
 } as const;
 
+const ratingRoles = {
+  goalkeeper: roles.goalkeeper,
+  sweeper: roles.sweeper,
+  defender: roles.defender,
+  defensive_midfielder: roles.defensiveMidfielder,
+  midfielder: roles.midfielder,
+  attacking_midfielder: roles.attackingMidfielder,
+  attacker: roles.forward,
+  wing_back: ["attribute_wing_back", "AL", "WB", "defence"],
+} as const;
+
+const ratingSides = { right_side: sides.right, left_side: sides.left, central: sides.centre } as const;
+
 export type PlayerRole = keyof typeof roles;
 export type PlayerSide = keyof typeof sides;
 export type PlayerPosition = { roles: PlayerRole[]; sides: PlayerSide[] };
+export type PositionRating<Key extends string> = [key: Key, rating: number];
+export type PlayerPositionFit = {
+  position: PositionRating<keyof typeof ratingRoles>;
+  sides: PositionRating<keyof typeof ratingSides>[];
+};
 
 export const playerRoles = Object.keys(roles) as PlayerRole[];
 export const playerSides = Object.keys(sides) as PlayerSide[];
@@ -43,16 +61,47 @@ export function playerPositionBadge(
   escape: (value: string) => string,
   description = playerPositionLabel(position),
 ): string {
-  const label = escape(description);
-  const roleBadges = position.roles.map((role) => {
-    const [, portuguese, english, line] = roles[role];
-    return `<span class="player-position-role" data-position-line="${line}">${escape(boundText(portuguese, english))}</span>`;
-  }).join("");
+  const roleBadges = position.roles.map((role) => roleSegment(roles[role], escape)).join("");
   const sideText = position.sides.map((side) => {
     const [, portuguese, english] = sides[side];
     return boundText(portuguese, english);
   }).join("/");
-  return `<span class="player-position-badge" title="${label}" aria-hidden="true">${roleBadges}${
-    sideText ? `<span class="player-position-sides">${escape(sideText)}</span>` : ""
-  }</span><span class="sr-only">${label}</span>`;
+  return positionBadgeMarkup(roleBadges, sideText ? [sideText] : [], description, escape);
+}
+
+export function playerPositionFitBadge(
+  { position: [role, rating], sides: qualifyingSides }: PlayerPositionFit,
+  escape: (value: string) => string,
+  format: (value: number) => string,
+): string {
+  const roleDisplay = ratingRoles[role];
+  const score = (value: number) => ` ${format(value)}/20`;
+  const sideLabels = qualifyingSides.map(([side, value]) => {
+    const [, portuguese, english] = ratingSides[side];
+    return boundText(portuguese, english) + score(value);
+  });
+  const description = [
+    copy(roleDisplay[0]) + score(rating),
+    ...qualifyingSides.map(([side, value]) => copy(ratingSides[side][0]) + score(value)),
+  ].join(" · ");
+  return positionBadgeMarkup(roleSegment(roleDisplay, escape, score(rating)), sideLabels, description, escape);
+}
+
+function roleSegment(
+  [, portuguese, english, line]: readonly [string, string, string, string],
+  escape: (value: string) => string,
+  suffix = "",
+): string {
+  return `<span class="player-position-role" data-position-line="${line}">${escape(boundText(portuguese, english) + suffix)}</span>`;
+}
+
+function positionBadgeMarkup(
+  roleMarkup: string,
+  sideLabels: string[],
+  description: string,
+  escape: (value: string) => string,
+): string {
+  const label = escape(description);
+  const sideMarkup = sideLabels.map((side) => `<span class="player-position-sides">${escape(side)}</span>`).join("");
+  return `<span class="player-position-badge" title="${label}" aria-hidden="true">${roleMarkup}${sideMarkup}</span><span class="sr-only">${label}</span>`;
 }

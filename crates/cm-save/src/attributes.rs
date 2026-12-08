@@ -51,6 +51,12 @@ pub(crate) struct Attributes {
     pub staff: [u8; 8],
 }
 
+pub(crate) fn relative_rating(raw: i32, ca: i16, reduced: bool) -> i32 {
+    // Evaluate the game's polynomial as a rational with denominator 1_200_000.
+    let x = 20 * i64::from(raw) + i64::from(ca) * if reduced { 1 } else { 10 } + 2000;
+    ((x * x + 2000 * x + 600_000) / 1_200_000).clamp(1, 20) as i32
+}
+
 impl Field {
     const fn player(
         key: &'static str,
@@ -113,9 +119,7 @@ impl Field {
             Scale::Goalkeeper => goalkeeper < 15,
             Scale::OneOnOnes => goalkeeper < 14,
         };
-        // The polynomial is evaluated as a rational with denominator 1_200_000.
-        let x = 20 * i64::from(raw) + i64::from(ca) * if reduced { 1 } else { 10 } + 2000;
-        ((x * x + 2000 * x + 600_000) / 1_200_000).clamp(1, 20) as i32
+        relative_rating(raw, ca, reduced)
     }
 
     pub(crate) fn value(

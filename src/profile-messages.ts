@@ -364,6 +364,8 @@ const messages = {
   instalmentCommitment: ["Compromisso {1} · {2}","Commitment {1} · {2}"],
   editingRequiresReservesConsistentWithTheOutstanding: ["A edição requer reservas compatíveis com os compromissos em aberto.","Editing requires reserves consistent with the outstanding commitments."],
   commitmentPageRange: ["{1}–{2} de {3} compromissos","{1}–{2} of {3} commitments"],
+  staffPrepareDraft: ["Prepare as edições do contrato e dos atributos antes de alterar o vínculo.","Stage your contract and attribute edits before changing the appointment."],
+  staffChooseClub: ["Selecione um clube na busca.","Select a club from the search."],
   staffContracts: ["Contratos da comissão técnica","Staff contracts"],
   name: ["Nome","Name"],
   role: ["Cargo","Role"],

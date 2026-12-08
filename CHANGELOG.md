@@ -1,5 +1,19 @@
 # Release Notes
 
+## 4.0.0
+
+- Add a Staff directory with name search and filters for role, club and employment status. Sort by name, role or club, and open staff profiles from the directory or the club's staff table.
+- Stage weekly wage, contract expiry, reputation and supported coaching, scouting and physiotherapy ratings from a staff profile. Review saved and proposed values and undo fields individually.
+- Edit a staff member's coaching style as Fitness-based, General or Technique-based.
+- Switch between Contract, Attributes and Transfers on a staff profile without losing drafts. Open an edited field directly from review.
+- Use Previous and Next on a staff profile to follow the filtered directory or the club staff list.
+- Start supported hires, club moves, role changes and manager swaps from the staff profile.
+- Change the preferred role of eligible unattached staff, release a staff member with a confirmed contract, or schedule an appointment to a recognised manager vacancy.
+- Improve the coaching, scouting or physiotherapy ratings of selected staff with role-specific presets and a per-person preview. The default target is 20.
+- Renew player and staff contracts in Quick edits. The preview suggests contracts expiring within one in-game year, defaults to adding three years to the existing expiry, and shows the unchanged weekly wage.
+- Preview changes to visible player attributes when editing current ability. Apply positional attribute presets with position and side ratings that explain suggested players, edit the selection, and choose either side or both for wide roles.
+- Use **Wreck rival** to choose an opposing club and preview lower condition and morale, a negative cash balance, and up to 11 paired injuries and disliked-club preferences. Adjust the targets or choose which occupied preference slot to replace, then undo the entire batch from Review. The Restructures validation confirmed that the same 11 players retained both effects after advancing and re-saving.
+
 ## 3.2.0
 
 - Add separate Recruitment and Squad Diagnosis screens that use the club you manage in the save. Review squad depth by formation and start a search from a position that needs cover.

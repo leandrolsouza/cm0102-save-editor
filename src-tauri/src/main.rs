@@ -2,13 +2,14 @@
 
 mod updates;
 
+use cm_save::StaffImprovementPreset;
 use cm_save::{
     Abilities, AttributeCopyDraft, AttributeValue, ContractTerms, Error as SaveError, Identity,
     InjuryRecovery, InternationalRecord, LoanContract, LoanOptions, NewLoanRequest, NewSuspension,
     Player, PlayerOrder, PlayerPosition, PreferenceIds, PreferenceTarget, Preferences, ProfileEdit,
-    QuickSquadAction, RecruitmentCandidate, RecruitmentSelection, ScheduledTransferRequest,
-    Session, SquadState, Suspension, TransferConditions, TransferExchangeRequest, TransferKind,
-    TransferRequest,
+    QuickAttributePreset, QuickSquadAction, QuickSuggestionSide, RecruitmentCandidate,
+    RecruitmentSelection, ScheduledTransferRequest, Session, SquadState, StaffOrder, StaffSearch,
+    Suspension, TransferConditions, TransferExchangeRequest, TransferKind, TransferRequest,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -139,6 +140,96 @@ struct ClubStaffRowData {
 struct ClubStaffRowItem(#[serde(with = "ClubStaffRowData")] cm_save::ClubStaffRow);
 
 #[derive(Serialize)]
+struct StaffDirectoryItem {
+    id: i32,
+    name: String,
+    role: &'static str,
+    club: Option<ClubOptionItem>,
+    unattached: bool,
+}
+
+impl From<cm_save::StaffDirectoryEntry> for StaffDirectoryItem {
+    fn from(entry: cm_save::StaffDirectoryEntry) -> Self {
+        Self {
+            id: entry.id,
+            name: entry.name,
+            role: entry.role,
+            club: entry.club.map(ClubOptionItem),
+            unattached: entry.unattached,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct StaffProfileData {
+    person: StaffDirectoryItem,
+    contract: ClubStaffRowItem,
+    attributes: Vec<StaffAttributeItem>,
+    actions: StaffActionsData,
+    pending_placement: Option<StaffDirectoryItem>,
+}
+
+#[derive(Serialize)]
+struct StaffActionsData {
+    hire: bool,
+    move_club: bool,
+    manager_swap: bool,
+    manager_appointment: bool,
+    release: bool,
+    roles: Vec<ClubOptionItem>,
+    colleagues: Vec<ClubOptionItem>,
+}
+
+#[derive(Serialize)]
+#[serde(remote = "cm_save::StaffAttribute")]
+struct StaffAttributeData {
+    key: &'static str,
+    original: u16,
+    value: u16,
+    minimum: u16,
+    maximum: u16,
+    editable: bool,
+    #[serde(serialize_with = "serialize_staff_attribute_options")]
+    options: Vec<cm_save::ClubOption>,
+}
+
+fn serialize_staff_attribute_options<S: serde::Serializer>(
+    options: &[cm_save::ClubOption],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    options
+        .iter()
+        .cloned()
+        .map(ClubOptionItem)
+        .collect::<Vec<_>>()
+        .serialize(serializer)
+}
+
+#[derive(Serialize)]
+struct StaffAttributeItem(#[serde(with = "StaffAttributeData")] cm_save::StaffAttribute);
+
+#[derive(Serialize)]
+#[serde(remote = "cm_save::StaffAttributeChange")]
+struct StaffAttributeChangeData {
+    id: i32,
+    name: String,
+    key: &'static str,
+    before: u16,
+    after: u16,
+}
+
+#[derive(Serialize)]
+struct StaffAttributeChangeItem(
+    #[serde(with = "StaffAttributeChangeData")] cm_save::StaffAttributeChange,
+);
+
+#[derive(Serialize)]
+struct StaffProfileChanges {
+    clubs: Vec<ClubChangeItem>,
+    staff: Vec<StaffAttributeChangeItem>,
+}
+
+#[derive(Serialize)]
 #[serde(
     remote = "cm_save::CompletedTransferTerms",
     tag = "kind",
@@ -224,6 +315,10 @@ struct ClubChangeData {
     honour_id: Option<usize>,
     honour_competition: Option<String>,
     honour_clubs: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    staff_renewal_batch: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rival_batch: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -947,6 +1042,9 @@ impl PlayerProfile {
     fn from_player(save: &Session, player: &Player, include_all_attributes: bool) -> Self {
         let pending_squad = save.pending_squad_state(player);
         let (international, pending_international) = save.international(player);
+        let ca_changed = save
+            .pending(player)
+            .is_some_and(|abilities| abilities.ca != player.abilities.ca);
         Self {
             item: PlayerItem::from_player(save, player),
             playing_position: include_all_attributes.then(|| save.player_position(player).into()),
@@ -998,7 +1096,11 @@ impl PlayerProfile {
             has_country_catalog: save.has_country_catalog(),
             attributes: save
                 .attributes(player)
-                .filter(|field| include_all_attributes || field.edited)
+                .filter(|field| {
+                    include_all_attributes
+                        || field.edited
+                        || (ca_changed && field.original != field.value)
+                })
                 .map(Into::into)
                 .collect(),
             preferences: save
@@ -1325,6 +1427,21 @@ enum QuickSquadActionInput {
         physical: bool,
         goalkeeping: bool,
     },
+    FullBack,
+    Striker,
+    CentreBack,
+    DefensiveMidfielder,
+    AttackingMidfielder,
+    CentralMidfielder,
+    Winger,
+    WingBack,
+    SecondStriker,
+    Sweeper,
+    WideMidfielder,
+    Goalkeeper,
+    RenewContracts {
+        years: u8,
+    },
 }
 
 #[derive(Serialize)]
@@ -1340,6 +1457,35 @@ struct QuickSquadPlanItem {
 struct QuickSquadPlayerItem {
     id: i32,
     name: String,
+    suggestion: Option<QuickPresetFitItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    staff_role: Option<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    staff_suggested: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    renewal: Option<QuickContractRenewalItem>,
+    attributes: Vec<QuickSquadAttributeItem>,
+}
+
+#[derive(Serialize)]
+struct QuickContractRenewalItem {
+    before: String,
+    after: String,
+    wage: i32,
+    suggested: bool,
+}
+
+#[derive(Serialize)]
+struct QuickPresetFitItem {
+    position: (&'static str, i32),
+    sides: Vec<(&'static str, i32)>,
+}
+
+#[derive(Serialize)]
+struct QuickSquadAttributeItem {
+    key: &'static str,
+    before: i32,
+    after: i32,
 }
 
 #[derive(Serialize)]
@@ -1350,16 +1496,30 @@ struct QuickSquadBatchItem {
     club: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum QuickSuggestionSideInput {
+    Both,
+    Right,
+    Left,
+}
+
 #[tauri::command]
 fn plan_quick_squad(
     club: i32,
     squad: Option<u8>,
     action: QuickSquadActionInput,
     include_players: bool,
+    suggestion_side: Option<QuickSuggestionSideInput>,
     editor: State<Editor>,
 ) -> Result<QuickSquadPlanItem, String> {
     editor.use_session(|save| {
         use QuickSquadActionInput as Input;
+        let suggestion_side = match suggestion_side {
+            Some(QuickSuggestionSideInput::Right) => QuickSuggestionSide::Right,
+            Some(QuickSuggestionSideInput::Left) => QuickSuggestionSide::Left,
+            Some(QuickSuggestionSideInput::Both) | None => QuickSuggestionSide::Both,
+        };
         let action = match action {
             Input::Fitness { minimum } => QuickSquadAction::Fitness(minimum),
             Input::Morale { minimum } => QuickSquadAction::Morale(minimum),
@@ -1379,22 +1539,85 @@ fn plan_quick_squad(
                 physical,
                 goalkeeping,
             },
+            Input::FullBack => QuickSquadAction::AttributePreset(QuickAttributePreset::FullBack),
+            Input::Striker => QuickSquadAction::AttributePreset(QuickAttributePreset::Striker),
+            Input::CentreBack => {
+                QuickSquadAction::AttributePreset(QuickAttributePreset::CentreBack)
+            }
+            Input::DefensiveMidfielder => {
+                QuickSquadAction::AttributePreset(QuickAttributePreset::DefensiveMidfielder)
+            }
+            Input::AttackingMidfielder => {
+                QuickSquadAction::AttributePreset(QuickAttributePreset::AttackingMidfielder)
+            }
+            Input::CentralMidfielder => {
+                QuickSquadAction::AttributePreset(QuickAttributePreset::CentralMidfielder)
+            }
+            Input::Winger => QuickSquadAction::AttributePreset(QuickAttributePreset::Winger),
+            Input::WingBack => QuickSquadAction::AttributePreset(QuickAttributePreset::WingBack),
+            Input::SecondStriker => {
+                QuickSquadAction::AttributePreset(QuickAttributePreset::SecondStriker)
+            }
+            Input::Sweeper => QuickSquadAction::AttributePreset(QuickAttributePreset::Sweeper),
+            Input::WideMidfielder => {
+                QuickSquadAction::AttributePreset(QuickAttributePreset::WideMidfielder)
+            }
+            Input::Goalkeeper => {
+                QuickSquadAction::AttributePreset(QuickAttributePreset::Goalkeeper)
+            }
+            Input::RenewContracts { years } => QuickSquadAction::RenewContracts { years },
         };
         let preview = save
             .preview_quick_action(club, squad, action)
             .map_err(|error| error.to_string())?;
-        let mut players = Vec::new();
+        let mut players: Vec<QuickSquadPlayerItem> = Vec::new();
         if include_players {
-            let mut seen = std::collections::HashSet::new();
+            let show_attributes = matches!(action, QuickSquadAction::AttributePreset(_));
             for row in &preview.rows {
-                if seen.insert(row.player_id) {
+                // The core emits all rows for a player together, in roster order.
+                if players
+                    .last()
+                    .is_none_or(|player| player.id != row.player_id)
+                {
                     let player = save
                         .player(row.player_id)
                         .map_err(|error| error.to_string())?;
                     players.push(QuickSquadPlayerItem {
                         id: row.player_id,
                         name: player.name.clone(),
+                        suggestion: match action {
+                            QuickSquadAction::AttributePreset(preset) => save
+                                .quick_attribute_preset_fit(player, preset, suggestion_side)
+                                .map(|fit| QuickPresetFitItem {
+                                    position: fit.position,
+                                    sides: fit.sides,
+                                }),
+                            _ => None,
+                        },
+                        staff_role: None,
+                        staff_suggested: false,
+                        renewal: row
+                            .renewal
+                            .as_ref()
+                            .map(|renewal| QuickContractRenewalItem {
+                                before: renewal.before.clone(),
+                                after: renewal.after.clone(),
+                                wage: renewal.wage,
+                                suggested: renewal.suggested,
+                            }),
+                        attributes: Vec::new(),
                     });
+                }
+                if show_attributes && let Some(key) = row.field.attribute_key() {
+                    players
+                        .last_mut()
+                        .unwrap()
+                        .attributes
+                        .push(QuickSquadAttributeItem {
+                            key,
+                            before: row.before,
+                            after: row.after,
+                        });
                 }
             }
         }
@@ -1414,16 +1637,9 @@ struct QuickSquadChanges {
     clubs: Vec<ClubChangeItem>,
 }
 
-#[tauri::command]
-fn stage_quick_squad(
-    id: u32,
-    players: Option<Vec<i32>>,
-    editor: State<Editor>,
-) -> Result<QuickSquadChanges, String> {
-    editor.use_session(|save| {
-        save.stage_quick_selection(id, players.as_deref())
-            .map_err(|error| error.to_string())?;
-        Ok(QuickSquadChanges {
+impl QuickSquadChanges {
+    fn from_session(save: &Session) -> Self {
+        Self {
             players: save
                 .changed_players()
                 .map(|player| PlayerProfile::from_player(save, player, false))
@@ -1433,19 +1649,241 @@ fn stage_quick_squad(
                 .into_iter()
                 .map(ClubChangeItem)
                 .collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct RivalEffectItem {
+    player: i32,
+    name: String,
+    field: &'static str,
+    before: i32,
+    after: i32,
+    suggested: bool,
+    dislikes: Option<[Option<(i32, Option<String>)>; 3]>,
+}
+
+#[derive(Serialize)]
+struct RivalPreviewItem {
+    id: u32,
+    effects: Vec<RivalEffectItem>,
+    balance: Option<(i32, i32)>,
+    injury_slots: usize,
+    skipped: usize,
+    already_staged: usize,
+}
+
+#[tauri::command]
+fn plan_destroy_rival(
+    club: i32,
+    balance: i32,
+    editor: State<Editor>,
+) -> Result<RivalPreviewItem, String> {
+    use cm_save::QuickSquadField::{Fitness, Injury, Morale};
+    editor.use_session(|save| {
+        let plan = save
+            .preview_quick_action(club, None, QuickSquadAction::DestroyRival { balance })
+            .map_err(|error| error.to_string())?;
+        let effects = plan
+            .rows
+            .iter()
+            .map(|row| {
+                let player = save
+                    .player(row.player_id)
+                    .map_err(|error| error.to_string())?;
+                Ok(RivalEffectItem {
+                    player: row.player_id,
+                    name: player.name.clone(),
+                    field: match row.field {
+                        Fitness => "fitness",
+                        Morale => "morale",
+                        Injury => "injury",
+                        _ => unreachable!(),
+                    },
+                    before: row.before,
+                    after: row.after,
+                    suggested: row.suggested,
+                    dislikes: row.rival_dislikes.map(|slots| {
+                        slots.map(|id| {
+                            (id != -1).then(|| (id, save.club(id).map(|club| club.name.clone())))
+                        })
+                    }),
+                })
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(RivalPreviewItem {
+            id: plan.id,
+            effects,
+            balance: plan.balance,
+            injury_slots: plan.injury_slots,
+            skipped: plan.skipped,
+            already_staged: plan.already_staged,
         })
     })
 }
 
 #[tauri::command]
-fn undo_quick_squad(id: u32, editor: State<Editor>) -> Result<Vec<PlayerProfile>, String> {
+fn stage_destroy_rival(
+    id: u32,
+    selected: Vec<usize>,
+    cash: bool,
+    slots: std::collections::BTreeMap<usize, usize>,
+    editor: State<Editor>,
+) -> Result<QuickSquadChanges, String> {
+    editor.use_session(|save| {
+        save.stage_destroy_rival(id, &selected, cash, &slots)
+            .map_err(|error| error.to_string())?;
+        Ok(QuickSquadChanges::from_session(save))
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StaffImprovementInput {
+    Outfield,
+    Goalkeepers,
+    Scouting,
+    Physiotherapy,
+}
+
+#[tauri::command]
+fn plan_quick_staff(
+    club: i32,
+    preset: StaffImprovementInput,
+    minimum: u16,
+    editor: State<Editor>,
+) -> Result<QuickSquadPlanItem, String> {
+    editor.use_session(|save| {
+        let preset = match preset {
+            StaffImprovementInput::Outfield => StaffImprovementPreset::Outfield,
+            StaffImprovementInput::Goalkeepers => StaffImprovementPreset::Goalkeepers,
+            StaffImprovementInput::Scouting => StaffImprovementPreset::Scouting,
+            StaffImprovementInput::Physiotherapy => StaffImprovementPreset::Physiotherapy,
+        };
+        let preview = save
+            .preview_staff_improvement(club, preset, minimum)
+            .map_err(|error| error.to_string())?;
+        Ok(QuickSquadPlanItem {
+            id: preview.id,
+            has_changes: !preview.members.is_empty(),
+            skipped: 0,
+            already_staged: 0,
+            players: preview
+                .members
+                .into_iter()
+                .map(|member| QuickSquadPlayerItem {
+                    id: member.id,
+                    name: member.name,
+                    suggestion: None,
+                    staff_role: Some(member.role),
+                    staff_suggested: member.suggested,
+                    renewal: None,
+                    attributes: member
+                        .attributes
+                        .into_iter()
+                        .map(|field| QuickSquadAttributeItem {
+                            key: field.key,
+                            before: i32::from(field.before),
+                            after: i32::from(field.after),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        })
+    })
+}
+
+#[tauri::command]
+fn stage_quick_staff(
+    id: u32,
+    staff: Vec<i32>,
+    editor: State<Editor>,
+) -> Result<Vec<StaffAttributeChangeItem>, String> {
+    editor.use_session(|save| {
+        save.stage_staff_improvement(id, &staff)
+            .map_err(|error| error.to_string())?;
+        Ok(save
+            .staff_attribute_changes()
+            .into_iter()
+            .map(StaffAttributeChangeItem)
+            .collect())
+    })
+}
+
+#[tauri::command]
+fn plan_quick_staff_renewal(
+    club: i32,
+    years: u8,
+    editor: State<Editor>,
+) -> Result<QuickSquadPlanItem, String> {
+    editor.use_session(|save| {
+        let preview = save
+            .preview_staff_renewal(club, years)
+            .map_err(|error| error.to_string())?;
+        Ok(QuickSquadPlanItem {
+            id: preview.id,
+            has_changes: !preview.members.is_empty(),
+            skipped: 0,
+            already_staged: 0,
+            players: preview
+                .members
+                .into_iter()
+                .map(|member| QuickSquadPlayerItem {
+                    id: member.id,
+                    name: member.name,
+                    suggestion: None,
+                    staff_role: Some(member.role),
+                    staff_suggested: false,
+                    renewal: Some(QuickContractRenewalItem {
+                        before: member.terms.before,
+                        after: member.terms.after,
+                        wage: member.terms.wage,
+                        suggested: member.terms.suggested,
+                    }),
+                    attributes: Vec::new(),
+                })
+                .collect(),
+        })
+    })
+}
+
+#[tauri::command]
+fn stage_quick_staff_renewal(
+    id: u32,
+    staff: Vec<i32>,
+    editor: State<Editor>,
+) -> Result<Vec<ClubChangeItem>, String> {
+    editor.use_session(|save| {
+        save.stage_staff_renewal(id, &staff)
+            .map_err(|error| error.to_string())?;
+        Ok(save
+            .club_changes()
+            .into_iter()
+            .map(ClubChangeItem)
+            .collect())
+    })
+}
+
+#[tauri::command]
+fn stage_quick_squad(
+    id: u32,
+    players: Option<Vec<i32>>,
+    editor: State<Editor>,
+) -> Result<QuickSquadChanges, String> {
+    editor.use_session(|save| {
+        save.stage_quick_selection(id, players.as_deref())
+            .map_err(|error| error.to_string())?;
+        Ok(QuickSquadChanges::from_session(save))
+    })
+}
+
+#[tauri::command]
+fn undo_quick_squad(id: u32, editor: State<Editor>) -> Result<QuickSquadChanges, String> {
     editor.use_session(|save| {
         save.undo_quick_squad(id)
             .map_err(|error| error.to_string())?;
-        Ok(save
-            .changed_players()
-            .map(|player| PlayerProfile::from_player(save, player, false))
-            .collect())
+        Ok(QuickSquadChanges::from_session(save))
     })
 }
 
@@ -1899,6 +2337,206 @@ fn stage_club_staff_role_move(
             .into_iter()
             .map(ClubChangeItem)
             .collect())
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StaffSortColumn {
+    Name,
+    Role,
+    Club,
+}
+
+#[derive(Deserialize)]
+struct StaffSort {
+    column: StaffSortColumn,
+    descending: bool,
+    portuguese: bool,
+}
+
+#[tauri::command]
+fn find_staff(
+    query: String,
+    job: Option<u8>,
+    club: Option<i32>,
+    unattached: Option<bool>,
+    start: usize,
+    order: Option<StaffSort>,
+    editor: State<Editor>,
+) -> Result<Page<StaffDirectoryItem>, String> {
+    editor.use_session(|save| {
+        let order = order.map_or_else(StaffOrder::default, |sort| match sort.column {
+            StaffSortColumn::Name if sort.descending => StaffOrder::NameDescending,
+            StaffSortColumn::Name => StaffOrder::NameAscending,
+            StaffSortColumn::Role => StaffOrder::Role {
+                descending: sort.descending,
+                portuguese: sort.portuguese,
+            },
+            StaffSortColumn::Club => StaffOrder::Club {
+                descending: sort.descending,
+            },
+        });
+        let page = save.find_staff(
+            StaffSearch {
+                query: &query,
+                job,
+                club,
+                unattached,
+                order,
+            },
+            start,
+            50,
+        );
+        Ok(Page {
+            total: page.total,
+            items: page
+                .items
+                .into_iter()
+                .map(StaffDirectoryItem::from)
+                .collect(),
+        })
+    })
+}
+
+#[tauri::command]
+fn staff_profile(id: i32, editor: State<Editor>) -> Result<StaffProfileData, ProfileError> {
+    editor.use_session(|save| {
+        let profile = save.staff_profile(id)?;
+        Ok(StaffProfileData {
+            person: profile.person.into(),
+            contract: ClubStaffRowItem(profile.contract),
+            attributes: profile
+                .attributes
+                .into_iter()
+                .map(StaffAttributeItem)
+                .collect(),
+            pending_placement: profile.pending_placement.map(StaffDirectoryItem::from),
+            actions: StaffActionsData {
+                hire: profile.actions.hire,
+                move_club: profile.actions.move_club,
+                manager_swap: profile.actions.manager_swap,
+                manager_appointment: profile.actions.manager_appointment,
+                release: profile.actions.release,
+                roles: profile
+                    .actions
+                    .roles
+                    .into_iter()
+                    .map(ClubOptionItem)
+                    .collect(),
+                colleagues: profile
+                    .actions
+                    .colleagues
+                    .into_iter()
+                    .map(ClubOptionItem)
+                    .collect(),
+            },
+        })
+    })
+}
+
+#[tauri::command]
+fn stage_staff_profile(
+    id: i32,
+    fields: BTreeMap<String, String>,
+    attributes: BTreeMap<String, u16>,
+    editor: State<Editor>,
+) -> Result<StaffProfileChanges, ProfileError> {
+    editor.use_session(|save| {
+        save.stage_staff_profile(id, &fields, &attributes)?;
+        Ok(StaffProfileChanges {
+            clubs: save
+                .club_changes()
+                .into_iter()
+                .map(ClubChangeItem)
+                .collect(),
+            staff: save
+                .staff_attribute_changes()
+                .into_iter()
+                .map(StaffAttributeChangeItem)
+                .collect(),
+        })
+    })
+}
+
+#[tauri::command]
+fn undo_staff_attribute(
+    id: i32,
+    key: String,
+    editor: State<Editor>,
+) -> Result<Vec<StaffAttributeChangeItem>, String> {
+    editor.use_session(|save| {
+        save.undo_staff_attribute(id, &key);
+        Ok(save
+            .staff_attribute_changes()
+            .into_iter()
+            .map(StaffAttributeChangeItem)
+            .collect())
+    })
+}
+
+#[tauri::command]
+fn stage_staff_release(
+    staff: i32,
+    editor: State<Editor>,
+) -> Result<Vec<ClubChangeItem>, ProfileError> {
+    editor.use_session(|save| {
+        save.stage_staff_release(staff)?;
+        Ok(save
+            .club_changes()
+            .into_iter()
+            .map(ClubChangeItem)
+            .collect())
+    })
+}
+
+#[tauri::command]
+fn find_manager_appointment_clubs(
+    id: i32,
+    query: String,
+    start: usize,
+    editor: State<Editor>,
+) -> Result<Page<ClubOptionItem>, ProfileError> {
+    editor.use_session(|save| {
+        let page = save.find_manager_appointment_clubs(id, &query, start, 15)?;
+        Ok(Page {
+            total: page.total,
+            items: page.items.into_iter().map(ClubOptionItem).collect(),
+        })
+    })
+}
+
+#[tauri::command]
+fn stage_manager_appointment(
+    id: i32,
+    staff: i32,
+    wage: i32,
+    end: String,
+    editor: State<Editor>,
+) -> Result<Vec<ClubChangeItem>, ProfileError> {
+    editor.use_session(|save| {
+        save.stage_manager_appointment(id, staff, wage, &end)?;
+        Ok(save
+            .club_changes()
+            .into_iter()
+            .map(ClubChangeItem)
+            .collect())
+    })
+}
+
+#[tauri::command]
+fn find_staff_hiring_clubs(
+    id: i32,
+    query: String,
+    start: usize,
+    editor: State<Editor>,
+) -> Result<Page<ClubOptionItem>, ProfileError> {
+    editor.use_session(|save| {
+        let page = save.find_staff_hiring_clubs(id, &query, start, 15)?;
+        Ok(Page {
+            total: page.total,
+            items: page.items.into_iter().map(ClubOptionItem).collect(),
+        })
     })
 }
 
@@ -2586,7 +3224,13 @@ fn main() {
             open_save,
             search_save,
             plan_quick_squad,
+            plan_quick_staff,
+            stage_quick_staff,
+            plan_quick_staff_renewal,
+            stage_quick_staff_renewal,
             stage_quick_squad,
+            plan_destroy_rival,
+            stage_destroy_rival,
             undo_quick_squad,
             read_game_currency,
             find_clubs,
@@ -2615,6 +3259,14 @@ fn main() {
             stage_club_staff_role_move,
             stage_staff_club_move,
             find_staff_club_destinations,
+            find_staff,
+            staff_profile,
+            stage_staff_profile,
+            undo_staff_attribute,
+            stage_staff_release,
+            find_staff_hiring_clubs,
+            find_manager_appointment_clubs,
+            stage_manager_appointment,
             find_staff_hires,
             stage_staff_hire,
             stage_club_chairman_swap,

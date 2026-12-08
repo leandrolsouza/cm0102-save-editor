@@ -1,5 +1,18 @@
 import { locale, t } from "./i18n";
 
+export type ProfileListPosition = { index: number; total: number; ids: number[] };
+
+export function profileNeighbors({ index, total }: ProfileListPosition, kind: "player" | "staff"): string {
+  const [navigation, previous, next] = kind === "player"
+    ? ["playerNavigation", "previousPlayer", "nextPlayer"]
+    : ["staffNavigation", "previousStaff", "nextStaff"];
+  return `<div class="actions profile-neighbors" role="group" data-i18n-label="${navigation}">
+    <button class="button" type="button" data-${kind}-step="-1" data-i18n-label="${previous}" ${index === 0 ? "disabled" : ""}>‹ <span data-i18n="previous"></span></button>
+    <span class="muted">${index + 1} / ${total}</span>
+    <button class="button" type="button" data-${kind}-step="1" data-i18n-label="${next}" ${index + 1 >= total ? "disabled" : ""}><span data-i18n="next"></span> ›</button>
+  </div>`;
+}
+
 export function profileActionRow(form: string): string {
   return `<div class="profile-action-row">
     <span data-draft-status role="status"></span>

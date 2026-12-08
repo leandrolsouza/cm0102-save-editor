@@ -23,6 +23,11 @@ export type MoneyAmount = { numerator: bigint; denominator: bigint };
 const poundsUnit: CurrencyUnit = { code: "GBP", rate: denominator };
 export let displayCurrency = poundsUnit;
 
+export function gameAmountInPounds(amount: number, settings: GameCurrency | null): number {
+  const rate = (gameCurrencies[settings?.index ?? 0]?.[1] ?? 1) * (settings?.multiplier ?? 1);
+  return rate > 0 && Number.isFinite(rate) ? Math.floor(amount / rate) : amount;
+}
+
 export function configureCurrency(choice: CurrencyChoice, settings: GameCurrency | null): CurrencyCode {
   const code = choice === "auto" ? gameCurrencies[settings?.index ?? 0]?.[0] ?? "GBP" : choice;
   const multiplier = settings?.multiplier ?? 1;

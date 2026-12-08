@@ -140,12 +140,7 @@ impl Session {
                     player,
                     pending.map(|row| row.map(|id| (id != EMPTY).then_some(id))),
                 )?;
-                store(
-                    &mut self.preference_edits,
-                    id,
-                    original,
-                    valid.unwrap_or(original),
-                );
+                self.set_preference_edit(id, original, valid.unwrap_or(original));
             }
             ["preferences", list] => {
                 let list: usize = number(list)?;
@@ -156,7 +151,7 @@ impl Session {
                     .lists;
                 let mut pending = *self.preference_edits.get(&id).ok_or_else(unknown)?;
                 *pending.get_mut(list).ok_or_else(unknown)? = original[list];
-                store(&mut self.preference_edits, id, original, pending);
+                self.set_preference_edit(id, original, pending);
             }
             ["suspension", record] => {
                 let edits = self.suspension_edits.get_mut(&id).ok_or_else(unknown)?;

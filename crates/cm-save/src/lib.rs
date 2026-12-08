@@ -28,8 +28,11 @@ pub use session::{
     Abilities, AttributeCopyDraft, AttributeCopyRow, Change, Club, ClubChange, ClubDirectoryEntry,
     ClubField, ClubFinancialNews, ClubHonour, ClubOption, ClubPodium, ClubProfile, ClubStaffRow,
     ClubTransferClause, FutureTransfer, Identity, InternationalRecord, Page, PendingLoan, Player,
-    PlayerOrder, PlayerPosition, ProfileEdit, QuickSquadAction, QuickSquadField, QuickSquadPreview,
-    QuickSquadRow, RecruitmentCandidate, RecruitmentDepth, RecruitmentSelection, Session,
+    PlayerOrder, PlayerPosition, ProfileEdit, QuickAttributePreset, QuickPresetFit,
+    QuickSquadAction, QuickSquadField, QuickSquadPreview, QuickSquadRow, QuickSuggestionSide,
+    RecruitmentCandidate, RecruitmentDepth, RecruitmentSelection, Session, StaffActions,
+    StaffAttribute, StaffAttributeChange, StaffDirectoryEntry, StaffImprovementPreset,
+    StaffImprovementPreview, StaffOrder, StaffProfile, StaffRenewalPreview, StaffSearch,
 };
 pub use squad::{InjuryRecovery, SquadState};
 pub use suspensions::{NewSuspension, Suspension};

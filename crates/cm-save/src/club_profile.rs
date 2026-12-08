@@ -1,3 +1,12 @@
+#[path = "staff_profile.rs"]
+mod staff_profile;
+pub use staff_profile::{
+    StaffActions, StaffAttribute, StaffAttributeChange, StaffDirectoryEntry,
+    StaffImprovementPreset, StaffImprovementPreview, StaffOrder, StaffProfile, StaffRenewalPreview,
+    StaffSearch,
+};
+use staff_profile::{StaffAttributeEdit, StaffImprovementRequest, StaffRenewalUndo};
+
 use super::club_links::installation_club_name_key;
 use super::{
     CLUB_SIZE, Club, Country, Date, Patch, SAVED_VERSION_OFFSET, SECONDARY_COMPETITION_OFFSET,
@@ -1478,6 +1487,8 @@ pub struct ClubChange {
     pub honour_id: Option<usize>,
     pub honour_competition: Option<String>,
     pub honour_clubs: Vec<String>,
+    pub staff_renewal_batch: Option<u32>,
+    pub rival_batch: Option<u32>,
 }
 
 pub struct ClubHonour {
@@ -1793,6 +1804,12 @@ pub(super) struct StaffHire {
     patches: Vec<Patch>,
 }
 
+struct StaffRelease {
+    staff: i32,
+    slot: usize,
+    patches: [Patch; 4],
+}
+
 struct StaffRoleEdit {
     slots: [StaffRoleSlot; 2],
     patches: Vec<Patch>,
@@ -1863,10 +1880,19 @@ pub(super) struct ClubProfiles {
     staff_block: Option<Block>,
     nonplayer_block: Option<Block>,
     staff_roles: BTreeMap<i32, StaffRoleEdit>,
+    staff_releases: BTreeMap<i32, StaffRelease>,
+    staff_release_links: BTreeMap<i32, i32>,
     staff_club_move: Option<StaffClubMove>,
     pub(super) staff_hires: BTreeMap<i32, StaffHire>,
     chairman_swaps: BTreeMap<i32, StaffRoleEdit>,
     staff_terms: BTreeMap<(i32, i32, StaffTerm), Patch>,
+    staff_attributes: BTreeMap<(i32, &'static str), StaffAttributeEdit>,
+    staff_improvement_id: u32,
+    staff_improvement_preview: Option<(StaffImprovementRequest, StaffImprovementPreview)>,
+    staff_renewal_id: u32,
+    staff_renewal_preview: Option<(i32, u8, StaffRenewalPreview)>,
+    staff_renewal_undo: BTreeMap<(i32, i32), StaffRenewalUndo>,
+    nonplayer_owners: BTreeMap<i32, usize>,
     installments: BTreeMap<u64, InstallmentEdit>,
     completed_clauses: BTreeMap<u64, CompletedClauseEdit>,
     pub(super) managers: Option<ManagerMarket>,
@@ -2127,6 +2153,7 @@ impl ClubProfiles {
     pub(super) fn has_staff_role_exchange(&self, club: i32) -> bool {
         self.staff_roles.contains_key(&club)
             || self.staff_hires.contains_key(&club)
+            || self.staff_releases.contains_key(&club)
             || self
                 .staff_club_move
                 .as_ref()
@@ -2452,6 +2479,38 @@ impl ClubProfiles {
             .then_some((format, tier))
     }
 
+    pub(super) fn index_staff_release_links(
+        &mut self,
+        links: &[[i32; 2]],
+        staff_contracts: &BTreeMap<i32, ContractState>,
+    ) {
+        let mut unique = BTreeMap::new();
+        for (id, &[main, loan]) in links.iter().enumerate() {
+            if main >= 0 {
+                unique
+                    .entry(main)
+                    .and_modify(|owner| *owner = None)
+                    .or_insert(i32::try_from(id).ok().filter(|_| loan == -1));
+            }
+            if loan >= 0 {
+                unique.insert(loan, None);
+            }
+        }
+        self.staff_release_links = unique
+            .into_iter()
+            .filter_map(|(index, id)| {
+                let id = id.filter(|id| staff_contracts.contains_key(id))?;
+                Some((id, index))
+            })
+            .collect();
+    }
+
+    pub(super) fn record_nonplayer_owner(&mut self, id: i32) {
+        if id >= 0 {
+            *self.nonplayer_owners.entry(id).or_default() += 1;
+        }
+    }
+
     pub(super) fn has_changes(&self) -> bool {
         !self.edits.is_empty()
             || !self.ground_edits.is_empty()
@@ -2461,16 +2520,18 @@ impl ClubProfiles {
             || self.division_swap.is_some()
             || self.state_swap.is_some()
             || !self.staff_roles.is_empty()
+            || !self.staff_releases.is_empty()
             || self.staff_club_move.is_some()
             || !self.staff_hires.is_empty()
             || !self.chairman_swaps.is_empty()
             || !self.staff_terms.is_empty()
+            || !self.staff_attributes.is_empty()
             || !self.installments.is_empty()
             || !self.completed_clauses.is_empty()
             || self
                 .managers
                 .as_ref()
-                .is_some_and(|market| market.swap.is_some())
+                .is_some_and(|market| market.swap.is_some() || !market.appointments.is_empty())
     }
 
     pub(super) fn discard(&mut self) {
@@ -2482,14 +2543,20 @@ impl ClubProfiles {
         self.division_swap = None;
         self.state_swap = None;
         self.staff_roles.clear();
+        self.staff_releases.clear();
         self.staff_club_move = None;
         self.staff_hires.clear();
         self.chairman_swaps.clear();
         self.staff_terms.clear();
+        self.staff_attributes.clear();
+        self.staff_improvement_preview = None;
+        self.staff_renewal_preview = None;
+        self.staff_renewal_undo.clear();
         self.installments.clear();
         self.completed_clauses.clear();
         if let Some(market) = &mut self.managers {
             market.swap = None;
+            market.appointments.clear();
         }
     }
 
@@ -2501,10 +2568,22 @@ impl ClubProfiles {
             .chain(self.division_swap.iter().flat_map(|swap| &swap.patches))
             .chain(self.state_swap.iter().flat_map(|swap| &swap.patches))
             .chain(self.staff_roles.values().flat_map(|swap| &swap.patches))
+            .chain(
+                self.staff_releases
+                    .values()
+                    .flat_map(|release| &release.patches),
+            )
             .chain(self.staff_club_move.iter().flat_map(|edit| &edit.patches))
             .chain(self.staff_hires.values().flat_map(|edit| &edit.patches))
             .chain(self.chairman_swaps.values().flat_map(|swap| &swap.patches))
             .chain(self.staff_terms.values())
+            .chain(self.staff_attributes.values().map(|edit| &edit.patch))
+            .chain(
+                self.managers
+                    .iter()
+                    .flat_map(|market| market.appointments.values())
+                    .flat_map(|appointment| &appointment.patches),
+            )
             .chain(
                 self.managers
                     .iter()
@@ -3552,11 +3631,19 @@ impl Session {
                 .get(&slot.staff)
                 .filter(|contract| contract.club == id)?;
             let before = i32_at(&contract.terms?.raw, 0);
-            let after = self
+            let after = if self
                 .club_profiles
-                .staff_terms
-                .get(&(id, slot.staff, StaffTerm::Wage))
-                .map_or(before, |patch| i32_at(&patch.after, 0));
+                .staff_releases
+                .get(&id)
+                .is_some_and(|edit| edit.staff == slot.staff)
+            {
+                0
+            } else {
+                self.club_profiles
+                    .staff_terms
+                    .get(&(id, slot.staff, StaffTerm::Wage))
+                    .map_or(before, |patch| i32_at(&patch.after, 0))
+            };
             payroll.add(before, after)?;
         }
         Some(payroll)
@@ -3692,6 +3779,16 @@ impl Session {
         {
             linked.members.push(edit.staff);
             *linked.occupied_roles.entry(person.job).or_default() += 1;
+        }
+        if let Some(release) = self.club_profiles.staff_releases.get(&partner_id)
+            && let Some(position) = linked.members.iter().position(|&id| id == release.staff)
+        {
+            linked.members.remove(position);
+            if let Some(person) = self.person(release.staff)
+                && let Some(count) = linked.occupied_roles.get_mut(&person.job)
+            {
+                *count = count.saturating_sub(1);
+            }
         }
         if let Some(hire) = self.club_profiles.staff_hires.get(&partner_id)
             && let Some(person) = self.person(hire.staff)
@@ -3889,6 +3986,17 @@ impl Session {
     }
 
     fn staff_hire_link(&mut self, staff: i32) -> Result<Option<u64>> {
+        if self
+            .club_profiles
+            .staff_attributes
+            .contains_key(&(staff, staff_profile::PREFERRED_ROLE))
+        {
+            return Ok(None);
+        }
+        self.staff_unattached_link(staff)
+    }
+
+    fn staff_unattached_link(&mut self, staff: i32) -> Result<Option<u64>> {
         if self
             .club_profiles
             .staff_hires
@@ -5791,6 +5899,7 @@ impl Session {
         let staff_club_move = self.club_profiles.staff_club_move.as_ref();
         let incoming_staff = staff_club_move.filter(|edit| edit.clubs[1] == id);
         let pending_hire = self.club_profiles.staff_hires.get(&id);
+        let pending_release = self.club_profiles.staff_releases.get(&id);
         let outgoing_staff = staff_club_move.filter(|edit| edit.clubs[0] == id);
         let incoming_manager = self
             .club_profiles
@@ -5844,6 +5953,9 @@ impl Session {
             let people: Vec<_> = (0..count)
                 .filter_map(|slot| {
                     let position = offset + 4 * slot;
+                    if pending_release.is_some_and(|release| release.slot == position) {
+                        return None;
+                    }
                     if position == MANAGER_SLOT
                         && let Some(manager) = incoming_manager
                     {
@@ -6941,7 +7053,7 @@ impl Session {
         Ok(expanded)
     }
 
-    pub(super) fn plan_quick_balance(&mut self, id: i32, credit: i32) -> Result<(i32, i32)> {
+    fn quick_balance_values(&mut self, id: i32) -> Result<(i32, i32)> {
         let row = self.club_profile_row(id)?;
         let club = self.profile_club(id)?;
         let saved = row
@@ -6956,6 +7068,22 @@ impl Session {
             .and_then(|fields| fields.get(BALANCE.key))
             .and_then(|patch| BALANCE.value(&patch.after).parse::<i32>().ok())
             .unwrap_or(saved);
+        Ok((saved, before))
+    }
+
+    pub(super) fn plan_rival_balance(&mut self, id: i32, target: i32) -> Option<(i32, i32)> {
+        if !(-BALANCE_LIMIT..0).contains(&target)
+            || self.quick_squad.balance_before.contains_key(&id)
+            || self.quick_squad.rival_balances.contains_key(&id)
+        {
+            return None;
+        }
+        let (saved, before) = self.quick_balance_values(id).ok()?;
+        (before > target && saved != target).then_some((before, target))
+    }
+
+    pub(super) fn plan_quick_balance(&mut self, id: i32, credit: i32) -> Result<(i32, i32)> {
+        let (saved, before) = self.quick_balance_values(id)?;
         let after = before
             .checked_add(credit)
             .filter(|amount| credit > 0 && (-BALANCE_LIMIT..=BALANCE_LIMIT).contains(amount))
@@ -7022,9 +7150,14 @@ impl Session {
                 let staff = staff.parse::<i32>().map_err(|_| unavailable())?;
                 if self
                     .club_profiles
-                    .staff_club_move
-                    .as_ref()
-                    .is_some_and(|edit| edit.staff == staff)
+                    .staff_releases
+                    .get(&id)
+                    .is_some_and(|release| release.staff == staff)
+                    || self
+                        .club_profiles
+                        .staff_club_move
+                        .as_ref()
+                        .is_some_and(|edit| edit.staff == staff)
                 {
                     return Err(unavailable());
                 }
@@ -7412,11 +7545,13 @@ impl Session {
             self.club_profiles.put_ground_edit(stadium, edit);
         }
         let edits = self.club_profiles.edits.entry(id).or_default();
-        if updates.get(BALANCE.key).is_some_and(|patch| {
+        let balance_changed = updates.get(BALANCE.key).is_some_and(|patch| {
             patch.as_ref().map(|patch| patch.after.as_ref())
                 != edits.get(BALANCE.key).map(|patch| patch.after.as_ref())
-        }) {
+        });
+        if balance_changed {
             self.quick_squad.balance_before.remove(&id);
+            self.quick_squad.detach_rival_balance(id);
         }
         for (field, patch) in updates {
             if let Some(patch) = patch {
@@ -7429,6 +7564,17 @@ impl Session {
             self.club_profiles.edits.remove(&id);
         }
         for (key, patch) in staff_terms {
+            let (club, staff, field) = key;
+            if field == StaffTerm::End
+                && self
+                    .club_profiles
+                    .staff_terms
+                    .get(&key)
+                    .map(|patch| &patch.after)
+                    != patch.as_ref().map(|patch| &patch.after)
+            {
+                self.club_profiles.staff_renewal_undo.remove(&(club, staff));
+            }
             if let Some(patch) = patch {
                 self.club_profiles.staff_terms.insert(key, patch);
             } else {
@@ -7442,8 +7588,33 @@ impl Session {
     }
 
     pub fn undo_club_field(&mut self, id: i32, key: &str, ground: Option<i32>) -> Result<()> {
+        if let Some(batch) = key
+            .strip_prefix("staff_renewal_batch_")
+            .and_then(|value| value.parse::<u32>().ok())
+        {
+            let members: Vec<_> = self
+                .club_profiles
+                .staff_renewal_undo
+                .iter()
+                .filter_map(|(&(club, staff), undo)| {
+                    (club == id && undo.batch == batch).then_some(staff)
+                })
+                .collect();
+            if members.is_empty() {
+                return Err(super::quick_squad::stale_preview());
+            }
+            for staff in members {
+                self.undo_staff_renewal_end(id, staff);
+            }
+            return Ok(());
+        }
         if key == BALANCE.key
-            && let Some(&before) = self.quick_squad.balance_before.get(&id)
+            && let Some(before) = self
+                .quick_squad
+                .balance_before
+                .get(&id)
+                .copied()
+                .or_else(|| self.quick_squad.rival_balances.get(&id).map(|cash| cash.1))
         {
             self.stage_club(id, &BTreeMap::from([(key.into(), before.to_string())]))?;
             return Ok(());
@@ -7481,6 +7652,16 @@ impl Session {
             edits.remove(&offset);
             return Ok(());
         }
+        if key == "staff_manager_appointment" {
+            if let Some(market) = &mut self.club_profiles.managers {
+                market.appointments.remove(&id);
+            }
+            return Ok(());
+        }
+        if key == "staff_release" {
+            self.club_profiles.staff_releases.remove(&id);
+            return Ok(());
+        }
         if key == "staff_hire" {
             if self.club_profiles.staff_hires.remove(&id).is_some() {
                 return Ok(());
@@ -7512,6 +7693,12 @@ impl Session {
             return Err(invalid("Troca de treinadores pendente indisponível."));
         }
         if let Some((field, staff)) = StaffTerm::from_key(key) {
+            if field == StaffTerm::End
+                && let Ok(staff) = staff.parse()
+                && self.undo_staff_renewal_end(id, staff)
+            {
+                return Ok(());
+            }
             return staff
                 .parse::<i32>()
                 .ok()
@@ -7614,6 +7801,10 @@ impl Session {
                         ground_clubs: Vec::new(),
                         honour_id: None,
                         honour_competition: None,
+                        staff_renewal_batch: None,
+                        rival_batch: (field.key == BALANCE.key)
+                            .then(|| self.quick_squad.rival_balances.get(&id).map(|cash| cash.0))
+                            .flatten(),
                         honour_clubs: Vec::new(),
                     })
                 })
@@ -7671,6 +7862,8 @@ impl Session {
                 ground_clubs: Vec::new(),
                 honour_id: None,
                 honour_competition: None,
+                staff_renewal_batch: None,
+                rival_batch: None,
                 honour_clubs: Vec::new(),
             });
         }
@@ -7696,6 +7889,8 @@ impl Session {
                 ground_clubs: Vec::new(),
                 honour_id: None,
                 honour_competition: None,
+                staff_renewal_batch: None,
+                rival_batch: None,
                 honour_clubs: Vec::new(),
             });
         }
@@ -7734,6 +7929,8 @@ impl Session {
                     ground_clubs: Vec::new(),
                     honour_id: None,
                     honour_competition: None,
+                    staff_renewal_batch: None,
+                    rival_batch: None,
                     honour_clubs: Vec::new(),
                 });
             }
@@ -7758,6 +7955,8 @@ impl Session {
                     ground_clubs: Vec::new(),
                     honour_id: None,
                     honour_competition: None,
+                    staff_renewal_batch: None,
+                    rival_batch: None,
                     honour_clubs: Vec::new(),
                 });
             }
@@ -7806,6 +8005,8 @@ impl Session {
                 ground_clubs: Vec::new(),
                 honour_id: None,
                 honour_competition: None,
+                staff_renewal_batch: None,
+                rival_batch: None,
                 honour_clubs: Vec::new(),
             });
         }
@@ -7826,6 +8027,67 @@ impl Session {
                 ground_clubs: Vec::new(),
                 honour_id: None,
                 honour_competition: None,
+                staff_renewal_batch: (field == StaffTerm::End)
+                    .then(|| {
+                        self.club_profiles
+                            .staff_renewal_undo
+                            .get(&(id, staff))
+                            .map(|undo| undo.batch)
+                    })
+                    .flatten(),
+                rival_batch: None,
+                honour_clubs: Vec::new(),
+            });
+        }
+        if let Some(market) = &self.club_profiles.managers {
+            for (&id, appointment) in &market.appointments {
+                let (Some(club), Some(person)) = (self.club(id), self.person(appointment.staff))
+                else {
+                    continue;
+                };
+                changes.push(ClubChange {
+                    id,
+                    name: club.name.clone(),
+                    field: "staff_manager_appointment".into(),
+                    label: person.name.clone().into(),
+                    section: "squad",
+                    before: "—".into(),
+                    after: format!(
+                        "{} · £{}/semana · {}",
+                        appointment.scheduled.iso(),
+                        appointment.wage,
+                        appointment.end.iso()
+                    ),
+                    ground_id: None,
+                    ground_name: None,
+                    ground_clubs: Vec::new(),
+                    honour_id: None,
+                    honour_competition: None,
+                    staff_renewal_batch: None,
+                    rival_batch: None,
+                    honour_clubs: Vec::new(),
+                });
+            }
+        }
+        for (&id, release) in &self.club_profiles.staff_releases {
+            let (Some(club), Some(person)) = (self.club(id), self.person(release.staff)) else {
+                continue;
+            };
+            changes.push(ClubChange {
+                id,
+                name: club.name.clone(),
+                field: "staff_release".into(),
+                label: person.name.clone().into(),
+                section: "squad",
+                before: club.name.clone(),
+                after: "Sem clube".into(),
+                ground_id: None,
+                ground_name: None,
+                ground_clubs: Vec::new(),
+                honour_id: None,
+                honour_competition: None,
+                staff_renewal_batch: None,
+                rival_batch: None,
                 honour_clubs: Vec::new(),
             });
         }
@@ -7852,6 +8114,8 @@ impl Session {
                 ground_clubs: Vec::new(),
                 honour_id: None,
                 honour_competition: None,
+                staff_renewal_batch: None,
+                rival_batch: None,
                 honour_clubs: Vec::new(),
             });
         }
@@ -7872,6 +8136,8 @@ impl Session {
                 ground_clubs: Vec::new(),
                 honour_id: None,
                 honour_competition: None,
+                staff_renewal_batch: None,
+                rival_batch: None,
                 honour_clubs: Vec::new(),
             });
         }
@@ -7903,6 +8169,8 @@ impl Session {
                     ground_clubs: Vec::new(),
                     honour_id: None,
                     honour_competition: None,
+                    staff_renewal_batch: None,
+                    rival_batch: None,
                     honour_clubs: Vec::new(),
                 });
             }
@@ -7946,6 +8214,8 @@ impl Session {
                         ground_clubs: affected,
                         honour_id: None,
                         honour_competition: None,
+                        staff_renewal_batch: None,
+                        rival_batch: None,
                         honour_clubs: Vec::new(),
                     });
                 }
@@ -8023,6 +8293,8 @@ impl Session {
                         .label
                         .clone(),
                 ),
+                staff_renewal_batch: None,
+                rival_batch: None,
                 honour_clubs: clubs
                     .into_iter()
                     .map(|id| self.honour_club_name(id))

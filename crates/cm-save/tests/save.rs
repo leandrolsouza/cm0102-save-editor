@@ -1,8 +1,8 @@
 use cm_save::{
     Abilities, Error, Index, InjuryRecovery, InternationalRecord, LoanOptions, NewLoanRequest,
     NewSuspension, PlayerOrder, PreferenceIds, ProfileEdit, QuickSquadAction, QuickSquadField,
-    RecruitmentSelection, ScheduledTransferRequest, Session, SquadState, TransferConditions,
-    TransferExchangeRequest, TransferKind, TransferRequest,
+    RecruitmentSelection, ScheduledTransferRequest, Session, SquadState, StaffOrder, StaffSearch,
+    TransferConditions, TransferExchangeRequest, TransferKind, TransferRequest,
 };
 use std::{
     collections::BTreeMap,
@@ -513,6 +513,226 @@ fn swaps_staff_roles_and_rejects_members_in_multiple_slots() {
 }
 
 #[test]
+fn staff_profile_preserves_unedited_bytes_and_undoes_one_attribute() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let mut club = [0; 581];
+    put_text(&mut club, 4, b"Test Club");
+    for slot in (191..=211).step_by(4).chain((415..=471).step_by(4)) {
+        put32(&mut club, slot, -1);
+    }
+    put32(&mut club, 415, 0);
+    let mut general = [0; 3952];
+    put_text(&mut general, 2004, b"3.9.68");
+    put32(&mut general, 3944, (2001 << 16) | 194);
+    let mut staff = [0; 110 * 18];
+    for (id, person) in staff.chunks_exact_mut(110).enumerate() {
+        put32(person, 0, id as i32);
+        for offset in [8, 12, 57, 97, 101, 105] {
+            put32(person, offset, -1);
+        }
+    }
+    put32(&mut staff, 57, 0);
+    staff[61] = 15; // A player who also coaches.
+    put32(&mut staff, 97, 0);
+    put32(&mut staff, 105, 0);
+    staff[110 + 61] = 10;
+    put32(&mut staff, 110 + 4, 1);
+    put32(&mut staff, 110 + 105, 1);
+    let mut names = [0; 120];
+    put_text(&mut names, 0, b"Dual coach");
+    put_text(&mut names, 60, b"Free physio");
+    let mut nonplayers = [0; 68 * 2];
+    nonplayers[4..6].copy_from_slice(&120i16.to_le_bytes());
+    nonplayers[16] = (-35i8) as u8;
+    nonplayers[18] = 11;
+    put32(&mut nonplayers[68..], 0, 1);
+    let original = container(&[
+        ("club.dat", &club),
+        ("general.dat", &general),
+        ("staff.dat", &staff),
+        ("player.dat", &[0; 70]),
+        ("nonplayer.dat", &nonplayers),
+        ("first_names.dat", &names),
+        ("second_names.dat", &[]),
+        ("common_names.dat", &[]),
+    ]);
+    fs::write(&source, &original).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    assert_eq!(save.find_staff(StaffSearch::default(), 1, 1).total, 2);
+    assert_eq!(
+        save.find_staff(
+            StaffSearch {
+                query: "dual",
+                job: Some(8),
+                club: Some(0),
+                unattached: Some(false),
+                ..StaffSearch::default()
+            },
+            0,
+            1
+        )
+        .items[0]
+            .id,
+        0
+    );
+    assert_eq!(
+        save.find_staff(
+            StaffSearch {
+                job: Some(10),
+                unattached: Some(true),
+                ..StaffSearch::default()
+            },
+            0,
+            1
+        )
+        .items[0]
+            .id,
+        1
+    );
+    for (order, expected) in [
+        (StaffOrder::NameDescending, [1, 0]),
+        (
+            StaffOrder::Role {
+                descending: false,
+                portuguese: true,
+            },
+            [1, 0],
+        ),
+        (
+            StaffOrder::Role {
+                descending: false,
+                portuguese: false,
+            },
+            [0, 1],
+        ),
+        (StaffOrder::Club { descending: true }, [0, 1]),
+    ] {
+        for (start, id) in expected.into_iter().enumerate() {
+            assert_eq!(
+                save.find_staff(
+                    StaffSearch {
+                        order,
+                        ..StaffSearch::default()
+                    },
+                    start,
+                    1
+                )
+                .items[0]
+                    .id,
+                id
+            );
+        }
+    }
+    let profile = save.staff_profile(0).unwrap();
+    let rating = |key| {
+        profile
+            .attributes
+            .iter()
+            .find(|item| item.key == key)
+            .unwrap()
+    };
+    assert_eq!(rating("coaching").value, 9);
+    assert_eq!(rating("coaching_style").value, 2);
+    assert!(rating("coaching_style").editable);
+    assert_eq!(rating("coaching_style").options.len(), 3);
+    let preset = cm_save::StaffImprovementPreset::Outfield;
+    let preview = save.preview_staff_improvement(0, preset, 20).unwrap();
+    assert_eq!(preview.members.len(), 1);
+    let member = &preview.members[0];
+    assert_eq!(member.id, 0);
+    assert!(member.suggested);
+    assert_eq!(member.attributes.len(), 1);
+    let rating = &member.attributes[0];
+    assert_eq!(
+        (rating.key, rating.before, rating.after),
+        ("coaching", 9, 20)
+    );
+    assert!(!save.has_pending_changes());
+    assert!(save.stage_staff_improvement(preview.id, &[0, 1]).is_err());
+    assert!(!save.has_pending_changes());
+    save.stage_staff_profile(0, &Default::default(), &[("coaching".into(), 16)].into())
+        .unwrap();
+    assert!(save.stage_staff_improvement(preview.id, &[0]).is_err());
+    assert_eq!(save.staff_attribute_changes()[0].after, 16);
+    let preview = save.preview_staff_improvement(0, preset, 15).unwrap();
+    assert!(preview.members.is_empty());
+    let scouting = save
+        .preview_staff_improvement(0, cm_save::StaffImprovementPreset::Scouting, 20)
+        .unwrap();
+    assert!(!scouting.members[0].suggested);
+    assert_eq!(scouting.members[0].attributes.len(), 2);
+    save.stage_staff_improvement(scouting.id, &[0]).unwrap();
+    let changes = save.staff_attribute_changes();
+    assert_eq!(changes.len(), 3);
+    assert!(
+        changes
+            .iter()
+            .any(|field| field.key == "coaching" && field.after == 16)
+    );
+    for field in changes {
+        save.undo_staff_attribute(field.id, field.key);
+    }
+    assert!(!save.has_pending_changes());
+    assert!(
+        save.stage_staff_profile(
+            0,
+            &Default::default(),
+            &[("coaching".into(), 16), ("physiotherapy".into(), 21),].into()
+        )
+        .is_err()
+    );
+    assert!(!save.has_pending_changes());
+    save.stage_staff_profile(
+        0,
+        &Default::default(),
+        &[("coaching_style".into(), 2)].into(),
+    )
+    .unwrap();
+    assert!(!save.has_pending_changes());
+    save.stage_staff_profile(
+        0,
+        &Default::default(),
+        &[
+            ("coaching".into(), 16),
+            ("home_reputation".into(), 4_500),
+            ("coaching_style".into(), 3),
+        ]
+        .into(),
+    )
+    .unwrap();
+    assert_eq!(save.staff_attribute_changes().len(), 3);
+    save.undo_staff_attribute(0, "home_reputation");
+    save.export(&copy).unwrap();
+    let reopened = Session::open(&copy).unwrap().staff_profile(0).unwrap();
+    assert_eq!(
+        reopened
+            .attributes
+            .iter()
+            .find(|field| field.key == "coaching")
+            .unwrap()
+            .value,
+        16
+    );
+    assert_eq!(fs::read(&source).unwrap(), original);
+    let block = Index::open(&source)
+        .unwrap()
+        .block("nonplayer.dat")
+        .unwrap();
+    let exported = fs::read(copy).unwrap();
+    let changed = original
+        .iter()
+        .zip(exported.iter())
+        .enumerate()
+        .filter_map(|(offset, (before, after))| (before != after).then_some(offset as u64))
+        .collect::<Vec<_>>();
+    assert_eq!(exported.len(), original.len());
+    assert_eq!(changed, [block.offset + 16, block.offset + 18]);
+    assert_eq!(exported[block.offset as usize + 18], 15);
+}
+
+#[test]
 fn hires_unattached_staff_at_separate_clubs_without_replacing_contract_records() {
     let dir = FixtureDir::new();
     let source = dir.0.join("test.sav");
@@ -540,6 +760,7 @@ fn hires_unattached_staff_at_separate_clubs_without_replacing_contract_records()
     let mut staff = [0; 330];
     put32(&mut staff, 8, -1);
     put32(&mut staff, 12, -1);
+    put32(&mut staff, 36, -1);
     put32(&mut staff, 57, -1);
     staff[61] = 10;
     put32(&mut staff, 97, -1);
@@ -609,6 +830,64 @@ fn hires_unattached_staff_at_separate_clubs_without_replacing_contract_records()
         other_profile.staff[0].ends_on.as_deref(),
         Some("2003-06-30")
     );
+
+    reopened
+        .stage_club(
+            0,
+            &[
+                ("staff_end_0".into(), "2002-07-01".into()),
+                ("staff_wage_0".into(), "550".into()),
+            ]
+            .into(),
+        )
+        .unwrap();
+    let preview = reopened.preview_staff_renewal(0, 3).unwrap();
+    assert_eq!(preview.members.len(), 1);
+    let member = &preview.members[0];
+    assert_eq!(member.id, 0);
+    assert_eq!(member.terms.before, "2002-07-01");
+    assert_eq!(member.terms.after, "2005-07-01");
+    assert_eq!(member.terms.wage, 550);
+    assert!(member.terms.suggested);
+    assert!(reopened.stage_staff_renewal(preview.id, &[0, 1]).is_err());
+    reopened.stage_staff_renewal(preview.id, &[0]).unwrap();
+    assert!(reopened.club_changes().iter().any(|change| {
+        change.field == "staff_end_0" && change.staff_renewal_batch == Some(preview.id)
+    }));
+    let renewed = reopened.club_profile(0).unwrap();
+    assert_eq!(renewed.staff[0].ends_on.as_deref(), Some("2005-07-01"));
+    assert_eq!(renewed.staff[0].wage, Some(550));
+    let untouched = reopened.club_profile(1).unwrap();
+    assert_eq!(untouched.staff[0].ends_on, other_profile.staff[0].ends_on);
+    assert_eq!(untouched.staff[0].wage, other_profile.staff[0].wage);
+    reopened
+        .undo_club_field(0, &format!("staff_renewal_batch_{}", preview.id), None)
+        .unwrap();
+    let restored = reopened.club_profile(0).unwrap();
+    assert_eq!(restored.staff[0].ends_on.as_deref(), Some("2002-07-01"));
+    assert_eq!(restored.staff[0].wage, Some(550));
+    reopened.undo_club_field(0, "staff_end_0", None).unwrap();
+    reopened.undo_club_field(0, "staff_wage_0", None).unwrap();
+
+    reopened.stage_staff_release(0).unwrap();
+    assert!(reopened.club_profile(0).unwrap().staff.is_empty());
+    assert!(
+        reopened
+            .staff_profile(0)
+            .unwrap()
+            .pending_placement
+            .unwrap()
+            .unattached
+    );
+    assert!(reopened.stage_staff_release(0).is_err());
+    reopened.undo_club_field(0, "staff_release", None).unwrap();
+    assert_eq!(reopened.staff_profile(0).unwrap().contract.wage, Some(500));
+    reopened.stage_staff_release(0).unwrap();
+    let released = dir.0.join("occupied.sav");
+    reopened.export(&released).unwrap();
+    let mut released = Session::open(&released).unwrap();
+    assert!(released.staff_profile(0).unwrap().person.unattached);
+    assert_eq!(released.staff_profile(1).unwrap().contract.wage, Some(600));
 
     let linked_source = dir.0.join("linked.sav");
     let mut linked_bytes = bytes;
@@ -3862,6 +4141,50 @@ fn exports_a_transfer_with_a_release_and_current_contract_edit() {
     };
     let abilities = save.player(0).unwrap().abilities;
     assert!(save.can_schedule_transfer(save.player(0).unwrap()));
+    save.stage_player_profile(
+        0,
+        profile(abilities, Some(terms.clone()), None, None, ["João", "", ""]),
+    )
+    .unwrap();
+    let renewal = save
+        .preview_quick_action(
+            0,
+            None,
+            cm_save::QuickSquadAction::RenewContracts { years: 3 },
+        )
+        .unwrap();
+    assert_eq!(renewal.rows.len(), 1);
+    let row = renewal.rows[0].renewal.as_ref().unwrap();
+    assert_eq!(
+        (
+            row.before.as_str(),
+            row.after.as_str(),
+            row.wage,
+            row.suggested
+        ),
+        ("2001-10-31", "2004-10-31", 1_600, true)
+    );
+    assert!(save.stage_quick_squad(renewal.id).is_err());
+    assert!(save.stage_quick_selection(renewal.id, Some(&[1])).is_err());
+    save.stage_quick_selection(renewal.id, Some(&[0])).unwrap();
+    let renewed = save
+        .contract_terms(save.player(0).unwrap())
+        .unwrap()
+        .1
+        .unwrap();
+    assert_eq!(renewed.ends_on.as_deref(), Some("2004-10-31"));
+    assert_eq!(renewed.wage, 1_600);
+    assert!(
+        save.contract_terms(save.player(1).unwrap())
+            .unwrap()
+            .1
+            .is_none()
+    );
+    save.undo_quick_squad(renewal.id).unwrap();
+    assert_eq!(
+        save.contract_terms(save.player(0).unwrap()).unwrap().1,
+        Some(terms.clone())
+    );
     assert!(
         save.stage_player_profile(
             0,
@@ -5110,7 +5433,30 @@ fn quick_squad_checks_the_preview_and_preserves_other_fields_during_undo_and_exp
     let mut players = [0; 3 * 70];
     players[..140].copy_from_slice(&base[player..player + 140]);
     put32(&mut players, 140, 910);
-    let mut fitness = [0; 31 * 3];
+    players[20] = 15;
+    players[23] = 17;
+    players[24] = 15;
+    players[140 + 20] = 20;
+    players[140 + 23] = 15;
+    players[140 + 24] = 14;
+    let mut fitness = [0; 31 * 3 + 4 + 48 + 10];
+    put32(&mut fitness, 31 * 3, 1);
+    fitness[31 * 3 + 4] = u8::MAX;
+    let mut general = [0; 3952];
+    put32(&mut general, 3944, (2001 << 16) + 15);
+    let mut preferences = [u8::MAX; 52 * 2];
+    put32(&mut preferences, 0, 0);
+    put32(&mut preferences, 52, 1);
+    for (slot, id) in [89, 90, 91].into_iter().enumerate() {
+        put32(&mut preferences, 16 + 4 * slot, id);
+    }
+    let mut clubs = [0; 581 * 4];
+    let clubs_start = index.block("club.dat").unwrap().offset as usize;
+    clubs[..581].copy_from_slice(&base[clubs_start..clubs_start + 581]);
+    for (row, id) in clubs[581..].chunks_exact_mut(581).zip(89..=91) {
+        put32(row, 0, id);
+        put_text(row, 4, format!("Club {id}").as_bytes());
+    }
     for (i, (team, condition, morale)) in [(1, 9_000_i16, 8), (1, 9_800, 12), (2, 7_500, 9)]
         .into_iter()
         .enumerate()
@@ -5119,6 +5465,7 @@ fn quick_squad_checks_the_preview_and_preserves_other_fields_during_undo_and_exp
         put32(&mut base, row, i as i32);
         put32(&mut base, row + 57, 88);
         base[row + 94] = team;
+        put32(&mut base, row + 101, if i < 2 { i as i32 } else { -1 });
         players[70 * i + 69] = morale;
         put32(&mut fitness, 31 * i, 2001 << 16);
         put_text(&mut fitness, 31 * i + 8, &condition.to_le_bytes());
@@ -5131,19 +5478,106 @@ fn quick_squad_checks_the_preview_and_preserves_other_fields_during_undo_and_exp
             let start = block.offset as usize;
             (
                 name,
-                if name == "player.dat" {
-                    &players[..]
-                } else {
-                    &base[start..start + block.size as usize]
+                match name {
+                    "player.dat" => &players[..],
+                    "club.dat" => &clubs[..],
+                    _ => &base[start..start + block.size as usize],
                 },
             )
         })
         .collect();
     blocks.push(("injury.dat", &fitness));
+    blocks.push(("general.dat", &general));
+    blocks.push(("Preferences.dat", &preferences));
     let bytes = container(&blocks);
     fs::write(&source, &bytes).unwrap();
 
     let mut save = Session::open(&source).unwrap();
+    let rival = save
+        .preview_quick_action(
+            88,
+            None,
+            QuickSquadAction::DestroyRival {
+                balance: -100_000_000,
+            },
+        )
+        .unwrap();
+    assert_eq!(rival.injury_slots, 1);
+    assert_eq!(rival.rows.len(), 6);
+    assert!(rival.rows.iter().all(|row| row.player_id != 910));
+    let injuries: Vec<_> = rival
+        .rows
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| (row.field == QuickSquadField::Injury).then_some(index))
+        .collect();
+    assert!(
+        save.stage_destroy_rival(rival.id, &injuries, false, &BTreeMap::new())
+            .is_err()
+    );
+    assert_eq!(save.changed_players().count(), 0);
+    let selected: Vec<_> = rival
+        .rows
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| {
+            (row.player_id == 121 && row.field != QuickSquadField::Morale).then_some(index)
+        })
+        .collect();
+    assert!(
+        save.stage_destroy_rival(rival.id, &selected, false, &BTreeMap::new())
+            .is_err()
+    );
+    assert_eq!(save.changed_players().count(), 0);
+    let injury = *selected
+        .iter()
+        .find(|index| rival.rows[**index].field == QuickSquadField::Injury)
+        .unwrap();
+    save.stage_destroy_rival(rival.id, &selected, false, &BTreeMap::from([(injury, 1)]))
+        .unwrap();
+    assert_eq!(save.changed_players().count(), 1);
+    let pending = save.pending_squad_state(save.player(121).unwrap()).unwrap();
+    assert_eq!((pending.fitness, pending.morale), (Some(1_000), 8));
+    assert_eq!(pending.injury.unwrap().full_days, 181);
+    let preferences = save.preferences(save.player(121).unwrap()).unwrap();
+    assert_eq!(
+        preferences.pending.unwrap()[1]
+            .each_ref()
+            .map(|slot| slot.as_ref().unwrap().id),
+        [89, 88, 91]
+    );
+    save.undo_quick_squad(rival.id).unwrap();
+    assert_eq!(save.changed_players().count(), 0);
+    assert!(
+        save.preferences(save.player(121).unwrap())
+            .unwrap()
+            .pending
+            .is_none()
+    );
+    let winger = cm_save::QuickAttributePreset::Winger;
+    use cm_save::QuickSuggestionSide::{Both, Left, Right};
+    for side in [Both, Right, Left] {
+        assert_eq!(
+            save.quick_attribute_preset_fit(save.player(121).unwrap(), winger, side),
+            Some(cm_save::QuickPresetFit {
+                position: ("attacking_midfielder", 15),
+                sides: vec![("right_side", 17), ("left_side", 15)],
+            })
+        );
+    }
+    for side in [Both, Right] {
+        assert_eq!(
+            save.quick_attribute_preset_fit(save.player(910).unwrap(), winger, side),
+            Some(cm_save::QuickPresetFit {
+                position: ("attacking_midfielder", 20),
+                sides: vec![("right_side", 15)],
+            })
+        );
+    }
+    assert_eq!(
+        save.quick_attribute_preset_fit(save.player(910).unwrap(), winger, Left),
+        None
+    );
     let preview = save
         .preview_quick_squad(88, Some(1), QuickSquadField::Fitness, 9_500)
         .unwrap();
@@ -5254,6 +5688,143 @@ fn quick_squad_checks_the_preview_and_preserves_other_fields_during_undo_and_exp
             .all(|field| !field.edited)
     );
     save.undo_quick_squad(attributes.id).unwrap();
+    for (preset, keys) in [
+        (
+            cm_save::QuickAttributePreset::Sweeper,
+            &["positioning", "marking", "jumping"][..],
+        ),
+        (
+            cm_save::QuickAttributePreset::WideMidfielder,
+            &["movement", "technique", "dribbling", "teamwork"][..],
+        ),
+        (
+            cm_save::QuickAttributePreset::WingBack,
+            &["positioning", "technique", "dribbling", "teamwork"][..],
+        ),
+        (
+            cm_save::QuickAttributePreset::SecondStriker,
+            &[
+                "movement",
+                "technique",
+                "jumping",
+                "dribbling",
+                "positioning",
+                "passing",
+            ][..],
+        ),
+        (
+            cm_save::QuickAttributePreset::CentralMidfielder,
+            &["movement", "technique", "dribbling", "positioning"][..],
+        ),
+        (
+            cm_save::QuickAttributePreset::Winger,
+            &["dribbling", "technique", "positioning", "passing"][..],
+        ),
+        (
+            cm_save::QuickAttributePreset::AttackingMidfielder,
+            &["technique", "work_rate", "positioning", "dribbling"][..],
+        ),
+        (
+            cm_save::QuickAttributePreset::Goalkeeper,
+            &[
+                "handling",
+                "aggression",
+                "agility",
+                "jumping",
+                "positioning",
+            ][..],
+        ),
+        (
+            cm_save::QuickAttributePreset::CentreBack,
+            &["positioning", "marking"][..],
+        ),
+        (
+            cm_save::QuickAttributePreset::DefensiveMidfielder,
+            &[
+                "positioning",
+                "agility",
+                "determination",
+                "movement",
+                "dribbling",
+                "passing",
+            ][..],
+        ),
+        (
+            cm_save::QuickAttributePreset::FullBack,
+            &[
+                "dribbling",
+                "positioning",
+                "technique",
+                "teamwork",
+                "stamina",
+                "passing",
+            ][..],
+        ),
+        (
+            cm_save::QuickAttributePreset::Striker,
+            &[
+                "jumping",
+                "movement",
+                "determination",
+                "heading",
+                "passing",
+                "technique",
+                "work_rate",
+            ][..],
+        ),
+    ] {
+        let preview = save
+            .preview_quick_action(88, None, QuickSquadAction::AttributePreset(preset))
+            .unwrap();
+        assert!(keys.iter().all(|key| {
+            preview
+                .rows
+                .iter()
+                .any(|row| row.field.attribute_key() == Some(*key))
+        }));
+        assert!(preview.rows.iter().all(|row| {
+            keys.contains(&row.field.attribute_key().unwrap()) && row.after > row.before
+        }));
+        assert!(
+            save.attributes(save.player(121).unwrap())
+                .all(|field| !field.edited)
+        );
+        save.stage_quick_selection(preview.id, Some(&[121]))
+            .unwrap();
+        for field in save.attributes(save.player(121).unwrap()) {
+            let row = preview
+                .rows
+                .iter()
+                .find(|row| row.player_id == 121 && row.field.attribute_key() == Some(field.key));
+            assert_eq!(field.edited, row.is_some());
+            if let Some(row) = row {
+                assert_eq!((field.original, field.value), (row.before, row.after));
+            }
+        }
+        assert!(
+            save.attributes(save.player(910).unwrap())
+                .all(|field| !field.edited)
+        );
+        save.undo_quick_squad(preview.id).unwrap();
+        assert!(
+            save.attributes(save.player(121).unwrap())
+                .all(|field| !field.edited)
+        );
+    }
+    let preview = save
+        .preview_quick_action(88, None, QuickSquadAction::AttributePreset(winger))
+        .unwrap();
+    save.stage_quick_selection(preview.id, Some(&[910]))
+        .unwrap();
+    assert!(
+        save.attributes(save.player(910).unwrap())
+            .any(|field| field.edited)
+    );
+    assert!(
+        save.attributes(save.player(121).unwrap())
+            .all(|field| !field.edited)
+    );
+    save.undo_quick_squad(preview.id).unwrap();
     save.undo_quick_squad(recovery.id).unwrap();
     save.export(&copy).unwrap();
     assert_eq!(fs::read(&source).unwrap(), bytes);

@@ -1,5 +1,7 @@
 use super::{FIELDS, Player, Session};
 
+const MIN_POSITION: i32 = 15;
+
 pub struct PlayerPosition {
     pub roles: Vec<&'static str>,
     pub sides: Vec<&'static str>,
@@ -56,12 +58,21 @@ impl Session {
             .copied()
             .unwrap_or_else(|| FIELDS[index].raw(&player.attributes))
     }
+
+    pub(super) fn fits_position(
+        &self,
+        player: &Player,
+        (role, side): (usize, Option<usize>),
+    ) -> bool {
+        let fits = |index| (MIN_POSITION..=20).contains(&self.position_rating(player, index));
+        fits(role) && side.is_none_or(fits)
+    }
 }
 
 fn format_position(ratings: [i32; 12]) -> PlayerPosition {
     let [right, left, centre] = ratings[8..11].try_into().unwrap();
     // CM lowers the threshold only when the description would be empty.
-    for floor in (10..=15).rev() {
+    for floor in (10..=MIN_POSITION).rev() {
         let roles = roles_at(ratings, floor);
         if !roles.is_empty() {
             let sides = if ratings[0] >= floor {

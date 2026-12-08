@@ -803,7 +803,7 @@ pub(crate) fn read_contract_links(
     Ok(Some(links))
 }
 
-fn contract_table(input: &mut BufReader<File>, block: Block) -> Result<Option<Block>> {
+pub(crate) fn contract_table(input: &mut BufReader<File>, block: Block) -> Result<Option<Block>> {
     if block.size < 8 {
         return Ok(None);
     }

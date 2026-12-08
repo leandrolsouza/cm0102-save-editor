@@ -71,6 +71,30 @@ impl Date {
         (year <= 9999).then(|| format!("{:02}/{year:04}", month_index % 12 + 1))
     }
 
+    pub(crate) fn add_years(self, years: u8) -> Option<Self> {
+        let year = self
+            .year
+            .checked_add(i16::from(years))
+            .filter(|&year| year <= 9999)?;
+        let day = self
+            .day
+            .min(month_lengths(is_leap(year))[usize::from(self.month - 1)]);
+        Some(Self { year, day, ..self })
+    }
+
+    pub(crate) fn add_months(self, months: u8) -> Option<Self> {
+        let index = i16::from(self.month - 1) + i16::from(months);
+        let year = self.year + index / 12;
+        if year > 9999 {
+            return None;
+        }
+        let month = (index % 12 + 1) as u8;
+        let day = self
+            .day
+            .min(month_lengths(is_leap(year))[usize::from(month - 1)]);
+        Some(Self { year, month, day })
+    }
+
     pub(crate) fn season_year(self, start_ordinal: u16) -> u16 {
         let ordinal = u16::from_le_bytes(self.encode()[..2].try_into().unwrap());
         self.year as u16 - u16::from(ordinal < start_ordinal)

@@ -1,22 +1,67 @@
 import { invoke } from "@tauri-apps/api/core";
-import { attributeGroupLabel } from "./attribute-labels";
+import { attributeGroupLabel, attributeLabel } from "./attribute-labels";
+import { clubTerm } from "./club-translation";
+import { formatMoney } from "./currency";
+import { formatDate } from "./dates";
 import { editorError } from "./editor-errors";
+import { mountRivalEditor, rivalInputs, rivalPreview } from "./destroy-rival";
 import { icon } from "./icons";
 import { locale, t } from "./i18n";
+import { playerPositionFitBadge, type PlayerPositionFit } from "./player-position";
 import { resolveCopy } from "./profile-copy";
+import { staffAttributeLabel } from "./staff";
+import type { SearchOption } from "./search-combo";
 
 export type OverviewClub = { id: number; name: string };
 const quickActions = {
   fitness: "quickFitness", morale: "quickMorale", recover: "quickRecover", heal: "quickHeal",
   suspensions: "quickSuspensions", cash: "quickCash", abilities: "quickAbilities", attributes: "quickAttributes",
+  staff: "quickImproveStaff",
+  renew_contracts: "quickRenewContracts",
+  renew_staff_contracts: "quickRenewStaffContracts",
+  destroy_rival: "quickDestroyRival",
 } as const;
 type QuickAction = keyof typeof quickActions;
+const attributePresets = {
+  goalkeeper: "quickGoalkeeper",
+  full_back: "quickFullBack",
+  wing_back: "quickWingBack",
+  centre_back: "quickCentreBack",
+  sweeper: "quickSweeper",
+  defensive_midfielder: "quickDefensiveMidfielder",
+  central_midfielder: "quickCentralMidfielder",
+  wide_midfielder: "quickWideMidfielder",
+  attacking_midfielder: "quickAttackingMidfielder",
+  winger: "quickWinger",
+  second_striker: "quickSecondStriker",
+  striker: "quickStriker",
+} as const;
+type AttributePreset = keyof typeof attributePresets;
+const widePresets = new Set<AttributePreset>(["full_back", "wing_back", "wide_midfielder", "winger"]);
+const suggestionSides = { both: "quickBothSides", right: "quickRightSide", left: "quickLeftSide" } as const;
+type SuggestionSide = keyof typeof suggestionSides;
+const staffPresets = {
+  outfield: "quickStaffOutfield",
+  goalkeepers: "quickStaffGoalkeepers",
+  scouting: "quickStaffScouting",
+  physiotherapy: "quickStaffPhysiotherapy",
+} as const;
+type StaffPreset = keyof typeof staffPresets;
+type QuickStageTarget = "squad" | "staff" | "staff_renewal";
 export type QuickSquadBatch = { id: number; action: QuickAction; field: string; club: string };
 
 type QuickPlan = {
   id: number;
   has_changes: boolean;
-  players: { id: number; name: string }[];
+  players: {
+    id: number;
+    name: string;
+    suggestion: PlayerPositionFit | null;
+    staff_role?: string;
+    staff_suggested?: boolean;
+    renewal?: { before: string; after: string; wage: number; suggested: boolean };
+    attributes: { key: string; before: number; after: number }[];
+  }[];
   skipped: number;
   already_staged: number;
 };
@@ -31,6 +76,12 @@ export type OverviewState = {
   cash?: string;
   matchFitness?: boolean;
   groups?: Set<string>;
+  preset?: AttributePreset;
+  suggestionSide?: SuggestionSide;
+  staffPreset?: StaffPreset;
+  staffMinimum?: string;
+  renewalYears?: string;
+  staffRenewalYears?: string;
 };
 
 export const quickSquadLabel = (action: QuickAction) => t(quickActions[action]);
@@ -60,15 +111,42 @@ function quickInputs(state: OverviewState, escape: OverviewOptions["escape"]): s
         <div><label for="quick-pa">${t("quickMinimumPa")}</label>
           <input id="quick-pa" name="pa" type="number" min="1" max="200" value="${escape(state.pa ?? "200")}" aria-describedby="quick-ability-hint"></div>`;
     case "attributes":
-      return `<fieldset class="overview-attribute-groups"><legend>${t("quickAttributeGroups")}</legend>
+      return `<div><label for="quick-attribute-preset">${t("quickAttributePreset")}</label>
+        <select id="quick-attribute-preset" name="attribute-preset">
+          <option value="">${t("quickAttributeGroups")}</option>
+          ${Object.entries(attributePresets).map(([key, label]) =>
+            `<option value="${key}"${state.preset === key ? " selected" : ""}>${t(label)}</option>`).join("")}
+        </select></div>
+        ${state.preset && widePresets.has(state.preset) ? `<div>
+          <label for="quick-suggestion-side">${t("quickSuggestionSide")}</label>
+          <select id="quick-suggestion-side" name="suggestion-side">
+            ${Object.entries(suggestionSides).map(([side, label]) =>
+              `<option value="${side}"${(state.suggestionSide ?? "both") === side ? " selected" : ""}>${t(label)}</option>`).join("")}
+          </select>
+        </div>` : ""}
+        ${state.preset ? "" : `<fieldset class="overview-attribute-groups"><legend>${t("quickAttributeGroups")}</legend>
         ${Object.entries(attributeGroups).map(([key, label]) => `<label class="quick-check">
           <input name="attribute-group" type="checkbox" value="${key}"${(state.groups ?? defaultGroups).has(key) ? " checked" : ""}>
           ${escape(resolveCopy(attributeGroupLabel(label)))}</label>`).join("")}
-        </fieldset>`;
+        </fieldset>`}`;
     case "cash":
       return `<div><label for="quick-cash">${t("quickCashAmount")}</label>
         <input id="quick-cash" name="credit" type="number" required min="1" max="2000000000" step="1" value="${escape(state.cash ?? "10000000")}" aria-describedby="quick-cash-hint"></div>
         <div class="overview-actions">${[10_000_000, 50_000_000].map((amount) => `<button type="button" class="button" data-quick-cash="${amount}">+${escape(pounds(amount, true))}</button>`).join("")}</div>`;
+    case "staff":
+      return `<div><label for="quick-staff-preset">${t("quickStaffFocus")}</label>
+          <select id="quick-staff-preset" name="staff-preset">
+            ${Object.entries(staffPresets).map(([key, label]) =>
+              `<option value="${key}"${(state.staffPreset ?? "outfield") === key ? " selected" : ""}>${t(label)}</option>`).join("")}
+          </select></div>
+        <div><label for="quick-staff-minimum">${t("quickStaffMinimum")}</label>
+          <input id="quick-staff-minimum" name="staff-minimum" type="number" min="1" max="20" required
+            value="${escape(state.staffMinimum ?? "20")}"></div>`;
+    case "renew_contracts":
+    case "renew_staff_contracts":
+      return `<div><label for="quick-renewal-years">${t("quickRenewalYears")}</label>
+        <input id="quick-renewal-years" name="renewal-years" type="number" min="1" max="89" required
+          value="${escape((state.field === "renew_staff_contracts" ? state.staffRenewalYears : state.renewalYears) ?? "3")}"></div>`;
     default: return "";
   }
 }
@@ -79,14 +157,24 @@ type OverviewOptions = {
   openClub: (club: OverviewClub, section: "identity" | "finance") => void;
   openRoster: (club: OverviewClub) => void;
   run: (action: () => Promise<void>) => void;
-  prepare: (id: number, players: number[] | null) => Promise<void>;
+  prepare: (id: number, players: number[] | null, target: QuickStageTarget) => Promise<void>;
+  prepareRival: (id: number, selected: number[], cash: boolean, slots: Record<number, number>) => Promise<void>;
+  loadRivals: (query: string, start: number) => Promise<{ items: SearchOption<OverviewClub>[]; total: number }>;
+  rivalBalance: number;
 };
 
 export function renderOverview(root: HTMLElement, state: OverviewState, options: OverviewOptions): void {
   const { managedClubs, escape } = options;
   const club = state.club;
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
-  const selectable = state.field === "abilities" || state.field === "attributes";
+  const staff = state.field === "staff";
+  const rival = state.field === "destroy_rival";
+  const staffRenewal = state.field === "renew_staff_contracts";
+  const staffPicker = staff || staffRenewal;
+  const renewal = state.field === "renew_contracts" || staffRenewal;
+  const selectable = state.field === "abilities" || state.field === "attributes" || staffPicker || renewal;
+  const preset = state.field === "attributes" ? state.preset : undefined;
+  const previewRequired = Boolean(preset) || staff || renewal || rival;
   root.innerHTML = `
     <section class="save-overview" aria-labelledby="overview-heading">
       <h1 id="overview-heading" class="sr-only">${t("overviewNav")}</h1>
@@ -107,19 +195,19 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
             <fieldset class="overview-quick-fields">
               <legend class="sr-only">${t("quickSquad")}</legend>
               <div class="overview-operations">
-                ${(Object.keys(quickActions) as QuickAction[]).map((field) => `<button type="button" class="button" data-quick-field="${field}" aria-pressed="${state.field === field}">${icon(field)}${quickSquadLabel(field)}</button>`).join("")}
+                ${(Object.keys(quickActions) as QuickAction[]).map((field) => `<button type="button" class="button" data-quick-field="${field}" aria-pressed="${state.field === field}">${icon(field === "destroy_rival" ? "club" : field === "staff" ? "roster" : field === "renew_contracts" || field === "renew_staff_contracts" ? "calendar" : field)}${quickSquadLabel(field)}</button>`).join("")}
               </div>
               <div class="overview-quick-inputs">
-                ${state.field !== "cash" ? `<div><label for="overview-squad">${t("team")}</label>
+                ${state.field !== "cash" && !staffPicker && !rival ? `<div><label for="overview-squad">${t("team")}</label>
                   <select id="overview-squad">
                     <option value=""${state.squad === null ? " selected" : ""}>${t("all")}</option>
                     <option value="1"${state.squad === 1 ? " selected" : ""}>${t("firstTeam")}</option>
                     <option value="2"${state.squad === 2 ? " selected" : ""}>${t("reserves")}</option>
                   </select>
                 </div>` : ""}
-                ${quickInputs(state, escape)}
-                ${selectable ? `<button class="button" id="quick-choose-players" type="button" aria-haspopup="dialog" aria-describedby="quick-selection-status">${icon("roster")}${t("quickChoosePlayers")}</button>` : ""}
-                <button class="button primary" type="submit">${icon("check")}${t("stageChanges")}</button>
+                ${rival ? rivalInputs() : quickInputs(state, escape)}
+                ${selectable && !previewRequired ? `<button class="button" id="quick-choose-players" type="button" aria-haspopup="dialog" aria-describedby="quick-selection-status">${icon("roster")}${t("quickChoosePlayers")}</button>` : ""}
+                <button class="button primary" type="submit"${previewRequired ? ' aria-haspopup="dialog"' : ""}>${icon("check")}${t(previewRequired ? "quickPreviewAttributes" : "stageChanges")}</button>
               </div>
               ${selectable ? '<p class="muted overview-quick-hint" id="quick-selection-status" role="status" hidden></p>' : ""}
               ${state.field === "abilities" ? `<p class="muted overview-quick-hint" id="quick-ability-hint">${t("quickAbilityHelp")}</p>` : ""}
@@ -127,24 +215,34 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
             </fieldset>
           </form>
           <p id="overview-quick-error" role="alert" class="overview-quick-error" hidden></p>
-          ${selectable ? `<dialog id="quick-player-dialog" class="quick-player-dialog" aria-labelledby="quick-player-heading">
-            <h2 id="quick-player-heading">${t("quickChoosePlayers")}</h2>
-            <label for="quick-player-search">${t("quickFindPlayer")}</label>
-            <input id="quick-player-search" type="search" autocomplete="off" autofocus>
-            <div class="overview-actions">
-              <button class="button" type="button" id="quick-select-all">${t("quickSelectAll")}</button>
-              <button class="button" type="button" id="quick-select-none">${t("quickSelectNone")}</button>
+          ${rival ? rivalPreview() : ""}
+          ${selectable ? `<dialog id="quick-player-dialog" class="quick-player-dialog${previewRequired ? " quick-preset-dialog" : ""}" aria-labelledby="quick-player-heading">
+            <header class="quick-picker-header">
+              <h2 id="quick-player-heading">${t(staffPicker || renewal ? quickActions[state.field] : preset ? attributePresets[preset] : "quickChoosePlayers")}</h2>
+              ${previewRequired ? `<p class="muted">${t(staffRenewal ? "quickStaffRenewalHelp" : renewal ? "quickRenewalHelp" : "quickPresetPreviewHelp")}</p>` : ""}
+            </header>
+            <div class="quick-picker-toolbar">
+              <div class="quick-picker-search">
+                <label for="quick-player-search">${t(staffPicker ? "quickFindStaff" : "quickFindPlayer")}</label>
+                <input id="quick-player-search" type="search" autocomplete="off" autofocus>
+              </div>
+              <div class="overview-actions">
+                <button class="button" type="button" id="quick-select-all">${t("quickSelectAll")}</button>
+                <button class="button" type="button" id="quick-select-none">${t("quickSelectNone")}</button>
+              </div>
             </div>
             <fieldset class="quick-player-list">
-              <legend class="sr-only">${t("players")}</legend>
+              <legend class="sr-only">${t(staffPicker ? "staff" : "players")}</legend>
               <div id="quick-player-options"></div>
-              <p id="quick-player-empty" class="muted" hidden>${t("quickNoPlayerMatches")}</p>
+              <p id="quick-player-empty" class="muted" hidden>${t(staffPicker ? "quickNoStaffMatches" : "quickNoPlayerMatches")}</p>
             </fieldset>
-            <p id="quick-player-count" role="status"></p>
-            <form method="dialog" class="actions">
-              <button class="button" value="cancel" type="submit">${t("cancel")}</button>
-              <button class="button primary" value="apply" type="submit" id="quick-confirm-players">${t("quickConfirmPlayers")}</button>
-            </form>
+            <footer class="quick-picker-footer">
+              <p id="quick-player-count" role="status"></p>
+              <form method="dialog" class="actions">
+                <button class="button" value="cancel" type="submit">${t("cancel")}</button>
+                <button class="button primary" value="apply" type="submit" id="quick-confirm-players">${t(previewRequired ? "stageChanges" : "quickConfirmPlayers")}</button>
+              </form>
+            </footer>
           </dialog>` : ""}
         ` : `<p class="muted">${t("quickRequiresManagedClub")}</p>`}
       </section>
@@ -185,20 +283,43 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
     });
   }
 
+  const openRival = rival ? mountRivalEditor(root, form, {
+    load: options.loadRivals, balance: options.rivalBalance, prepare: options.prepareRival,
+    escape, run: runQuick, report,
+  }) : undefined;
+
   async function planQuick(includePlayers: boolean): Promise<QuickPlan | undefined> {
+    if (staffRenewal) {
+      const plan = await invoke<QuickPlan>("plan_quick_staff_renewal", {
+        club: club!.id, years: Number(state.staffRenewalYears ?? 3),
+      });
+      if (plan.has_changes) return plan;
+      report(t("quickNoChanges"));
+      return;
+    }
+    if (staff) {
+      const plan = await invoke<QuickPlan>("plan_quick_staff", {
+        club: club!.id, preset: state.staffPreset ?? "outfield", minimum: Number(state.staffMinimum ?? 20),
+      });
+      if (plan.has_changes) return plan;
+      report(t("quickNoChanges"));
+      return;
+    }
     const kind = state.field;
     const groups = state.groups ?? defaultGroups;
     const action = {
-      kind,
+      kind: preset ?? kind,
       minimum: Math.round(Number(state.minimum) * (kind === "fitness" ? 100 : 1)),
       match_fitness: state.matchFitness ?? false,
       ca: state.ca === "" ? null : Number(state.ca ?? 200),
       pa: state.pa === "" ? null : Number(state.pa ?? 200),
       credit: Number(state.cash ?? 10_000_000),
+      years: Number(state.renewalYears ?? 3),
       ...Object.fromEntries(Object.keys(attributeGroups).map((group) => [group, groups.has(group)])),
     };
     const plan = await invoke<QuickPlan>("plan_quick_squad", {
       club: club!.id, squad: kind === "cash" ? null : state.squad, action, includePlayers,
+      suggestionSide: preset && widePresets.has(preset) ? state.suggestionSide ?? "both" : null,
     });
     if (plan.has_changes) return plan;
     report([
@@ -208,7 +329,8 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
     ].filter(Boolean).join(" "));
   }
 
-  if (choosePlayers && selectionStatus) {
+  let openPicker: (() => void) | undefined;
+  if (selectionStatus) {
     const dialog = root.querySelector<HTMLDialogElement>("#quick-player-dialog")!;
     const search = dialog.querySelector<HTMLInputElement>("#quick-player-search")!;
     const list = dialog.querySelector<HTMLElement>("#quick-player-options")!;
@@ -217,25 +339,28 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
     const apply = dialog.querySelector<HTMLButtonElement>("#quick-confirm-players")!;
     const selectAll = dialog.querySelector<HTMLButtonElement>("#quick-select-all")!;
     const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase(locale);
-    let players: { id: number; name: string; label: HTMLLabelElement; input: HTMLInputElement }[] = [];
+    let players: { id: number; name: string; option: HTMLDivElement; input: HTMLInputElement }[] = [];
     let pickerPlan: QuickPlan | undefined;
 
     function refreshCount(): void {
       const total = players.filter(({ input }) => input.checked).length;
-      count.textContent = t("quickSelectedCount", { count: number.format(total), total: number.format(players.length) });
+      count.textContent = t(staffPicker ? "quickSelectedStaffCount" : "quickSelectedCount", { count: number.format(total), total: number.format(players.length) });
       apply.disabled = total === 0;
     }
     function filterPlayers(): void {
       const query = fold(search.value.trim());
-      for (const player of players) player.label.hidden = !player.name.includes(query);
-      empty.hidden = players.some(({ label }) => !label.hidden);
+      for (const player of players) player.option.hidden = !player.name.includes(query);
+      empty.hidden = players.some(({ option }) => !option.hidden);
       selectAll.disabled = !empty.hidden;
-      selectAll.textContent = t(query ? "quickSelectMatches" : "quickSelectAll");
+      const selectMatches = previewRequired ? "quickAddMatches" : "quickSelectMatches";
+      selectAll.textContent = t(query ? selectMatches : "quickSelectAll");
     }
     search.addEventListener("input", filterPlayers);
     list.addEventListener("change", refreshCount);
     selectAll.addEventListener("click", () => {
-      for (const { label, input } of players) input.checked = !label.hidden;
+      for (const { option, input } of players) {
+        if (!option.hidden || !previewRequired) input.checked = !option.hidden;
+      }
       refreshCount();
     });
     dialog.querySelector("#quick-select-none")!.addEventListener("click", () => {
@@ -245,36 +370,63 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
     dialog.addEventListener("close", () => {
       if (dialog.returnValue !== "apply") return;
       const ids = players.filter(({ input }) => input.checked).map(({ id }) => id);
+      if (previewRequired && pickerPlan) {
+        const planId = pickerPlan.id;
+        runQuick(() => options.prepare(planId, ids, staffRenewal ? "staff_renewal" : staff ? "staff" : "squad"));
+        return;
+      }
       selected = ids.length === players.length ? null : ids;
       chosenPlan = pickerPlan;
       selectionStatus.hidden = selected === null;
       selectionStatus.textContent = count.textContent;
     });
-    choosePlayers.addEventListener("click", () => {
+    openPicker = () => {
       if (!form.reportValidity()) return;
       runQuick(async () => {
         const plan = chosenPlan ?? await planQuick(true);
         if (!plan || !form.isConnected) return;
         pickerPlan = plan;
-        list.innerHTML = plan.players.map(({ id, name }) => `<label class="quick-check">
-          <input type="checkbox"${selected === null || selected.includes(id) ? " checked" : ""}>
-          ${escape(name)}</label>`).join("");
-        players = [...list.querySelectorAll<HTMLLabelElement>("label")].map((label, index) => ({
-          id: plan.players[index].id,
-          name: fold(plan.players[index].name),
-          label,
-          input: label.querySelector("input")!,
+        const suggested = (person: QuickPlan["players"][number]) => Boolean(person.suggestion || person.staff_suggested || person.renewal?.suggested);
+        const ordered = previewRequired
+          ? [...plan.players].sort((a, b) => Number(suggested(b)) - Number(suggested(a)))
+          : plan.players;
+        const ratingLabel = staff ? staffAttributeLabel : attributeLabel;
+        list.innerHTML = ordered.map((person) => {
+          const { id, name, suggestion, staff_role, attributes, renewal } = person;
+          const recommended = suggested(person);
+          return `<div class="quick-player-option">
+          <label class="quick-check"><input type="checkbox"${(previewRequired ? recommended : selected === null || selected.includes(id)) ? " checked" : ""}>
+          <span class="quick-player-identity">
+            <span class="quick-player-name">${escape(name)}${recommended ? `<small class="quick-player-suggestion">${t("quickSuggestedPlayer")}</small>` : ""}</span>
+            ${suggestion ? `<span class="quick-player-fit">${playerPositionFitBadge(suggestion, escape, number.format)}</span>` : ""}
+            ${staff_role ? `<small class="muted">${escape(clubTerm(staff_role))}</small>` : ""}
+          </span></label>
+          ${renewal ? `<ul class="quick-preset-ratings quick-renewal-terms">
+            <li><span>${t("quickRenewalExpiry")}</span>
+              <span class="quick-preset-score">${formatDate(renewal.before)} → <strong class="pending">${formatDate(renewal.after)}</strong></span></li>
+            <li><span>${t("quickRenewalWage")}</span><span class="quick-preset-score">${escape(formatMoney(renewal.wage, locale))}</span></li>
+          </ul>` : previewRequired ? `<ul class="quick-preset-ratings">${attributes.map(({ key, before, after }) =>
+            `<li><span>${escape(ratingLabel(key))}</span><span class="quick-preset-score">${number.format(before)} → <strong class="pending">${number.format(after)}</strong></span></li>`
+          ).join("")}</ul>` : ""}
+        </div>`;
+        }).join("");
+        players = [...list.querySelectorAll<HTMLDivElement>(".quick-player-option")].map((option, index) => ({
+          id: ordered[index].id,
+          name: fold(ordered[index].name),
+          option,
+          input: option.querySelector("input")!,
         }));
         search.value = "";
         filterPlayers();
         refreshCount();
         // Enable the opener before showing the dialog so focus can return to it.
         fields.disabled = false;
-        choosePlayers.focus();
+        (choosePlayers ?? form.querySelector<HTMLButtonElement>('button[type="submit"]'))?.focus();
         dialog.returnValue = "cancel";
         dialog.showModal();
       });
-    });
+    };
+    choosePlayers?.addEventListener("click", openPicker);
   }
 
   form.querySelectorAll<HTMLButtonElement>("[data-quick-field]").forEach((button) => {
@@ -295,7 +447,15 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
     if (data.has("pa")) state.pa = String(data.get("pa"));
     if (data.has("credit")) state.cash = String(data.get("credit"));
     if (state.field === "recover") state.matchFitness = data.has("match-fitness");
-    if (state.field === "attributes") state.groups = new Set(data.getAll("attribute-group").map(String));
+    if (state.field === "attributes" && !preset) state.groups = new Set(data.getAll("attribute-group").map(String));
+    if (data.has("suggestion-side")) state.suggestionSide = data.get("suggestion-side") as SuggestionSide;
+    if (data.has("staff-preset")) state.staffPreset = data.get("staff-preset") as StaffPreset;
+    if (data.has("staff-minimum")) state.staffMinimum = String(data.get("staff-minimum"));
+    if (data.has("renewal-years")) {
+      const years = String(data.get("renewal-years"));
+      if (staffRenewal) state.staffRenewalYears = years;
+      else state.renewalYears = years;
+    }
     selected = null;
     chosenPlan = undefined;
     if (selectionStatus) {
@@ -305,6 +465,11 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
     error.hidden = true;
   }
   form.addEventListener("input", readInputs);
+  form.querySelector<HTMLSelectElement>("#quick-attribute-preset")?.addEventListener("change", (event) => {
+    state.preset = (event.currentTarget as HTMLSelectElement).value as AttributePreset || undefined;
+    renderOverview(root, state, options);
+    root.querySelector<HTMLSelectElement>("#quick-attribute-preset")?.focus();
+  });
   form.querySelectorAll<HTMLButtonElement>("[data-quick-cash]").forEach((button) => {
     button.addEventListener("click", () => {
       form.querySelector<HTMLInputElement>("#quick-cash")!.value = button.dataset.quickCash!;
@@ -313,9 +478,17 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (openRival) {
+      openRival();
+      return;
+    }
+    if (previewRequired) {
+      openPicker?.();
+      return;
+    }
     runQuick(async () => {
       const plan = chosenPlan ?? await planQuick(false);
-      if (plan) await options.prepare(plan.id, selected);
+      if (plan) await options.prepare(plan.id, selected, "squad");
     });
   });
 }

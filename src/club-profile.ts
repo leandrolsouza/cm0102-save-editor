@@ -61,6 +61,8 @@ export type ClubChange = {
   id: number; name: string; field: string; label: string; section: ClubSection; before: string; after: string;
   ground_id: number | null; ground_name: string | null; ground_clubs: string[];
   honour_id: number | null; honour_competition: string | null; honour_clubs: string[];
+  staff_renewal_batch?: number;
+  rival_batch?: number;
 };
 type Page<T> = { total: number; items: T[] };
 const referenceControls = new Set(["clubs", "stadiums", "cities", "people", "record_players"]);
@@ -78,7 +80,7 @@ export function mountClubProfile(
   profile: ClubProfile,
   changes: () => readonly ClubChange[],
   section: ClubSection,
-  backLabel: "reviewShort" | "clubs" | "overviewNav" | "recruitment" | "recruitmentDepth",
+  backLabel: "staff" | "reviewShort" | "clubs" | "overviewNav" | "recruitment" | "recruitmentDepth",
   escape: (text: string) => string,
   work: (action: () => Promise<void>) => Promise<void>,
   submit: (fields: Fields, section: ClubSection, period: FinancePeriod) => Promise<void>,
@@ -413,7 +415,7 @@ export function mountClubProfile(
               <thead><tr><th scope="col">${copy("name")}</th><th scope="col">${copy("role")}</th>
                 <th scope="col">${moneyInputLabel(copy("weeklyWage2"))}</th><th scope="col">${copy("contractEnd")}</th></tr></thead>
               <tbody>${profile.staff.map(({ id, name, role, wage, ends_on, rolling, max_wage, can_edit_end }) => `<tr>
-                <th scope="row">${escape(name)}</th><td>${clubTerm(role)}</td>
+                <th scope="row"><button type="button" class="row-link" data-open-staff="${id}">${escape(name)}</button></th><td>${clubTerm(role)}</td>
                 <td>${max_wage === null ? wage === null ? "—" : moneyMarkup(displayMoney(wage)) : `<input class="club-staff-wage" type="number" data-money-input
                   min="0" max="${max_wage}" step="1" id="staff_wage_${id}" name="staff_wage_${id}" value="${wage ?? ""}"
                   aria-label="${escape(moneyInputLabel(copy("staffWageLabel", name)))}">`}</td>

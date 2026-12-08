@@ -11,13 +11,13 @@ import { clubReviewLabel, clubReviewValue } from "./club-translation";
 import { mountPreferences, preferenceChanges, type PreferenceIds, type Preferences } from "./preferences";
 import { historyChanges, mountCareerHistory, type CareerRow } from "./history";
 import { clearProfileErrors, revealProfileTarget, showProfileError, validateProfileForm } from "./profile-validation";
-import { profileActionRow, syncProfileEditStatus } from "./profile-actions";
+import { profileActionRow, profileNeighbors, syncProfileEditStatus, type ProfileListPosition } from "./profile-actions";
 import { mountSearchCombo, searchCombo } from "./search-combo";
 import { countrySearchText, directoryCountry } from "./directory-countries";
 import type { ClubChange, ClubProfile, ClubSection, FinancePeriod } from "./club-profile";
 import { observeFieldHelp } from "./field-help";
 import { moneyFormData, moneyMarkup, mountMoneyInputs, refreshMoneyInputs } from "./money-display";
-import { configureCurrency, gameCurrencies, isCurrencyChoice, type CurrencyChoice, type GameCurrency } from "./currency";
+import { configureCurrency, gameAmountInPounds, gameCurrencies, isCurrencyChoice, type CurrencyChoice, type GameCurrency } from "./currency";
 import { readNewSuspension, readSquad, showSquad, squadChanges, suspensionChanges, wireAvailability, type SquadAvailability, type SquadState } from "./squad";
 import { contractChanges, loanChanges, newLoanChanges, readContract, readNewLoan, readScheduledTransfer, readTransfer, releaseChanges, scheduledTransferChanges, showContract, showFutureTransfer, showLoan, showNewLoanEditor, showRelease, showTransferEditor, transferChanges, wireContract, wireTransfers, type Contract, type FutureTransfer, type Loan, type NewLoan, type Release, type ScheduledTransfer } from "./contracts";
 import { isLocale, locale, setLocale, t, translateMarkup } from "./i18n";
@@ -25,6 +25,8 @@ import { icon } from "./icons";
 import { quickSquadLabel, renderOverview, type OverviewState, type QuickSquadBatch } from "./save-overview";
 import { renderRecruitment, renderSquadDepth, type RecruitmentView, type SquadDepthView } from "./recruitment";
 import { rating } from "./ability-rating";
+import { findStaffPage, mountStaffList, mountStaffProfile, readStaffProfile, staffAttributeLabel, staffAttributeReviewValue, staffPageSize, type StaffChange, type StaffList, type StaffSection } from "./staff";
+import { directorySortHeading } from "./directory-sort";
 import { playerPositionBadge, type PlayerPosition } from "./player-position";
 
 type SaveInfo = { name: string; path: string };
@@ -53,12 +55,13 @@ type ListView = { kind: ListKind; query: string; start: number; club?: Club; clu
   countryId?: number; clubFilter?: Club; order?: PlayerOrder };
 type ReviewOrigin = { id: string; scrollTop: number };
 type OverviewView = { kind: "overview" };
-type ProfileOrigin = ListView | OverviewView | RecruitmentView | SquadDepthView | "review";
+type ProfileOrigin = StaffView | StaffList | ListView | OverviewView | RecruitmentView | SquadDepthView | "review";
 type ClubView = { kind: "club"; id: number; from: ProfileOrigin; section: ClubSection; name?: string; honour?: number; field?: string; groundId?: number; financePeriod?: FinancePeriod; installmentStart?: number; reviewOrigin?: ReviewOrigin; openGroups?: Set<string> };
 type ProfileSection = "identity" | "national" | "attributes" | "squad" | "contract" | "preferences" | "history";
 type DetailView = { kind: "detail"; id: number; from: ProfileOrigin; section?: ProfileSection;
-  listPosition?: { index: number; total: number; ids: number[] }; historyStart?: number; attributeGroup?: string; reviewField?: string; reviewOrigin?: ReviewOrigin; fromMovements?: boolean };
-type View = ListView | OverviewView | RecruitmentView | SquadDepthView | { kind: "welcome" } | DetailView | ClubView | { kind: "review" };
+  listPosition?: ProfileListPosition; historyStart?: number; attributeGroup?: string; reviewField?: string; reviewOrigin?: ReviewOrigin; fromMovements?: boolean };
+type StaffView = { kind: "staff-profile"; id: number; from: StaffList | ClubView | "review"; section?: StaffSection; field?: string; reviewOrigin?: ReviewOrigin; listPosition?: ProfileListPosition };
+type View = StaffList | StaffView | ListView | OverviewView | RecruitmentView | SquadDepthView | { kind: "welcome" } | DetailView | ClubView | { kind: "review" };
 
 const main = document.querySelector<HTMLElement>("#main")!;
 const welcome = main.querySelector<HTMLElement>(".welcome")!;
@@ -109,6 +112,7 @@ let removedRecent: { entry: SaveInfo; index: number } | undefined;
 let view: View = { kind: "welcome" };
 let changes: PlayerProfile[] = [];
 let clubChanges: ClubChange[] = [];
+let staffChanges: StaffChange[] = [];
 let busy = false;
 let ticket = 0;
 let timer: number | undefined;
@@ -245,6 +249,7 @@ function syncLanguage(): void {
   translateMarkup(document);
   topSearchInput.placeholder = t("searchSave");
   if (view.kind === "overview") showOverview();
+  if (view.kind === "staff") show(view, false);
   profileEditor?.syncDraft?.();
   status.textContent = statusMessage();
   if (settingsMessage) settingsStatus.textContent = settingsMessage();
@@ -307,7 +312,7 @@ function syncChrome(): void {
   currencyFromSaveButton.disabled = busy;
   const category = view.kind === "detail" || view.kind === "club"
     ? (typeof view.from === "string" ? view.from : view.from.kind)
-    : view.kind;
+    : view.kind === "staff-profile" ? (view.from === "review" ? "review" : view.from.kind === "club" ? "clubs" : "staff") : view.kind;
   for (const button of navigation) {
     button.disabled = busy || !active;
     if (button.dataset.nav === (category === "roster" ? "clubs" : category)) {
@@ -471,11 +476,20 @@ function show(next: View, focus = true, focusListItem?: string): void {
         show(recruitment);
       }));
       break;
+    case "staff":
+      mountStaffList(main, next, escape, async (query, start) => {
+        const page = await invoke<Page<ClubDirectoryEntry>>("find_club_directory", { query, start, countryId: null });
+        return { total: page.total, items: page.items.map((club) => ({ id: club.id, label: club.name, detail: clubDirectoryDetail(club) })) };
+      }, failure, focusListItem);
+      break;
+    case "staff-profile":
+      void showStaffProfile(next);
+      break;
     case "detail":
       void showDetail(next, focus && next.fromMovements && next.section === "contract");
       break;
     case "club":
-      void showClub(next);
+      void showClub(next, focusListItem);
       break;
     default:
       showList(next, focusListItem);
@@ -486,6 +500,12 @@ function show(next: View, focus = true, focusListItem?: string): void {
 function showOverview(): void {
   if (!active) return;
   const from: OverviewView = { kind: "overview" };
+  const managed = new Set(active.managed_clubs.map((club) => club.id));
+  const finish = () => {
+    resetReviewFilters();
+    show({ kind: "review" });
+    showSuccess(() => t("quickPrepared"));
+  };
   renderOverview(main, overview, {
     managedClubs: active.managed_clubs,
     escape,
@@ -494,18 +514,36 @@ function showOverview(): void {
       kind: "roster", query: "", start: 0, club, squad: overview.squad ?? undefined, fromOverview: true,
     })),
     run: (action) => void work(action),
-    async prepare(id, players) {
-      const prepared = await invoke<{ players: PlayerProfile[]; clubs: ClubChange[] }>("stage_quick_squad", { id, players });
-      changes = prepared.players;
-      clubChanges = prepared.clubs;
-      resetReviewFilters();
-      show({ kind: "review" });
-      showSuccess(() => t("quickPrepared"));
+    rivalBalance: gameAmountInPounds(-100_000_000, gameCurrency),
+    async loadRivals(query, start) {
+      const page = await invoke<Page<ClubDirectoryEntry>>("find_club_directory", { query, start, countryId: null });
+      return { total: page.total, items: page.items.map((club) => ({
+        value: { id: club.id, name: club.name }, label: club.name, detail: clubDirectoryDetail(club),
+        disabled: managed.has(club.id),
+      })) };
+    },
+    async prepareRival(id, selected, cash, slots) {
+      ({ players: changes, clubs: clubChanges } = await invoke<{ players: PlayerProfile[]; clubs: ClubChange[] }>(
+        "stage_destroy_rival", { id, selected, cash, slots },
+      ));
+      finish();
+    },
+    async prepare(id, players, target) {
+      if (target === "staff") {
+        staffChanges = await invoke<StaffChange[]>("stage_quick_staff", { id, staff: players });
+      } else if (target === "staff_renewal") {
+        clubChanges = await invoke<ClubChange[]>("stage_quick_staff_renewal", { id, staff: players });
+      } else {
+        const prepared = await invoke<{ players: PlayerProfile[]; clubs: ClubChange[] }>("stage_quick_squad", { id, players });
+        changes = prepared.players;
+        clubChanges = prepared.clubs;
+      }
+      finish();
     },
   });
 }
 
-function returnToReview(profile: ClubView | DetailView): void {
+function returnToReview(profile: ClubView | DetailView | StaffView): void {
   show({ kind: "review" });
   const origin = profile.reviewOrigin;
   const row = origin && main.querySelector<HTMLButtonElement>(`#${CSS.escape(origin.id)}`);
@@ -513,7 +551,7 @@ function returnToReview(profile: ClubView | DetailView): void {
     setReviewScrollTop(origin.scrollTop);
     focusReviewItem(row);
   } else {
-    const type = profile.kind === "club" ? "club" : "player";
+    const type = profile.kind === "staff-profile" ? "staff" : profile.kind === "club" ? "club" : "player";
     const group = main.querySelector<HTMLButtonElement>(`#review-${type}-${profile.id}`);
     if (group && !group.closest("[hidden]")) focusReviewItem(group);
     else main.querySelector<HTMLInputElement>("#review-search")?.focus();
@@ -526,7 +564,41 @@ function resetReviewFilters(): void {
   collapsedSearchGroups.clear();
 }
 
-async function showClub(next: ClubView): Promise<void> {
+async function showStaffProfile(next: StaffView): Promise<void> {
+  const request = ticket;
+  main.innerHTML = '<p aria-busy="true" data-i18n="loadingList"></p>';
+  translateMarkup(main);
+  try {
+    const { person, contract, attributes, actions, pending_placement } = await readStaffProfile(next.id);
+    if (request !== ticket) return;
+    const termKeys = new Set([`staff_wage_${next.id}`, `staff_end_${next.id}`]);
+    profileEditor = mountStaffProfile(main, person, contract, attributes, actions, pending_placement, escape, work, async (fields, attributes) => {
+      const prepared = await invoke<{ clubs: ClubChange[]; staff: StaffChange[] }>("stage_staff_profile", { id: next.id, fields, attributes });
+      clubChanges = prepared.clubs;
+      staffChanges = prepared.staff;
+      showSuccess(() => t("staffStaged"));
+      if (view === next) show(next, false);
+    }, () => new Map([
+      ["contract", clubChanges.filter(({ field }) => termKeys.has(field)).length],
+      ["attributes", staffChanges.filter(({ id }) => id === next.id).length],
+    ]), (changes) => {
+      clubChanges = changes;
+      resetReviewFilters();
+      show({ kind: "review" });
+    }, next.section, (section) => { next.section = section; }, next.listPosition);
+    const field = next.field && main.querySelector<HTMLElement>(`#${CSS.escape(next.field)}`);
+    next.field = undefined;
+    if (field) revealProfileTarget(field);
+    else if (next.listPosition) main.querySelector<HTMLElement>("#staff-profile-heading")?.focus();
+  } catch (error) {
+    if (request !== ticket) return;
+    main.innerHTML = '<button class="back" type="button" data-action="back-staff">‹ <span data-i18n="back"></span></button><p class="empty" data-i18n="staffLoadError"></p>';
+    translateMarkup(main);
+    failure(error);
+  }
+}
+
+async function showClub(next: ClubView, focusItem?: string): Promise<void> {
   const request = ticket;
   main.innerHTML = '<p aria-busy="true" data-i18n="loadingClub"></p>';
   translateMarkup(main);
@@ -560,7 +632,8 @@ async function showClub(next: ClubView): Promise<void> {
     }
     next.name = profile.name;
     const back = next.from === "review" ? "reviewShort" : next.from.kind === "overview" ? "overviewNav"
-      : next.from.kind === "recruitment" ? "recruitment" : next.from.kind === "squad-depth" ? "recruitmentDepth" : "clubs";
+      : next.from.kind === "recruitment" ? "recruitment" : next.from.kind === "squad-depth" ? "recruitmentDepth"
+        : next.from.kind === "staff" || next.from.kind === "staff-profile" ? "staff" : "clubs";
     const financePeriod = next.financePeriod ?? profile.fields.find(({ key }) => key === next.field)?.ledger?.[0] ?? "month";
     profileEditor = mountClubProfile(main, profile, () => clubChanges, next.section, back, escape, work, async (fields, section, financePeriod) => {
       clubChanges = await invoke<ClubChange[]>("stage_club", { id: next.id, fields });
@@ -627,6 +700,7 @@ async function showClub(next: ClubView): Promise<void> {
       if (view === next) show({ ...next, section: "identity", field }, false);
     }, next.openGroups ??= new Set(), !catalogLoaded || catalog !== automaticClubCatalog);
     translateMarkup(main);
+    if (focusItem) main.querySelector<HTMLElement>(focusItem)?.focus();
     let field = next.field;
     if (next.groundId !== undefined && field && next.groundId !== profile.ground?.id) {
       field = next.groundId === profile.alternate_ground?.id ? `alternate_${field}` : undefined;
@@ -792,15 +866,12 @@ function playerSortHeading(list: ListView, field: PlayerSortField): string {
     : field === "ca" ? "currentAbility" : "potentialAbility");
   const descending = list.order === `${field}_desc`;
   const ascending = list.order === `${field}_asc` || (field === "name" && list.order === undefined);
-  const order = descending ? "descending" : ascending ? "ascending" : null;
+  const order = descending ? "descending" : ascending ? "ascending" : undefined;
   const next = nextPlayerOrder(list.order, field);
   const action = numeric
     ? t(next?.endsWith("_asc") ? "sortAbilityAscending" : "sortAbilityDescending", { ability: label })
     : t(next?.endsWith("_desc") ? "sortColumnDescending" : "sortColumnAscending", { column: label });
-  return `<th scope="col"${numeric ? ' class="number"' : ""}${order ? ` aria-sort="${order}"` : ""}>
-    <button class="directory-sort" type="button" data-player-order="${field}" aria-label="${escape(action)}" title="${escape(action)}">
-      ${numeric ? t(field) : label} <span aria-hidden="true">${ascending ? "↑" : descending ? "↓" : "↕"}</span>
-    </button></th>`;
+  return directorySortHeading(numeric ? t(field) : label, escape(action), `data-player-order="${field}"`, order, numeric);
 }
 
 function reloadList(list: ListView, focusSelector?: string): void {
@@ -1010,11 +1081,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
               <h1 id="player-heading" tabindex="-1">${escape(player.name)}</h1>
               <p class="subtitle">${escape(player.club ?? copy("unattached"))}${position ? ` · ${position}` : ""}</p>
             </div>
-            ${listPosition ? `<div class="actions profile-neighbors" role="group" data-i18n-label="playerNavigation">
-              <button class="button" type="button" data-player-step="-1" data-i18n-label="previousPlayer" ${listPosition.index === 0 ? "disabled" : ""}>‹ <span data-i18n="previous"></span></button>
-              <span class="muted">${listPosition.index + 1} / ${listPosition.total}</span>
-              <button class="button" type="button" data-player-step="1" data-i18n-label="nextPlayer" ${listPosition.index + 1 >= listPosition.total ? "disabled" : ""}><span data-i18n="next"></span> ›</button>
-            </div>` : ""}
+            ${listPosition ? profileNeighbors(listPosition, "player") : ""}
           </div>
           <nav class="profile-nav actions" data-i18n-label="profileNavigation">
             ${sections.map(([id, label]) => `<button type="button" class="button" aria-controls="profile-${id}"
@@ -1510,7 +1577,7 @@ function reviewValue(value: ReviewValue): string {
 }
 
 function reviewChangeCount(): number {
-  return changes.reduce((total, player) => total + reviewEntries(player).length, clubChanges.length);
+  return changes.reduce((total, player) => total + reviewEntries(player).length, clubChanges.length + staffChanges.length);
 }
 
 function reviewChangesLabel(count: number): string {
@@ -1521,7 +1588,7 @@ function reviewSearchText(value: string): string {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase(locale).trim();
 }
 
-function reviewGroupMarkup(kind: "club" | "player", id: number, name: string, context: string, rows: string): string {
+function reviewGroupMarkup(kind: "club" | "player" | "staff", id: number, name: string, context: string, rows: string): string {
   const key = `${kind}-${id}`;
   return `<tbody data-review-group="${key}" data-review-name="${escape(name)}"
     data-review-text="${escape(reviewSearchText(`${name} ${context}`))}">
@@ -1556,7 +1623,7 @@ function focusReviewItem(item: HTMLElement): void {
 }
 
 function reviewUndoButtons(): HTMLButtonElement[] {
-  return [...main.querySelectorAll<HTMLButtonElement>("[data-undo-club], [data-undo], [data-undo-batch]")]
+  return [...main.querySelectorAll<HTMLButtonElement>("[data-undo-club], [data-undo], [data-undo-batch], [data-undo-staff]")]
     .filter((button) => !button.closest("[hidden]"));
 }
 
@@ -1612,6 +1679,9 @@ function showReview(): void {
   const groupsByPlayer = changes.map((p) => {
     const entries = reviewEntries(p);
     if (!entries.length) return "";
+    const caEffects = p.pending && p.pending.ca !== p.ca
+      ? p.attributes.filter(({ edited, original, value }) => !edited && original !== value)
+      : [];
     const groups = new Map<string, number>();
     for (const [, , , key] of entries) {
       const group = reviewGroup(key);
@@ -1636,10 +1706,18 @@ function showReview(): void {
       const batch = p.quick_squad_batches.find(({ field }) => key === field);
       const batchUndo = batch ? `<button type="button" class="button review-undo-button" data-undo-batch="${batch.id}"
         aria-label="${escape(`${t("quickUndoBatch")} · ${quickSquadLabel(batch.action)} · ${batch.club}`)}">${t("quickUndoBatch")}</button>` : "";
-      return `<tr data-review-field-text="${escape(reviewSearchText(resolveCopy(label)))}">
+      const effects = key === "ability:ca" ? caEffects : [];
+      const preview = effects.length ? `<details class="review-ca-effects">
+        <summary>${escape(t("caVisibleEffects", { count: formatNumber(effects.length) }))}</summary>
+        <ul>${effects.map(({ key, original, value }) =>
+          `<li>${escape(attributeLabel(key))} <span>${formatNumber(original)} → <strong class="pending">${formatNumber(value)}</strong></span></li>`
+        ).join("")}</ul>
+      </details>` : "";
+      const search = [resolveCopy(label), ...effects.map(({ key }) => attributeLabel(key))].join(" ");
+      return `<tr data-review-field-text="${escape(reviewSearchText(search))}">
         <th class="review-field" scope="row"><button id="review-player-${p.id}-${escape(rowKey)}-${occurrence}"
         class="row-link" type="button" data-player="${p.id}" data-review-section="${section}" data-review-field="${escape(key ?? "")}"
-        aria-label="${escape(t("openPlayerField", { name: p.name, field: label }))}">${escape(label)}</button></th>
+        aria-label="${escape(t("openPlayerField", { name: p.name, field: label }))}">${escape(label)}</button>${preview}</th>
         <td class="review-value">${reviewValue(before)}</td>
         <td class="review-value pending">${reviewValue(after)}</td>
         <td class="review-undo"><div class="undo-actions">${key ? undo(key, t("undo"), `${action} · ${label}`) : ""}${groupButton}${batchUndo}</div></td></tr>`;
@@ -1653,13 +1731,15 @@ function showReview(): void {
     clubsById.set(change.id, group);
   }
   const groupsByClub = [...clubsById.entries()].map(([id, fields]) => {
-    const rows = fields.map(({ field, section, label, before, after, ground_id, ground_name, ground_clubs, honour_id, honour_competition, honour_clubs }) => {
+    const rows = fields.map(({ field, section, label, before, after, ground_id, ground_name, ground_clubs, honour_id, honour_competition, honour_clubs, staff_renewal_batch, rival_batch }) => {
       const fieldLabel = withoutPoundsUnit(clubReviewLabel(field, label));
+      const staffId = /^staff_(?:wage|end)_(\d+)$/.exec(field)?.[1];
       const search = [resolveCopy(fieldLabel), ground_name, honour_competition].filter(Boolean).join(" ");
       return `<tr data-review-field-text="${escape(reviewSearchText(search))}">
       <th class="review-field" scope="row"><button id="review-club-${id}-${escape(field)}-${ground_id ?? ""}-${honour_id ?? ""}"
-        class="row-link" type="button" data-club="${id}" data-review-club-section="${section}"
-        data-review-club-field="${escape(field)}"
+        class="row-link" type="button" ${staffId === undefined
+          ? `data-club="${id}" data-review-club-section="${section}" data-review-club-field="${escape(field)}"`
+          : `data-staff="${staffId}" data-staff-field="${escape(field)}"`}
         ${ground_id === null ? "" : `data-review-ground="${ground_id}"`}
         ${honour_id === null || field === "podium_removal" ? "" : `data-honour="${honour_id}"`}>${escape(fieldLabel)}</button>
         ${ground_name ? `<small>${escape(ground_name)}</small>` : ""}
@@ -1668,14 +1748,39 @@ function showReview(): void {
         ${honour_clubs.length ? `<details><summary>${t("affectedClubs", { count: formatNumber(honour_clubs.length) })}</summary><small>${escape(honour_clubs.join(" · "))}</small></details>` : ""}
       </th>
       <td class="review-value">${reviewValue(clubReviewValue(field, before, label))}</td><td class="review-value pending">${reviewValue(clubReviewValue(field, after, label))}</td>
-      <td class="review-undo"><button class="button" type="button" data-undo-club="${escape(field)}" data-owner="${id}"
+      <td class="review-undo"><div class="undo-actions"><button class="button" type="button" data-undo-club="${escape(field)}" data-owner="${id}"
         ${ground_id === null ? "" : `data-ground="${ground_id}"`} ${honour_id === null ? "" : `data-honour="${honour_id}"`}
-        aria-label="${escape(`${t("undo")} · ${clubReviewLabel(field, label)}`)}">${t("undo")}</button></td>
+        aria-label="${escape(`${t("undo")} · ${clubReviewLabel(field, label)}`)}">${t("undo")}</button>
+      ${staff_renewal_batch === undefined ? "" : `<button class="button review-undo-button" type="button"
+        data-undo-club="staff_renewal_batch_${staff_renewal_batch}" data-owner="${id}"
+        aria-label="${escape(`${t("quickUndoBatch")} · ${t("quickRenewStaffContracts")}`)}">${t("quickUndoBatch")}</button>`}
+      ${rival_batch === undefined ? "" : `<button class="button review-undo-button" type="button" data-undo-batch="${rival_batch}"
+        aria-label="${escape(`${t("quickUndoBatch")} · ${t("quickDestroyRival")}`)}">${t("quickUndoBatch")}</button>`}</div></td>
     </tr>`;
     }).join("");
     return reviewGroupMarkup("club", id, fields[0].name, t("club"), rows);
   });
-  const hasChanges = groupsByPlayer.length > 0 || groupsByClub.length > 0;
+  const staffById = new Map<number, StaffChange[]>();
+  for (const change of staffChanges) {
+    const group = staffById.get(change.id) ?? [];
+    group.push(change);
+    staffById.set(change.id, group);
+  }
+  const groupsByStaff = [...staffById].map(([id, changes]) => {
+    const name = changes[0].name;
+    const rows = changes.map(({ key, before, after }) => {
+      const label = staffAttributeLabel(key);
+      return `<tr data-review-field-text="${escape(reviewSearchText(label))}">
+        <th class="review-field" scope="row"><button class="row-link" type="button" id="review-staff-${id}-${key}"
+          data-staff="${id}" data-staff-field="${key}">${escape(label)}</button></th>
+        <td class="review-value">${reviewValue(staffAttributeReviewValue(key, before))}</td>
+        <td class="review-value pending">${reviewValue(staffAttributeReviewValue(key, after))}</td>
+        <td class="review-undo"><button class="button" type="button" data-undo-staff="${key}" data-owner="${id}"
+          aria-label="${escape(`${t("undo")} · ${name} · ${label}`)}">${t("undo")}</button></td></tr>`;
+    }).join("");
+    return reviewGroupMarkup("staff", id, name, t("staff"), rows);
+  });
+  const hasChanges = groupsByPlayer.length > 0 || groupsByClub.length > 0 || groupsByStaff.length > 0;
   main.innerHTML = `
     <section aria-labelledby="review-heading"${hasChanges ? ' class="review-layout"' : ""}>
       <header class="review-header">
@@ -1695,6 +1800,7 @@ function showReview(): void {
         ${hasChanges ? `<p class="review-totals">
           <strong>${reviewChangesLabel(reviewChangeCount())}</strong>
           <span>${t(groupsByClub.length === 1 ? "clubCount" : "clubsCount", { count: formatNumber(groupsByClub.length) })}</span>
+          ${groupsByStaff.length ? `<span>${t(groupsByStaff.length === 1 ? "staffCount" : "staffCounts", { count: formatNumber(groupsByStaff.length) })}</span>` : ""}
           <span>${t(groupsByPlayer.length === 1 ? "playerCount" : "playersCount", { count: formatNumber(groupsByPlayer.length) })}</span>
         </p>
         <div class="review-controls">
@@ -1710,7 +1816,7 @@ function showReview(): void {
           <table class="review-table" aria-label="${t("pendingChanges")}">
           <colgroup><col class="review-field-column"><col span="2"><col class="review-undo-column"></colgroup>
           <thead><tr><th scope="col">${t("field")}</th><th scope="col">${t("savedValue")}</th><th scope="col">${t("newValue")}</th><th scope="col">${t("actions")}</th></tr></thead>
-          ${groupsByClub.join("")}${groupsByPlayer.join("")}</table></div>
+          ${groupsByClub.join("")}${groupsByPlayer.join("")}${groupsByStaff.join("")}</table></div>
         <footer class="review-actions">
           <p id="export-copy-hint" class="muted review-export-note">${t("exportCopyHint")}</p>
           <button class="button primary" type="button" data-action="export" aria-describedby="export-copy-hint">${t("exportCopy")}</button>
@@ -1748,7 +1854,7 @@ function closeTopSearch(): void {
 function stepPlayer(detail: DetailView, step: number): void {
   const position = detail.listPosition;
   const list = detail.from;
-  if (!position || list === "review" || !("query" in list)) return;
+  if (!position || list === "review" || list.kind === "staff" || !("query" in list)) return;
   const index = position.index + step;
   if (index < 0 || index >= position.total) return;
   void work(async () => {
@@ -1768,6 +1874,32 @@ function stepPlayer(detail: DetailView, step: number): void {
   });
 }
 
+function stepStaff(profile: StaffView, step: number): void {
+  const position = profile.listPosition;
+  const origin = profile.from;
+  if (!position || origin === "review") return;
+  const index = position.index + step;
+  if (index < 0 || index >= position.total) return;
+  void work(async () => {
+    let { ids, total } = position;
+    let from = origin;
+    let start = 0;
+    if (origin.kind === "staff") {
+      start = Math.floor(index / staffPageSize) * staffPageSize;
+      if (start !== origin.start) {
+        const page = await findStaffPage(origin, start);
+        ids = page.items.map((person) => person.id);
+        total = page.total;
+      }
+      from = { ...origin, start };
+    }
+    const id = ids[index - start];
+    if (id === undefined || !(await mayLeaveProfile())) return;
+    if (from.kind === "staff") staff = from;
+    show({ kind: "staff-profile", id, from, section: profile.section, listPosition: { index, total, ids } });
+  });
+}
+
 async function exportCopy(): Promise<boolean> {
   dismissNotification(true);
   try {
@@ -1783,6 +1915,7 @@ async function exportCopy(): Promise<boolean> {
   }
   changes = [];
   clubChanges = [];
+  staffChanges = [];
   resetReviewFilters();
   show({ kind: "review" });
   showSuccess(() => t("exported"));
@@ -1833,10 +1966,12 @@ async function openSave(selection?: { path: string; recent?: SaveInfo }): Promis
     directoryCountries = countries.status === "fulfilled" ? countries.value : [];
     changes = [];
     clubChanges = [];
+    staffChanges = [];
     resetReviewFilters();
     exported = "";
     clubs = { kind: "clubs", query: "", start: 0 };
     players = { kind: "players", query: "", start: 0 };
+    staff = { kind: "staff", query: "", start: 0 };
     notice(() => t("opened"));
     overview = { club: active.managed_clubs.length === 1 ? active.managed_clubs[0] : undefined, squad: null, field: "fitness", minimum: "95" };
     recruitment = { kind: "recruitment", showPotential: false };
@@ -1846,6 +1981,7 @@ async function openSave(selection?: { path: string; recent?: SaveInfo }): Promis
 }
 
 let clubs: ListView = { kind: "clubs", query: "", start: 0 };
+let staff: StaffList = { kind: "staff", query: "", start: 0 };
 let players: ListView = { kind: "players", query: "", start: 0 };
 
 openButton.addEventListener("click", () => void openSave());
@@ -1854,6 +1990,7 @@ for (const button of navigation) {
     if (button.dataset.nav === "overview") show({ kind: "overview" });
     if (button.dataset.nav === "clubs") show(clubs);
     if (button.dataset.nav === "players") show(players);
+    if (button.dataset.nav === "staff") show(staff);
     if (button.dataset.nav === "recruitment" && active && view.kind !== "recruitment") show(recruitment);
     if (button.dataset.nav === "squad-depth" && active && view.kind !== "squad-depth") show(squadDepth);
     if (button.dataset.nav === "review") {
@@ -1872,7 +2009,7 @@ main.addEventListener("input", (event) => {
     setReviewScrollTop(0);
     return;
   }
-  if (event.target.id !== "search" || !("query" in view)) return;
+  if (event.target.id !== "search" || view.kind === "staff" || !("query" in view)) return;
   view.query = event.target.value;
   view.start = 0;
   const list = view;
@@ -1945,6 +2082,35 @@ function readProfile(form: HTMLFormElement, birthDate: string, preferences: Pref
 main.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
   if (!button || busy || button.closest('[aria-busy="true"]')) return;
+  if (button.dataset.openStaff !== undefined && (view.kind === "staff" || view.kind === "club")) {
+    const from = view.kind === "staff" ? { ...view } : { ...view, section: "squad" as const, field: undefined };
+    const id = Number(button.dataset.openStaff);
+    const table = button.closest("table");
+    const ids = Array.from(table?.querySelectorAll<HTMLButtonElement>("[data-open-staff]") ?? [],
+      (row) => Number(row.dataset.openStaff));
+    const offset = ids.indexOf(id);
+    const listPosition = offset < 0 ? undefined : {
+      index: (from.kind === "staff" ? from.start : 0) + offset,
+      total: Number(table?.dataset.staffTotal ?? ids.length),
+      ids,
+    };
+    navigate(() => {
+      if (from.kind === "staff") staff = from;
+      show({ kind: "staff-profile", id, from, listPosition });
+    });
+    return;
+  }
+  if (button.dataset.staffStep && view.kind === "staff-profile") {
+    stepStaff(view, Number(button.dataset.staffStep));
+    return;
+  }
+  if (button.dataset.staffClubProfile !== undefined && view.kind === "staff-profile") {
+    const profile = view;
+    const id = Number(button.dataset.staffClubProfile);
+    navigate(() => show(profile.from !== "review" && profile.from.kind === "club" && profile.from.id === id
+      ? profile.from : { kind: "club", id, from: profile, section: "squad" }));
+    return;
+  }
   const sortField = button.dataset.playerOrder;
   if ((view.kind === "players" || view.kind === "roster") &&
       (sortField === "name" || sortField === "position" || sortField === "ca" || sortField === "pa")) {
@@ -2004,6 +2170,21 @@ main.addEventListener("click", (event) => {
     setReviewScrollTop(0);
     return;
   }
+  if (button.dataset.staff !== undefined && view.kind === "review") {
+    show({ kind: "staff-profile", id: Number(button.dataset.staff), from: "review", field: button.dataset.staffField,
+      reviewOrigin: { id: button.id, scrollTop: reviewScrollTop() } });
+    return;
+  }
+  if (button.dataset.undoStaff && view.kind === "review") {
+    void work(async () => {
+      const scrollTop = reviewScrollTop();
+      staffChanges = await invoke<StaffChange[]>("undo_staff_attribute", { id: Number(button.dataset.owner), key: button.dataset.undoStaff });
+      show({ kind: "review" }, false);
+      setReviewScrollTop(scrollTop);
+      main.querySelector<HTMLInputElement>("#review-search")?.focus({ preventScroll: true });
+    });
+    return;
+  }
   if (button.dataset.undoClub && view.kind === "review") {
     const previous = reviewUndoButtons().indexOf(button);
     const scrollTop = reviewScrollTop();
@@ -2033,9 +2214,13 @@ main.addEventListener("click", (event) => {
     void work(async () => {
       main.querySelector(".undo-error")?.remove();
       try {
-        changes = button.dataset.undoBatch
-          ? await invoke<PlayerProfile[]>("undo_quick_squad", { id: Number(button.dataset.undoBatch) })
-          : await invoke<PlayerProfile[]>("undo_field", { id: Number(button.dataset.owner), field: button.dataset.undo });
+        if (button.dataset.undoBatch) {
+          ({ players: changes, clubs: clubChanges } = await invoke<{ players: PlayerProfile[]; clubs: ClubChange[] }>(
+            "undo_quick_squad", { id: Number(button.dataset.undoBatch) },
+          ));
+        } else {
+          changes = await invoke<PlayerProfile[]>("undo_field", { id: Number(button.dataset.owner), field: button.dataset.undo });
+        }
       } catch (error) {
         const message = document.createElement("p");
         message.className = "undo-error";
@@ -2098,7 +2283,7 @@ main.addEventListener("click", (event) => {
       show({ kind: "detail", id, from: "review", section: button.dataset.reviewSection as ProfileSection | undefined,
         reviewField: button.dataset.reviewField,
         reviewOrigin: { id: button.id, scrollTop: reviewScrollTop() } });
-    } else if ("query" in view && displayedPlayers) {
+    } else if (view.kind !== "staff" && "query" in view && displayedPlayers) {
       const offset = displayedPlayers.ids.indexOf(id);
       if (offset < 0) return;
       const fromMovements = view.kind === "roster" && button.hasAttribute("data-movements");
@@ -2126,6 +2311,15 @@ main.addEventListener("click", (event) => {
     case "back-clubs": show(view.kind === "roster"
       ? view.fromOverview ? { kind: "overview" } : view.clubProfile ?? clubs
       : clubs); break;
+    case "back-staff":
+      if (view.kind === "staff-profile") {
+        const profile = view;
+        navigate(() => {
+          if (profile.from === "review") returnToReview(profile);
+          else show(profile.from, true, `[data-open-staff="${profile.id}"]`);
+        });
+      }
+      break;
     case "back-club":
       if (view.kind === "club") {
         const profile = view;
@@ -2180,14 +2374,14 @@ main.addEventListener("click", (event) => {
     case "review-detail": {
       const profile = view;
       navigate(() => {
-        if ((profile.kind === "club" || profile.kind === "detail") && profile.from === "review") returnToReview(profile);
+        if ((profile.kind === "club" || profile.kind === "detail" || profile.kind === "staff-profile") && profile.from === "review") returnToReview(profile);
         else show({ kind: "review" });
       });
       break;
     }
     case "next":
     case "previous":
-      if ("query" in view) {
+      if (view.kind !== "staff" && "query" in view) {
         window.clearTimeout(timer);
         view.start = Math.max(0, view.start + (button.dataset.action === "next" ? pageSize : -pageSize));
         void loadList(view, `[data-action="${button.dataset.action}"]:enabled`);
@@ -2207,6 +2401,7 @@ main.addEventListener("click", (event) => {
         }
         changes = [];
         clubChanges = [];
+        staffChanges = [];
         resetReviewFilters();
         notice(() => t("discarded"));
         show({ kind: "review" });

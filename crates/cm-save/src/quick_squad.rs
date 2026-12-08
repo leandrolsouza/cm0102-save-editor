@@ -11,9 +11,18 @@ pub enum QuickSquadField {
     Ca,
     Pa,
     Attribute(usize),
+    ContractEnd,
+    DislikedClub(usize),
 }
 
 impl QuickSquadField {
+    pub fn attribute_key(self) -> Option<&'static str> {
+        match self {
+            Self::Attribute(index) => Some(FIELDS[index].key),
+            _ => None,
+        }
+    }
+
     pub fn review_key(self) -> String {
         match self {
             Self::Fitness => "squad:fitness".into(),
@@ -24,6 +33,8 @@ impl QuickSquadField {
             Self::Ca => "ability:ca".into(),
             Self::Pa => "ability:pa".into(),
             Self::Attribute(index) => format!("attribute:{}", FIELDS[index].key),
+            Self::ContractEnd => "contract:end".into(),
+            Self::DislikedClub(slot) => format!("preference:1:{slot}"),
         }
     }
 
@@ -34,6 +45,89 @@ impl QuickSquadField {
             Self::MatchFitness => state.match_fitness.map(|value| Value::Number(value.into())),
             Self::Injury => Some(Value::Injury(state.injury)),
             _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickAttributePreset {
+    FullBack,
+    Striker,
+    CentreBack,
+    DefensiveMidfielder,
+    AttackingMidfielder,
+    CentralMidfielder,
+    Winger,
+    WingBack,
+    SecondStriker,
+    Sweeper,
+    WideMidfielder,
+    Goalkeeper,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuickPresetFit {
+    pub position: (&'static str, i32),
+    pub sides: Vec<(&'static str, i32)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickSuggestionSide {
+    Both,
+    Right,
+    Left,
+}
+
+impl QuickAttributePreset {
+    fn fields(self) -> &'static [&'static str] {
+        match self {
+            Self::AttackingMidfielder => &["technique", "work_rate", "positioning", "dribbling"],
+            Self::CentralMidfielder => &["movement", "technique", "dribbling", "positioning"],
+            Self::Winger => &["dribbling", "technique", "positioning", "passing"],
+            Self::WideMidfielder => &["movement", "technique", "dribbling", "teamwork"],
+            Self::WingBack => &["positioning", "technique", "dribbling", "teamwork"],
+            Self::SecondStriker => &[
+                "movement",
+                "technique",
+                "jumping",
+                "dribbling",
+                "positioning",
+                "passing",
+            ],
+            Self::Goalkeeper => &[
+                "handling",
+                "aggression",
+                "agility",
+                "jumping",
+                "positioning",
+            ],
+            Self::CentreBack => &["positioning", "marking"],
+            Self::Sweeper => &["positioning", "marking", "jumping"],
+            Self::DefensiveMidfielder => &[
+                "positioning",
+                "agility",
+                "determination",
+                "movement",
+                "dribbling",
+                "passing",
+            ],
+            Self::FullBack => &[
+                "dribbling",
+                "positioning",
+                "technique",
+                "teamwork",
+                "stamina",
+                "passing",
+            ],
+            Self::Striker => &[
+                "jumping",
+                "movement",
+                "determination",
+                "heading",
+                "passing",
+                "technique",
+                "work_rate",
+            ],
         }
     }
 }
@@ -58,6 +152,13 @@ pub enum QuickSquadAction {
         physical: bool,
         goalkeeping: bool,
     },
+    AttributePreset(QuickAttributePreset),
+    RenewContracts {
+        years: u8,
+    },
+    DestroyRival {
+        balance: i32,
+    },
 }
 
 impl QuickSquadAction {
@@ -70,7 +171,9 @@ impl QuickSquadAction {
             Self::ClearSuspensions => "suspensions",
             Self::Cash(_) => "cash",
             Self::Abilities { .. } => "abilities",
-            Self::Attributes { .. } => "attributes",
+            Self::Attributes { .. } | Self::AttributePreset(_) => "attributes",
+            Self::RenewContracts { .. } => "renew_contracts",
+            Self::DestroyRival { .. } => "destroy_rival",
         }
     }
 }
@@ -79,6 +182,15 @@ impl QuickSquadAction {
 enum Value {
     Number(i32),
     Injury(Option<InjuryRecovery>),
+    ContractEnd([u8; 8]),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuickContractRenewal {
+    pub before: String,
+    pub after: String,
+    pub wage: i32,
+    pub suggested: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +201,9 @@ pub struct QuickSquadRow {
     pub after: i32,
     pub by_matches: bool,
     pub starts_on: Option<String>,
+    pub renewal: Option<QuickContractRenewal>,
+    pub suggested: bool,
+    pub rival_dislikes: Option<[i32; 3]>,
     original: Value,
     current: Value,
     target: Value,
@@ -102,6 +217,7 @@ pub struct QuickSquadPreview {
     pub skipped: usize,
     pub unchanged: usize,
     pub already_staged: usize,
+    pub injury_slots: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -117,6 +233,7 @@ pub(super) struct QuickSquad {
     preview: Option<(Request, QuickSquadPreview)>,
     batches: BTreeMap<u32, (Request, Vec<QuickSquadRow>)>,
     pub(super) balance_before: BTreeMap<i32, i32>,
+    pub(super) rival_balances: BTreeMap<i32, (u32, i32)>,
 }
 
 impl QuickSquad {
@@ -124,13 +241,31 @@ impl QuickSquad {
         self.preview = None;
         self.batches.clear();
         self.balance_before.clear();
+        self.rival_balances.clear();
     }
 
     pub(super) fn detach(&mut self, player: i32, changed: impl Fn(QuickSquadField) -> bool) {
         for (_, rows) in self.batches.values_mut() {
             rows.retain(|row| row.player_id != player || !changed(row.field));
         }
-        self.batches.retain(|_, (_, rows)| !rows.is_empty());
+        self.batches.retain(|id, (request, rows)| {
+            !rows.is_empty()
+                || self
+                    .rival_balances
+                    .get(&request.club)
+                    .is_some_and(|cash| cash.0 == *id)
+        });
+    }
+
+    pub(super) fn detach_rival_balance(&mut self, club: i32) {
+        if let Some((id, _)) = self.rival_balances.remove(&club)
+            && self
+                .batches
+                .get(&id)
+                .is_some_and(|(_, rows)| rows.is_empty())
+        {
+            self.batches.remove(&id);
+        }
     }
 
     pub(super) fn detach_changed_fields(
@@ -145,7 +280,7 @@ impl QuickSquad {
     }
 }
 
-fn stale_preview() -> Error {
+pub(super) fn stale_preview() -> Error {
     invalid("O elenco ou as alterações preparadas mudaram. Gere uma nova prévia.")
 }
 
@@ -167,6 +302,61 @@ fn update_field<K: Ord, V: Eq>(
 }
 
 impl Session {
+    pub fn quick_attribute_preset_fit(
+        &self,
+        player: &Player,
+        preset: QuickAttributePreset,
+        suggestion_side: QuickSuggestionSide,
+    ) -> Option<QuickPresetFit> {
+        use QuickAttributePreset::*;
+
+        let index = |key: &str| FIELDS.iter().position(|field| field.key == key).unwrap();
+        let fit = |role: &'static str, sides: &[&'static str]| {
+            let role_index = index(role);
+            if !self.fits_position(player, (role_index, None)) {
+                return None;
+            }
+            let qualified: Vec<_> = sides
+                .iter()
+                .filter_map(|&side| {
+                    let side_index = index(side);
+                    self.fits_position(player, (role_index, Some(side_index)))
+                        .then(|| (side, self.position_rating(player, side_index)))
+                })
+                .collect();
+            (sides.is_empty() || !qualified.is_empty()).then(|| QuickPresetFit {
+                position: (role, self.position_rating(player, role_index)),
+                sides: qualified,
+            })
+        };
+        let wide = |role| {
+            let fit = fit(role, &["right_side", "left_side"])?;
+            let required = match suggestion_side {
+                QuickSuggestionSide::Both => None,
+                QuickSuggestionSide::Right => Some("right_side"),
+                QuickSuggestionSide::Left => Some("left_side"),
+            };
+            required
+                .is_none_or(|required| fit.sides.iter().any(|(side, _)| required == *side))
+                .then_some(fit)
+        };
+        let central = |role| fit(role, &["central"]);
+        match preset {
+            Goalkeeper => fit("goalkeeper", &[]),
+            FullBack => wide("defender"),
+            WingBack => wide("wing_back").or_else(|| wide("defensive_midfielder")),
+            CentreBack => central("defender"),
+            Sweeper => fit("sweeper", &[]),
+            DefensiveMidfielder => central("defensive_midfielder"),
+            CentralMidfielder => central("midfielder"),
+            WideMidfielder => wide("midfielder"),
+            AttackingMidfielder => central("attacking_midfielder"),
+            Winger => wide("attacking_midfielder"),
+            SecondStriker => central("attacking_midfielder").or_else(|| central("attacker")),
+            Striker => central("attacker"),
+        }
+    }
+
     pub fn managed_clubs(&self) -> impl Iterator<Item = &Club> {
         self.clubs.iter().filter(|club| {
             u64::try_from(club.manager).is_ok_and(|id| self.human_staff_range.contains(&id))
@@ -178,6 +368,14 @@ impl Session {
 
     fn quick_values(&self, player: &Player, field: QuickSquadField) -> Option<(Value, Value)> {
         use QuickSquadField::*;
+        if field == ContractEnd {
+            let record = player.contracts.primary?.terms?;
+            let current = self.contract_edits.get(&player.id).unwrap_or(&record.raw);
+            return Some((
+                Value::ContractEnd(record.raw[33..41].try_into().unwrap()),
+                Value::ContractEnd(current[33..41].try_into().unwrap()),
+            ));
+        }
         if matches!(field, Fitness | Morale | MatchFitness | Injury) {
             let original = self.squad_state(player);
             return Some((
@@ -186,6 +384,17 @@ impl Session {
             ));
         }
         let (saved, current) = match field {
+            DislikedClub(slot) => {
+                let record = self.preferences.get(&player.preference_id)?;
+                if record.owners != 1 {
+                    return None;
+                }
+                let current = self
+                    .preference_edits
+                    .get(&player.id)
+                    .unwrap_or(&record.lists);
+                (record.lists[1][slot], current[1][slot])
+            }
             Ca => (
                 player.abilities.ca.into(),
                 self.pending(player).unwrap_or(player.abilities).ca.into(),
@@ -233,6 +442,14 @@ impl Session {
         use QuickSquadAction as Action;
         use QuickSquadField as Field;
 
+        if let Action::RenewContracts { years } = action {
+            if let Some(row) = self.quick_contract_renewal(player, years) {
+                preview.rows.push(row);
+            } else {
+                preview.skipped += 1;
+            }
+            return;
+        }
         let start = preview.rows.len();
         let mut unavailable = false;
         let mut occupied = matches!(action, Action::ClearSuspensions)
@@ -314,6 +531,9 @@ impl Session {
                 target,
                 by_matches: suspension.as_ref().is_some_and(|record| record.by_matches),
                 starts_on: suspension.map(|record| record.starts_on),
+                renewal: None,
+                suggested: false,
+                rival_dislikes: None,
             });
         };
         match action {
@@ -355,11 +575,218 @@ impl Session {
                     }
                 }
             }
-            Action::Cash(_) => unreachable!(),
+            Action::Cash(_) | Action::RenewContracts { .. } | Action::DestroyRival { .. } => {
+                unreachable!()
+            }
+            Action::AttributePreset(preset) => {
+                for (index, definition) in FIELDS.iter().enumerate() {
+                    if preset.fields().contains(&definition.key) {
+                        add(Field::Attribute(index), None);
+                    }
+                }
+            }
         }
         preview.skipped += usize::from(unavailable);
         preview.already_staged += usize::from(occupied);
         preview.unchanged += usize::from(start == preview.rows.len() && !unavailable && !occupied);
+    }
+
+    fn quick_contract_renewal(&self, player: &Player, years: u8) -> Option<QuickSquadRow> {
+        let today = self.current_date?;
+        if !self.can_change_contract_duration(player)
+            || self.release_edits.contains_key(&player.id)
+            || self.transfer_edits.contains_key(&player.id)
+            || self.new_loan_edits.contains_key(&player.id)
+            || self
+                .quick_squad_batches(player.id)
+                .any(|(_, _, field, _)| field == QuickSquadField::ContractEnd)
+        {
+            return None;
+        }
+        let primary = player.contracts.primary?;
+        let mut record = primary.terms?;
+        if !primary.unflagged_fixed_term()
+            || self.prepared_player_club(player) != Some(primary.club)
+        {
+            return None;
+        }
+        let (original, current) = self.quick_values(player, QuickSquadField::ContractEnd)?;
+        if let Some(&pending) = self.contract_edits.get(&player.id) {
+            record.raw = pending;
+        }
+        let mut terms = ContractRecord::terms(record.raw);
+        let end = Date::decode(record.raw[33..41].try_into().unwrap())?;
+        if terms.rolling || terms.trial || end < today {
+            return None;
+        }
+        let target_end = end.add_years(years)?;
+        let wage = terms.wage;
+        let after = target_end.iso();
+        terms.ends_on = Some(after.clone());
+        let target = record.prepare(terms, Some(today)).ok()?;
+        self.validate_pre_contract_expiry(
+            player,
+            target,
+            self.scheduled_transfer_edits.get(&player.id),
+        )
+        .ok()?;
+        Some(QuickSquadRow {
+            player_id: player.id,
+            field: QuickSquadField::ContractEnd,
+            before: 0,
+            after: 0,
+            by_matches: false,
+            starts_on: None,
+            renewal: Some(QuickContractRenewal {
+                before: end.iso(),
+                after,
+                wage,
+                suggested: today.add_years(1).is_none_or(|limit| end <= limit),
+            }),
+            suggested: false,
+            rival_dislikes: None,
+            original,
+            current,
+            target: Value::ContractEnd(target[33..41].try_into().unwrap()),
+        })
+    }
+
+    fn plan_destroy_rival(
+        &mut self,
+        club: i32,
+        balance: i32,
+        preview: &mut QuickSquadPreview,
+    ) -> Result<()> {
+        use QuickSquadField::{Fitness, Injury, Morale};
+        if self.managed_clubs().any(|managed| managed.id == club) {
+            return Err(invalid("Escolha um clube adversário para a edição rápida."));
+        }
+        preview.balance = self.plan_rival_balance(club, balance);
+        let pending_injuries = self
+            .squad_edits
+            .iter()
+            .filter(|&(&id, state)| {
+                state.injury.is_some()
+                    && self.player(id).is_ok_and(|player| {
+                        player.fitness.is_some_and(|record| record.injury.is_none())
+                    })
+            })
+            .count();
+        preview.injury_slots = self.vacant_injuries.len().saturating_sub(pending_injuries);
+        let injury = self.current_date.and_then(|today| {
+            let end = today.add_months(6)?;
+            let full_days = i16::try_from(end.days_since(today)).ok()?;
+            Some(InjuryRecovery {
+                kind: 27,
+                full_days,
+                light_days: full_days,
+            })
+        });
+        let roster =
+            self.players_in_squad("", Some(club), Some(CLUB_FIRST_TEAM), 0, CLUB_ROSTER_SIZE);
+        if roster.total > CLUB_ROSTER_SIZE {
+            return Err(invalid("O elenco excede o limite da edição rápida."));
+        }
+        let mut candidates = Vec::new();
+        for player in roster.items {
+            if !player.editable {
+                preview.skipped += 1;
+                continue;
+            }
+            let mut occupied = false;
+            for field in [Fitness, Morale, Injury] {
+                let Some((original, current)) = self.quick_values(player, field) else {
+                    continue;
+                };
+                let (before, after, target) = match (field, current, injury) {
+                    (Fitness, Value::Number(value), _) if value > 1_000 => {
+                        (value, 1_000, Value::Number(1_000))
+                    }
+                    (Morale, Value::Number(value), _) if value > 1 => (value, 1, Value::Number(1)),
+                    (Injury, Value::Injury(None), Some(injury))
+                        if original == Value::Injury(None)
+                            && preview.injury_slots > 0
+                            && self.can_add_injury(player) =>
+                    {
+                        (0, i32::from(injury.full_days), Value::Injury(Some(injury)))
+                    }
+                    _ => continue,
+                };
+                if target == original
+                    || self
+                        .quick_squad_batches(player.id)
+                        .any(|(_, _, existing, _)| existing == field)
+                {
+                    occupied = true;
+                    continue;
+                }
+                let rival_dislikes = if field == Injury {
+                    let Some(record) = self
+                        .preferences
+                        .get(&player.preference_id)
+                        .filter(|record| record.owners == 1)
+                    else {
+                        preview.skipped += 1;
+                        continue;
+                    };
+                    let dislikes = self
+                        .preference_edits
+                        .get(&player.id)
+                        .unwrap_or(&record.lists)[1];
+                    if !dislikes.contains(&club)
+                        && self.quick_squad_batches(player.id).any(|(_, _, field, _)| {
+                            matches!(field, QuickSquadField::DislikedClub(_))
+                        })
+                    {
+                        occupied = true;
+                        continue;
+                    }
+                    let abilities = self.pending(player).unwrap_or(player.abilities);
+                    let keeper = self
+                        .quick_attribute_preset_fit(
+                            player,
+                            QuickAttributePreset::Goalkeeper,
+                            QuickSuggestionSide::Both,
+                        )
+                        .is_some();
+                    candidates.push((
+                        std::cmp::Reverse((abilities.ca, abilities.pa)),
+                        player.id,
+                        preview.rows.len(),
+                        keeper,
+                    ));
+                    Some(dislikes)
+                } else {
+                    None
+                };
+                preview.rows.push(QuickSquadRow {
+                    player_id: player.id,
+                    field,
+                    before,
+                    after,
+                    by_matches: false,
+                    starts_on: None,
+                    renewal: None,
+                    suggested: field != Injury,
+                    rival_dislikes,
+                    original,
+                    current,
+                    target,
+                });
+            }
+            preview.already_staged += usize::from(occupied);
+        }
+        candidates.sort_unstable();
+        preview.injury_slots = preview.injury_slots.min(candidates.len()).min(11);
+        let count = preview.injury_slots;
+        let keeper = candidates.iter().position(|candidate| candidate.3);
+        for (index, &(_, _, row, _)) in candidates.iter().enumerate() {
+            preview.rows[row].suggested = index < count || Some(index) == keeper;
+        }
+        if count > 0 && keeper.is_some_and(|index| index >= count) {
+            preview.rows[candidates[count - 1].2].suggested = false;
+        }
+        Ok(())
     }
 
     fn quick_squad_plan(&mut self, id: u32, request: Request) -> Result<QuickSquadPreview> {
@@ -374,6 +801,7 @@ impl Session {
         let valid = match request.action {
             Fitness(minimum) => (0..=10_000).contains(&minimum),
             Morale(minimum) => (1..=20).contains(&minimum),
+            RenewContracts { years } => (1..=89).contains(&years),
             Abilities { ca, pa } => {
                 (ca.is_some() || pa.is_some())
                     && ca
@@ -399,9 +827,14 @@ impl Session {
             skipped: 0,
             unchanged: 0,
             already_staged: 0,
+            injury_slots: 0,
         };
         if let Cash(credit) = request.action {
             preview.balance = Some(self.plan_quick_balance(request.club, credit)?);
+            return Ok(preview);
+        }
+        if let DestroyRival { balance } = request.action {
+            self.plan_destroy_rival(request.club, balance, &mut preview)?;
             return Ok(preview);
         }
         let players =
@@ -466,6 +899,12 @@ impl Session {
         if preview.id != id || (preview.rows.is_empty() && preview.balance.is_none()) {
             return Err(stale_preview());
         }
+        if matches!(request.action, QuickSquadAction::DestroyRival { .. })
+            || (matches!(request.action, QuickSquadAction::RenewContracts { .. })
+                && players.is_none())
+        {
+            return Err(stale_preview());
+        }
         let (request, mut preview) = (*request, preview.clone());
         if self.quick_squad_plan(id, request)? != preview {
             self.quick_squad.preview = None;
@@ -506,6 +945,111 @@ impl Session {
         Ok(())
     }
 
+    pub fn stage_destroy_rival(
+        &mut self,
+        id: u32,
+        selected: &[usize],
+        cash: bool,
+        slots: &BTreeMap<usize, usize>,
+    ) -> Result<()> {
+        let (request, preview) = self.quick_squad.preview.clone().ok_or_else(stale_preview)?;
+        if !matches!(request.action, QuickSquadAction::DestroyRival { .. })
+            || preview.id != id
+            || self.quick_squad_plan(id, request)? != preview
+            || (selected.is_empty() && !cash)
+            || (cash && preview.balance.is_none())
+            || selected.len() > preview.rows.len()
+        {
+            return Err(stale_preview());
+        }
+        let indices: std::collections::BTreeSet<_> = selected.iter().copied().collect();
+        if indices.len() != selected.len()
+            || indices
+                .last()
+                .is_some_and(|&index| index >= preview.rows.len())
+        {
+            return Err(stale_preview());
+        }
+        if slots
+            .keys()
+            .any(|index| !indices.contains(index) || preview.rows[*index].rival_dislikes.is_none())
+        {
+            return Err(stale_preview());
+        }
+        let mut rows = Vec::new();
+        for index in indices {
+            let row = &preview.rows[index];
+            rows.push(row.clone());
+            let Some(dislikes) = row.rival_dislikes else {
+                continue;
+            };
+            if dislikes.contains(&request.club) {
+                if slots.contains_key(&index) {
+                    return Err(stale_preview());
+                }
+                continue;
+            }
+            let slot = dislikes
+                .iter()
+                .position(|&id| id == EMPTY)
+                .or_else(|| {
+                    slots
+                        .get(&index)
+                        .copied()
+                        .filter(|&slot| slot < dislikes.len())
+                })
+                .ok_or_else(|| invalid("Escolha uma vaga de clubes de que o jogador não gosta."))?;
+            if slots.get(&index).is_some_and(|&chosen| chosen != slot) {
+                return Err(stale_preview());
+            }
+            let field = QuickSquadField::DislikedClub(slot);
+            let player = self.player(row.player_id)?;
+            let (original, current) = self.quick_values(player, field).ok_or_else(stale_preview)?;
+            let target = Value::Number(request.club);
+            self.validate_quick_dislike(player, slot, request.club)?;
+            rows.push(QuickSquadRow {
+                player_id: row.player_id,
+                field,
+                before: dislikes[slot],
+                after: request.club,
+                by_matches: false,
+                starts_on: None,
+                renewal: None,
+                suggested: false,
+                rival_dislikes: None,
+                original,
+                current,
+                target,
+            });
+        }
+        if rows
+            .iter()
+            .filter(|row| row.field == QuickSquadField::Injury)
+            .count()
+            > preview.injury_slots
+        {
+            return Err(invalid(
+                "Selecione até 11 alvos elegíveis para lesão e preferência.",
+            ));
+        }
+        self.validate_quick_rows(&rows, false)?;
+        if cash && let Some((before, after)) = preview.balance {
+            self.stage_club(
+                request.club,
+                &BTreeMap::from([("balance".into(), after.to_string())]),
+            )?;
+            self.quick_squad
+                .rival_balances
+                .insert(request.club, (id, before));
+        }
+        for row in &rows {
+            self.write_quick_row(row, row.target);
+        }
+        self.quick_squad.batches.insert(id, (request, rows));
+        self.quick_squad.preview = None;
+        Ok(())
+    }
+
     pub fn quick_squad_batches(
         &self,
         player: i32,
@@ -524,12 +1068,24 @@ impl Session {
     }
 
     pub fn undo_quick_squad(&mut self, id: u32) -> Result<()> {
-        let (_, rows) = self
+        let (request, rows) = self
             .quick_squad
             .batches
             .get(&id)
+            .cloned()
             .ok_or_else(undo::unknown)?;
-        self.apply_quick_rows(&rows.clone(), true)?;
+        self.validate_quick_rows(&rows, true)?;
+        if let Some(&(batch, before)) = self.quick_squad.rival_balances.get(&request.club)
+            && batch == id
+        {
+            self.stage_club(
+                request.club,
+                &BTreeMap::from([("balance".into(), before.to_string())]),
+            )?;
+        }
+        for row in &rows {
+            self.write_quick_row(row, row.current);
+        }
         self.quick_squad.batches.remove(&id);
         Ok(())
     }
@@ -551,6 +1107,14 @@ impl Session {
     }
 
     fn apply_quick_rows(&mut self, rows: &[QuickSquadRow], undo: bool) -> Result<()> {
+        self.validate_quick_rows(rows, undo)?;
+        for row in rows {
+            self.write_quick_row(row, if undo { row.current } else { row.target });
+        }
+        Ok(())
+    }
+
+    fn validate_quick_rows(&self, rows: &[QuickSquadRow], undo: bool) -> Result<()> {
         // Check every row before changing any staged map.
         for row in rows {
             let player = self.player(row.player_id)?;
@@ -560,11 +1124,60 @@ impl Session {
             {
                 return Err(stale_preview());
             }
-        }
-        for row in rows {
-            self.write_quick_row(row, if undo { row.current } else { row.target });
+            if undo && let Value::ContractEnd(end) = row.current {
+                self.validate_quick_contract_undo(player, end)?;
+            }
+            if undo
+                && let (QuickSquadField::DislikedClub(slot), Value::Number(previous)) =
+                    (row.field, row.current)
+            {
+                self.validate_quick_dislike(player, slot, previous)?;
+            }
         }
         Ok(())
+    }
+
+    fn validate_quick_dislike(&self, player: &Player, slot: usize, club: i32) -> Result<()> {
+        let original = self.preferences[&player.preference_id].lists;
+        let mut lists = self
+            .preference_edits
+            .get(&player.id)
+            .copied()
+            .unwrap_or(original);
+        lists[1][slot] = club;
+        self.prepare_preferences(
+            player,
+            lists.map(|row| row.map(|id| (id != EMPTY).then_some(id))),
+        )?;
+        Ok(())
+    }
+
+    fn validate_quick_contract_undo(&self, player: &Player, end: [u8; 8]) -> Result<()> {
+        let expiry = Date::decode(end).ok_or_else(stale_preview)?;
+        let mut terms = *self
+            .contract_edits
+            .get(&player.id)
+            .ok_or_else(stale_preview)?;
+        if Date::decode(terms[25..33].try_into().unwrap()).is_none_or(|start| start >= expiry)
+            || self
+                .new_loan_edits
+                .get(&player.id)
+                .is_some_and(|loan| loan.end > expiry)
+            || self.transfer_edits.get(&player.id).is_some_and(|transfer| {
+                transfer.kind == TransferKind::PreContract || transfer.date >= expiry
+            })
+            || self
+                .pending_exchange_for(player, None)
+                .is_some_and(|deal| deal.date >= expiry)
+        {
+            return Err(stale_preview());
+        }
+        terms[33..41].copy_from_slice(&end);
+        self.validate_pre_contract_expiry(
+            player,
+            terms,
+            self.scheduled_transfer_edits.get(&player.id),
+        )
     }
 
     fn write_quick_row(&mut self, row: &QuickSquadRow, target: Value) {
@@ -572,6 +1185,26 @@ impl Session {
         let id = row.player_id;
         let player = &self.players[self.player_lookup[&id]];
         match (row.field, row.original, target) {
+            (DislikedClub(slot), _, Value::Number(target)) => {
+                let original = self.preferences[&player.preference_id].lists;
+                let mut lists = self.preference_edits.get(&id).copied().unwrap_or(original);
+                lists[1][slot] = target;
+                if lists == original {
+                    self.preference_edits.remove(&id);
+                } else {
+                    self.preference_edits.insert(id, lists);
+                }
+            }
+            (ContractEnd, _, Value::ContractEnd(end)) => {
+                let original = player.contracts.primary.unwrap().terms.unwrap().raw;
+                let mut terms = self.contract_edits.get(&id).copied().unwrap_or(original);
+                terms[33..41].copy_from_slice(&end);
+                if terms == original {
+                    self.contract_edits.remove(&id);
+                } else {
+                    self.contract_edits.insert(id, terms);
+                }
+            }
             (Ca | Pa, _, Value::Number(target)) => {
                 let original = player.abilities;
                 let mut state = self.pending(player).unwrap_or(original);

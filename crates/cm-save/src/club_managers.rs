@@ -28,12 +28,15 @@ pub(in crate::session) struct ManagerMarket {
     references: MarketReferences,
     managers: BTreeMap<i32, Manager>,
     pub(super) swap: Option<ManagerSwap>,
+    vacancies: BTreeMap<i32, Option<ManagerVacancy>>,
+    pub(super) appointments: BTreeMap<i32, ManagerAppointment>,
 }
 
 #[derive(Default)]
 struct MarketReferences {
     staff: BTreeSet<i32>,
     clubs: BTreeSet<i32>,
+    departures: BTreeSet<i32>,
     unclassified: BTreeSet<i32>,
 }
 
@@ -59,6 +62,7 @@ impl MarketReferences {
                 let club = i32_at(row, row.len() - 4);
                 if valid(club, club_count) {
                     self.clubs.insert(club);
+                    self.departures.insert(club);
                 }
             }
             25 => {
@@ -82,6 +86,20 @@ impl MarketReferences {
             || self.unclassified.contains(&staff)
             || self.unclassified.contains(&club)
     }
+}
+
+struct ManagerVacancy {
+    offset: u64,
+    candidate: i32,
+    scheduled: Date,
+}
+
+pub(super) struct ManagerAppointment {
+    pub(super) staff: i32,
+    pub(super) scheduled: Date,
+    pub(super) end: Date,
+    pub(super) wage: i32,
+    pub(super) patches: Vec<Patch>,
 }
 
 pub(super) struct ManagerSwap {
@@ -124,6 +142,7 @@ impl ManagerMarket {
         input.seek(SeekFrom::Start(board.offset + lists_start))?;
         let mut remaining = board.size - lists_start;
         let mut references = MarketReferences::default();
+        let mut vacancies = BTreeMap::new();
         for width in MANAGEMENT_LIST_SIZES {
             if remaining < 4 {
                 return Ok(None);
@@ -137,8 +156,29 @@ impl ManagerMarket {
             }
             let mut row = [0; MANAGEMENT_LIST_SIZES[0]];
             for _ in 0..records {
+                let offset = input.stream_position()?;
                 input.read_exact(&mut row[..width])?;
                 references.record(&row[..width], staff_count, count);
+                if width == 38 {
+                    let club = i32_at(&row, 14);
+                    let candidate = i32_at(&row, 6);
+                    let scheduled = Date::decode(row[22..30].try_into().unwrap());
+                    let ordinary = row[..2] == [0; 2]
+                        && i32_at(&row, 2) == -1
+                        && i32_at(&row, 10) == -1
+                        && u64::try_from(candidate).is_ok_and(|id| id < staff_count);
+                    let vacancy = scheduled
+                        .filter(|_| ordinary)
+                        .map(|scheduled| ManagerVacancy {
+                            offset,
+                            candidate,
+                            scheduled,
+                        });
+                    vacancies
+                        .entry(club)
+                        .and_modify(|slot| *slot = None)
+                        .or_insert(vacancy);
+                }
             }
             remaining -= size;
         }
@@ -150,6 +190,8 @@ impl ManagerMarket {
             references,
             managers: BTreeMap::new(),
             swap: None,
+            vacancies,
+            appointments: BTreeMap::new(),
         }))
     }
 
@@ -200,6 +242,21 @@ impl ManagerMarket {
         (club.indexed && club.nation >= 0 && manager.club == club.id).then_some(manager)
     }
 
+    fn vacancy(&self, club: i32, today: Date) -> Option<&ManagerVacancy> {
+        let vacancy = self.vacancies.get(&club)?.as_ref()?;
+        (vacancy.scheduled >= today
+            && !self.references.departures.contains(&club)
+            && !self.references.unclassified.contains(&club)
+            && !self.appointments.contains_key(&club))
+        .then_some(vacancy)
+    }
+
+    pub(super) fn allows_candidate(&self, staff: i32) -> bool {
+        !self.references.staff.contains(&staff)
+            && !self.references.unclassified.contains(&staff)
+            && !self.appointments.values().any(|edit| edit.staff == staff)
+    }
+
     pub(in crate::session) fn incoming_manager(&self, club: i32) -> Option<i32> {
         let swap = self.swap.as_ref()?;
         let side = swap.clubs.iter().position(|&id| id == club)?;
@@ -208,6 +265,179 @@ impl ManagerMarket {
 }
 
 impl Session {
+    pub(super) fn saved_manager_terms(
+        &mut self,
+        id: i32,
+        club: i32,
+    ) -> Result<Option<(i32, Date)>> {
+        let Some(owner) = self.club(club) else {
+            return Ok(None);
+        };
+        let Some(manager) = self
+            .club_profiles
+            .managers
+            .as_ref()
+            .and_then(|market| market.eligible(owner))
+            .filter(|_| owner.manager == id)
+        else {
+            return Ok(None);
+        };
+        let offset = manager.staff_offset;
+        let mut terms = [0; 12];
+        self.source
+            .seek(SeekFrom::Start(offset + END_OFFSET as u64))?;
+        self.source.read_exact(&mut terms)?;
+        let wage = i32_at(&terms, 8);
+        let end = Date::decode(terms[..8].try_into().unwrap());
+        Ok(end.filter(|_| wage >= 0).map(|end| (wage, end)))
+    }
+
+    pub(super) fn manager_appointment_available(&mut self, staff: i32) -> Result<bool> {
+        let (Some(today), Some(market), Some(person), Some(block)) = (
+            self.current_date,
+            self.club_profiles.managers.as_ref(),
+            self.person(staff),
+            self.club_profiles.staff_block,
+        ) else {
+            return Ok(false);
+        };
+        if !person.unattached
+            || person.job != MANAGER_JOB
+            || person.record_player.is_some()
+            || !market.allows_candidate(staff)
+            || u64::try_from(staff).unwrap_or(u64::MAX)
+                >= (block.size / STAFF_SIZE as u64)
+                    .saturating_sub(super::super::HUMAN_MANAGER_SLOTS)
+            || self.club_profiles.save_version.is_none()
+        {
+            return Ok(false);
+        }
+        let unavailable = || invalid("Nomeação de treinador indisponível.");
+        let Ok((_, row)) = self.read_staff_role_record(-1, staff, MANAGER_JOB, unavailable) else {
+            return Ok(false);
+        };
+        if i32_at(&row, NATIONAL_JOB) != -1
+            || i32_at(&row, 105) < 0
+            || Date::decode(row[16..24].try_into().unwrap()).is_none_or(|birth| birth >= today)
+            || i32_at(&row, 26) < 0
+        {
+            return Ok(false);
+        }
+        Ok(self.staff_hire_link(staff)?.is_some())
+    }
+
+    fn manager_appointment_club(&self, id: i32) -> Option<&ManagerVacancy> {
+        let club = self.club(id)?;
+        if !club.indexed
+            || club.nation < 0
+            || club.manager != -1
+            || self.club_profiles.has_staff_role_exchange(id)
+            || !self.club_profiles.has_league_file(club.division)
+            || club.has_linked_team
+                && self.club_links.get(&id).is_none_or(|link| {
+                    !link.is_senior
+                        || self
+                            .club(link.partner)
+                            .is_none_or(|partner| partner.manager != -1)
+                })
+        {
+            return None;
+        }
+        self.club_profiles
+            .managers
+            .as_ref()?
+            .vacancy(id, self.current_date?)
+    }
+
+    pub fn find_manager_appointment_clubs(
+        &mut self,
+        staff: i32,
+        query: &str,
+        start: usize,
+        limit: usize,
+    ) -> Result<Page<ClubOption>> {
+        if !self.manager_appointment_available(staff)? {
+            return Ok(Page {
+                total: 0,
+                items: Vec::new(),
+            });
+        }
+        let query = fold_search(query);
+        Ok(super::page(
+            self.clubs.iter().filter_map(|club| {
+                if !super::matches_query(&club.search, &query) {
+                    return None;
+                }
+                let vacancy = self.manager_appointment_club(club.id)?;
+                Some(ClubOption {
+                    id: club.id,
+                    label: club.name.clone(),
+                    detail: Some(vacancy.scheduled.iso()),
+                })
+            }),
+            start,
+            limit.min(100),
+        ))
+    }
+
+    pub fn stage_manager_appointment(
+        &mut self,
+        id: i32,
+        staff: i32,
+        wage: i32,
+        end: &str,
+    ) -> Result<()> {
+        let unavailable =
+            || invalid("Nomeação de treinador indisponível.").at("staff_manager_appointment");
+        if !(0..=crate::contracts::MAX_WAGE).contains(&wage)
+            || !self.manager_appointment_available(staff)?
+        {
+            return Err(unavailable());
+        }
+        let vacancy = self.manager_appointment_club(id).ok_or_else(unavailable)?;
+        let (candidate, scheduled, vacancy_offset) =
+            (vacancy.candidate, vacancy.scheduled, vacancy.offset);
+        let end = Date::parse(end)
+            .ok()
+            .filter(|end| (2..=i32::from(i16::MAX)).contains(&end.days_since(scheduled)))
+            .ok_or_else(unavailable)?;
+        let (staff_offset, row) =
+            self.read_staff_role_record(-1, staff, MANAGER_JOB, unavailable)?;
+        let mut patches = vec![Patch::bytes(
+            vacancy_offset + 6,
+            candidate.to_le_bytes(),
+            staff.to_le_bytes(),
+        )];
+        for (offset, before, after) in [
+            (70, &row[70..78], end.encode().to_vec()),
+            (78, &row[78..82], wage.to_le_bytes().to_vec()),
+        ] {
+            if before != after {
+                patches.push(Patch {
+                    offset: staff_offset + offset,
+                    before: before.into(),
+                    after: after.into(),
+                });
+            }
+        }
+        self.club_profiles
+            .managers
+            .as_mut()
+            .unwrap()
+            .appointments
+            .insert(
+                id,
+                ManagerAppointment {
+                    staff,
+                    scheduled,
+                    end,
+                    wage,
+                    patches,
+                },
+            );
+        Ok(())
+    }
+
     pub(super) fn can_swap_manager(&self, club: &Club) -> bool {
         let eligible_link = !club.has_linked_team
             || self.club_links.get(&club.id).is_some_and(|link| {

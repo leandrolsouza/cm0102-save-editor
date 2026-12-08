@@ -4,7 +4,6 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-const MIN_POSITION: i32 = 15;
 const YOUTH_MAX_AGE: i16 = 21;
 const SHORTLIST_SIZE: usize = 10;
 
@@ -172,7 +171,7 @@ impl Session {
             .map(|(player, _)| {
                 ratings
                     .iter()
-                    .map(|&rating| self.recruitment_fit(player, rating))
+                    .map(|&rating| self.fits_position(player, rating))
                     .collect()
             })
             .collect();
@@ -427,12 +426,6 @@ impl Session {
         let (original, pending, _) = self.contract_terms(player)?;
         let amount = pending.unwrap_or(original).wage;
         (amount >= 0).then_some(amount)
-    }
-
-    fn recruitment_fit(&self, player: &Player, (role, side): (usize, Option<usize>)) -> bool {
-        let rating = |index| self.position_rating(player, index);
-        (MIN_POSITION..=20).contains(&rating(role))
-            && side.is_none_or(|index| (MIN_POSITION..=20).contains(&rating(index)))
     }
 
     fn recruitment_abilities(&self, player: &Player) -> Abilities {

@@ -1,6 +1,6 @@
 # CM 01/02 Save Editor
 
-A Windows x64 save editor for Championship Manager 01/02. Edit player and club profiles, apply quick edits to a squad, and export a separate copy of your career.
+A Windows x64 save editor for Championship Manager 01/02. Edit player, club and staff profiles, apply quick edits to a squad, and export a separate copy of your career.
 
 **[Download the latest Windows x64 installer](https://github.com/leandrolsouza/cm0102-save-editor/releases/latest)** · [Release notes](CHANGELOG.md) · [Save compatibility](docs/compatibility.md)
 
@@ -9,7 +9,7 @@ A Windows x64 save editor for Championship Manager 01/02. Edit player and club p
 ## Getting started
 
 1. Install the editor on Windows 10 or 11 x64 and open an uncompressed `.sav` file.
-2. Search for a player or club in the header, or use **My club**, **Squad** or **Finances** on **Home** for your managed club.
+2. Search for a player or club in the header, or use **My club**, **Squad** or **Finances** on **Home** for your managed club. Use **Staff** to find staff by name, role, club or employment status.
 3. Stage edits and open **Review changes** to check the saved and proposed values or undo an edit. Select **Export copy** to write a new save. The original stays read-only.
 
 Use **Settings** to change the display currency, game folder or language. The editor supports British English and Brazilian Portuguese and keeps your draft when you switch languages. Use **About** to check the installed version and download signed updates.

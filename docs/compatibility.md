@@ -4,6 +4,14 @@ The editor runs on Windows 10/11 x64 and opens uncompressed Championship Manager
 
 The original CM 3.9.68 and Restructures 26/27 V1.1 are the primary validation targets. Editing availability depends on the save format, the field and the related records. In-game write validation covers the documented cases where CM loaded the export, advanced and re-saved the career, and the editor read back the result.
 
+## Staff editing in 4.0.0
+
+- **Staff** lists managers, assistant managers, coaches, scouts and physiotherapists. Recognised dual-role records appear in the relevant staff category.
+- The staff profile edits weekly wage and expiry on supported contracts. Manager terms stored separately in the staff record are displayed when confirmed. The editor can change reputation, supported coaching, scouting and physiotherapy ratings, and the preferred role of eligible unattached staff. CM can recalculate ratings as the career advances.
+- Coaching style changes persisted after advancing and re-saving in CM 3.9.68 and Restructures 26/27 V1.1. [Validation evidence (Portuguese)](release-validation.md#edição-de-comissão-na-v40)
+- Staff actions depend on recognised jobs, contracts and vacancies. A manager appointment selects a candidate for an existing vacancy. CM completes the appointment as the career advances.
+- Both the original CM 3.9.68 and Restructures 26/27 V1.1 re-saved exports with a staff release and a completed manager appointment. The Restructures test preserved the edited coaching rating and the dual-role player's club, wage and expiry. See the operation-level results for tested roles and conditions. [Staff validation (Portuguese)](release-validation.md#edição-de-comissão-na-v40)
+
 ## Player editing in 2.0.0
 
 | Area | Coverage |
