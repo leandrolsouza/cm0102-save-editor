@@ -1,5 +1,11 @@
 # Validação de versões
 
+## Release pública 4.0.0
+
+O GitHub Actions assinou e publicou o instalador Windows x64 do commit `0a81d20ae57ebcec60591d57c2203ab07c9c7e27`. Os três arquivos públicos coincidiram com o artefato de distribuição. O instalador teve 4.378.888 bytes e SHA-256 `f8cca378c253a74576de75a42a0d94554c8e82699a985c5e298199083ebcb819`. O 7-Zip confirmou a integridade, e o verificador Minisign aceitou a assinatura de produção e a versão autenticada 4.0.0. O manifesto público da versão mais recente apontou para o mesmo instalador e assinatura. [Release](https://github.com/leandrolsouza/cm0102-save-editor/releases/tag/v4.0.0) · [Execução de publicação](https://github.com/leandrolsouza/cm0102-save-editor/actions/runs/48157361111)
+
+A 3.2.0 pública, extraída com perfil WebView isolado, detectou a 4.0.0 e baixou o instalador até oferecer **Reiniciar e instalar**. A instalação pelo atualizador não foi executada neste ensaio.
+
 ## Edição de comissão na v4.0
 
 No Restructures 26/27 V1.1, a ficha de Aaron Briggs (31.211, Liverpool) mudou de **Geral** para **Técnico** pelo Tauri. A comparação integral encontrou um único byte alterado em `nonplayer.dat`, de 10 para 15. A origem manteve o SHA-256 `506efff79e87d077526d0a068863e0b8b5f87c4f63f9d0bccebff757fe30579f`. O jogo abriu `0000a4styleres.sav` (SHA-256 `bd65ec1177b6aef9a411c481db889d121d3fc6aacff07ab298f41b6a98ee282b`) em 3 de janeiro de 2027, avançou até 5 de janeiro e gravou `0000a4styleresr.sav` (SHA-256 `67a3ffcd4968baa392511bb2eacdd6c3556fc152438483a8932fba8fb0624139`). A releitura independente confirmou o valor 15, equivalente a **Técnico**, e o vínculo com o Liverpool.
