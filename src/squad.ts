@@ -86,7 +86,7 @@ export function showSquad(original: SquadState, pending: SquadState | null, edit
   const discipline = suspensions.length || authorities.length ? showSuspensions(suspensions, editable, authorities, newSuspension) : "";
   return `<div class="squad-editor">
     <h2 id="profile-squad-heading" tabindex="-1">${copy("squadAndFitness")}${changed ? ' <small class="pending">' + copy("pendingChange") + '</small>' : ""}</h2>
-    <div class="squad-grid">${fields.map((field) => {
+    <div class="field-grid squad-grid">${fields.map((field) => {
       const { key, label, scale, options } = field;
       const id = `squad-${key}`;
       const value = state[key];
@@ -115,8 +115,11 @@ export function showSquad(original: SquadState, pending: SquadState | null, edit
       const heading = !hint ? caption : control ? fieldHelpLabel(id, fieldLabel, hint, escape)
         : `<div class="field-heading">${caption}${fieldHelp(`${id}-note`, fieldLabel, hint, escape)}</div>`;
       return `<div class="ability-field${options ? " squad-choice" : ""}${hint ? " squad-asking-price" : ""}">
-        ${heading}${control}
-        <small id="${id}-saved">${moneyMarkup(value === null ? format(field, value) : copy("savedWithStatus", format(field, previous), value !== previous ? " " + copy("pendingChange") : ""))}</small>
+        ${heading}
+        <div class="field-body">
+          ${control}
+          <small id="${id}-saved">${moneyMarkup(value === null ? format(field, value) : copy("savedWithStatus", format(field, previous), value !== previous ? " " + copy("pendingChange") : ""))}</small>
+        </div>
       </div>`;
     }).join("")}</div>
     ${state.club_team !== original.club_team ? '<p class="muted">' + copy("movingThePlayerRemovesThemFromThe") + '</p>' : ""}
@@ -138,21 +141,25 @@ function showRecovery(injury: Injury | null, original: Injury | null, editable: 
   return `<section class="squad-panel" aria-labelledby="squad-injury-heading">
     <h3 id="squad-injury-heading">${copy("injuries")}</h3>
     ${editable ? `<label class="contract-check"><input name="${checkbox}" type="checkbox"${checked ? " checked" : ""}> ${original ? copy("removeActiveInjury") : copy("addInjury")}</label>` : ""}
-    <fieldset id="injury-fields" class="squad-recovery squad-availability-fields"${injury ? "" : " hidden disabled"}>
+    <fieldset id="injury-fields" class="field-grid squad-recovery squad-availability-fields"${injury ? "" : " hidden disabled"}>
       <legend>${original ? copy("recoveryDates") : copy("injuryDetails")}</legend>
       ${original ? `<div class="squad-injury-kind"><strong>${injuryName(original.kind)}</strong><input type="hidden" name="injury-kind" value="${original.kind}"></div>`
         : `<div class="ability-field squad-injury-kind">
           <label for="injury-kind">${copy("injuryType")}</label>
-          ${searchCombo("injury-kind", { name: "injury-kind", choice: String(injury?.kind ?? ""), value: injury ? injuryName(injury.kind) : "", placeholder: copy("searchForAnInjuryType") })}
+          <div class="field-body">
+            ${searchCombo("injury-kind", { name: "injury-kind", choice: String(injury?.kind ?? ""), value: injury ? injuryName(injury.kind) : "", placeholder: copy("searchForAnInjuryType") })}
+          </div>
         </div>`}
       ${recoveryFields.map(({ key, shortLabel }) => {
       const value = draft[key];
       const previous = original?.[key];
       const id = `injury-${key}`;
       return `<div class="ability-field">
-        ${editable ? `<label for="${id}">${shortLabel}</label>
-          <input id="${id}" name="${id}" type="number" step="1" min="${key === "full_days" ? 1 : Math.min(previous ?? 0, 0)}" max="32767" value="${value}" required${previous === undefined ? "" : ` aria-describedby="${id}-saved"`}>` : `<span>${shortLabel}</span>`}
-        ${previous === undefined ? "" : `<small id="${id}-saved">${copy("savedWithStatus", previous < 0 ? copy("recoveryDaysElapsed", -previous) : previous, value !== previous ? " " + copy("pendingChange") : "")}</small>`}
+        ${editable ? `<label for="${id}">${shortLabel}</label>` : `<span>${shortLabel}</span>`}
+        <div class="field-body">
+          ${editable ? `<input id="${id}" name="${id}" type="number" step="1" min="${key === "full_days" ? 1 : Math.min(previous ?? 0, 0)}" max="32767" value="${value}" required${previous === undefined ? "" : ` aria-describedby="${id}-saved"`}>` : ""}
+          ${previous === undefined ? "" : `<small id="${id}-saved">${copy("savedWithStatus", previous < 0 ? copy("recoveryDaysElapsed", -previous) : previous, value !== previous ? " " + copy("pendingChange") : "")}</small>`}
+        </div>
       </div>`;
     }).join("")}</fieldset>
   </section>`;
@@ -185,16 +192,22 @@ function showSuspensions(items: Suspension[], editable: boolean, authorities: nu
       </tr>`;
     }).join("")}</tbody></table></div>` : ""}
     ${authorities.length ? `<label class="contract-check"><input name="create-suspension" type="checkbox"${pending ? " checked" : ""}> ${copy("addSuspension")}</label>
-      <fieldset id="new-suspension-fields" class="squad-recovery squad-availability-fields"${pending ? "" : " hidden disabled"}>
+      <fieldset id="new-suspension-fields" class="field-grid squad-recovery squad-availability-fields"${pending ? "" : " hidden disabled"}>
         <legend>${copy("suspensionDetails")}</legend>
         <div class="ability-field"><label for="new-suspension-authority">${copy("scope")}</label>
-          <select id="new-suspension-authority" name="new-suspension-authority">${authorities.map((id) => `<option value="${id}"${id === pending?.authority ? " selected" : ""}>${authorityLabel(id)}</option>`).join("")}</select>
+          <div class="field-body">
+            <select id="new-suspension-authority" name="new-suspension-authority">${authorities.map((id) => `<option value="${id}"${id === pending?.authority ? " selected" : ""}>${authorityLabel(id)}</option>`).join("")}</select>
+          </div>
         </div>
         <div class="ability-field"><label for="new-suspension-unit">${copy("measuredIn")}</label>
-          <select id="new-suspension-unit" name="new-suspension-unit"><option value="matches">${copy("matches")}</option><option value="days"${pending?.by_matches === false ? " selected" : ""}>${copy("days")}</option></select>
+          <div class="field-body">
+            <select id="new-suspension-unit" name="new-suspension-unit"><option value="matches">${copy("matches")}</option><option value="days"${pending?.by_matches === false ? " selected" : ""}>${copy("days")}</option></select>
+          </div>
         </div>
         <div class="ability-field"><label for="new-suspension-total">${copy("totalBan")}</label>
-          <input id="new-suspension-total" name="new-suspension-total" type="number" step="1" min="1" max="${pending?.by_matches === false ? 32767 : 127}" value="${pending?.total ?? 1}" required>
+          <div class="field-body">
+            <input id="new-suspension-total" name="new-suspension-total" type="number" step="1" min="1" max="${pending?.by_matches === false ? 32767 : 127}" value="${pending?.total ?? 1}" required>
+          </div>
         </div>
       </fieldset>` : ""}
   </section>`;

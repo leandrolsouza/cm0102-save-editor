@@ -1,6 +1,7 @@
 import { locale } from "./i18n";
 import { profileMessages } from "./profile-messages";
 import { displayCurrency, formatMoney } from "./currency";
+import { formatDate } from "./dates";
 
 type CopyKey = keyof typeof profileMessages;
 type CopyArg = string | number;
@@ -48,14 +49,12 @@ export function displayNumber(value: number, maximumFractionDigits = 0): string 
 }
 
 export function displayDate(value: string | null): string {
-  return value ? binding("formatDate", [value]) : "—";
+  return formatDate(value) || "—";
 }
 
-const formatters = {
-  formatNumber: (value: CopyArg, precision: CopyArg) => Number(value).toLocaleString(locale, { maximumFractionDigits: Number(precision) }),
-  formatDate: (value: CopyArg) => new Intl.DateTimeFormat(locale, { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" })
-    .format(new Date(value + "T00:00:00Z")),
-};
+export function dateInputAttributes(iso: string | null = null): string {
+  return `type="text" inputmode="numeric" data-date-input value="${formatDate(iso)}" placeholder="${copy("dateFormatPlaceholder")}" aria-description="${copy("dateFormatPlaceholder")}"`;
+}
 
 function decodeBinding(payload: string): [string, ...CopyArg[]] | undefined {
   try {
@@ -94,8 +93,7 @@ export function resolveCopy(value: string): string {
       const convertedLabel = label.replace(/\(£(?=[/) ])/g, `(${displayCurrency.code}`);
       return convertedLabel === label ? `${label} (${displayCurrency.code})` : convertedLabel;
     }
-    if (key === "formatNumber") return formatters.formatNumber(args[0], args[1]);
-    if (key === "formatDate") return formatters.formatDate(args[0]);
+    if (key === "formatNumber") return Number(args[0]).toLocaleString(locale, { maximumFractionDigits: Number(args[1]) });
     if (!Object.hasOwn(profileMessages, key)) return original;
     return profileMessages[key as CopyKey][locale === "pt-BR" ? 0 : 1]
       .replace(/\{(\d+)\}/g, (placeholder, index: string) => {

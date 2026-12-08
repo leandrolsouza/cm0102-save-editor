@@ -77,18 +77,21 @@ impl Date {
     }
 
     pub(crate) fn birth_record(self, current: Self) -> Result<[u8; 10]> {
-        if self > current {
-            return Err(invalid(
-                "A data de nascimento deve ser igual ou anterior à data da carreira.",
-            ));
-        }
-        let age = current.year
-            - self.year
-            - i16::from((current.month, current.day) < (self.month, self.day));
+        let age = self.age_at(current).ok_or_else(|| {
+            invalid("A data de nascimento deve ser igual ou anterior à data da carreira.")
+        })?;
         let mut bytes = [0; 10];
         bytes[..8].copy_from_slice(&self.encode());
         bytes[8..].copy_from_slice(&age.to_le_bytes());
         Ok(bytes)
+    }
+
+    pub(crate) fn age_at(self, current: Self) -> Option<i16> {
+        (self <= current).then(|| {
+            current.year
+                - self.year
+                - i16::from((current.month, current.day) < (self.month, self.day))
+        })
     }
 
     pub(crate) fn encode(self) -> [u8; 8] {

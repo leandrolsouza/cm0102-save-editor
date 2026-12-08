@@ -18,7 +18,7 @@ mod tactics;
 mod transfers;
 
 pub use attributes::AttributeValue;
-pub use contracts::{ContractTerms, LoanContract, NewLoanRequest};
+pub use contracts::{ContractTerms, LoanContract, LoanOptions, NewLoanRequest};
 pub use game_currency::{GameCurrency, game_currency};
 pub use history::{CareerRow, CareerStats};
 pub use index::{Block, Index};
@@ -28,8 +28,8 @@ pub use session::{
     Abilities, AttributeCopyDraft, AttributeCopyRow, Change, Club, ClubChange, ClubDirectoryEntry,
     ClubField, ClubFinancialNews, ClubHonour, ClubOption, ClubPodium, ClubProfile, ClubStaffRow,
     ClubTransferClause, FutureTransfer, Identity, InternationalRecord, Page, PendingLoan, Player,
-    PlayerOrder, ProfileEdit, QuickSquadAction, QuickSquadField, QuickSquadPreview, QuickSquadRow,
-    Session,
+    PlayerOrder, PlayerPosition, ProfileEdit, QuickSquadAction, QuickSquadField, QuickSquadPreview,
+    QuickSquadRow, RecruitmentCandidate, RecruitmentDepth, RecruitmentSelection, Session,
 };
 pub use squad::{InjuryRecovery, SquadState};
 pub use suspensions::{NewSuspension, Suspension};

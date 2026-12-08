@@ -74,6 +74,14 @@ function separators(locale: string): { decimal: string; group: string } {
   };
 }
 
+export function isMoneyInputText(text: string, locale: string, allowNegative: boolean): boolean {
+  if (text.length > 64) return false;
+  const { decimal, group } = separators(locale);
+  let value = text.trim();
+  if (value.startsWith("+") || (allowNegative && /^[-−]/.test(value))) value = value.slice(1);
+  return [...value].every((character) => /^\d$/.test(character) || character === decimal || character === group);
+}
+
 export function parseMoneyInput(text: string, locale: string, unit: CurrencyUnit): MoneyAmount | null {
   if (text.length > 64) return null;
   const value = text.trim();

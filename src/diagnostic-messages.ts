@@ -1,5 +1,7 @@
 // Diagnósticos do núcleo e da ponte Tauri. Os nomes e números capturados são parâmetros.
 export const diagnosticMessages: Readonly<Record<string, string>> = {
+  "Escolha uma formação de análise.": "Choose a formation to analyse.",
+  "Selecione um clube do save.": "Select a club from the save.",
   "O aporte cancelaria o saldo preparado. Desfaça essa edição ou escolha outro valor.": "The credit would cancel the staged balance. Undo that edit or choose another amount.",
   "O saldo deste clube está indisponível para edição rápida.": "This club's balance is unavailable for quick editing.",
   "O aporte deve ser positivo e manter o saldo dentro da faixa aceita.": "The credit must be positive and keep the balance within the supported range.",
@@ -120,6 +122,7 @@ export const diagnosticMessages: Readonly<Record<string, string>> = {
   "Desfaça os remanejamentos vinculados antes de carregar outra configuração.": "Undo linked squad moves before loading a different link configuration.",
   "Desfaça primeiro a alteração no término do contrato principal.": "Undo the parent contract end date change first.",
   "Desfaça primeiro a alteração no término do empréstimo.": "Undo the loan end date change first.",
+  "Desfaça primeiro a alteração na contribuição semanal do empréstimo.": "Undo the change to the weekly loan contribution first.",
   "Desfaça primeiro a outra alteração de nacionalidade para evitar dois países iguais.": "Undo the other nationality change first to avoid two identical countries.",
   "Desfaça primeiro a transferência pendente, que deve ocorrer antes do fim do contrato.": "Undo the pending transfer first because it must take place before the contract ends.",
   "Desfaça primeiro o empréstimo pendente, que depende da nacionalidade editada.": "Undo the pending loan first because it depends on the edited nationality.",
@@ -341,6 +344,7 @@ export const diagnosticMessages: Readonly<Record<string, string>> = {
   "Selecione uma referência válida para este clube.": "Select a valid reference for this club.",
   "Suspensão indisponível para edição neste jogador.": "This player's suspension is unavailable for editing.",
   "Tabela de estatísticas grande demais.": "Statistics table is too large.",
+  "Tabela de idiomas grande demais.": "Language table is too large.",
   "Tamanho inválido para o bloco de contratos.": "The contract block size is invalid.",
   "Tamanho inválido para o bloco de transferências.": "The transfer block size is invalid.",
   "Termos do contrato indisponíveis para exportação.": "The contract terms are unavailable for export.",

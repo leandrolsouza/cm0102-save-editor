@@ -193,19 +193,45 @@ impl Session {
             ["call_up"] if self.call_up_edits.contains_key(&id) => {
                 self.stage_call_up(id, player.national_team)?
             }
-            ["loan"] => {
-                if let Some(loan) = player.contracts.loan.and_then(|loan| loan.loan_period)
-                    && let Some(end) = self
-                        .contract_edits
-                        .get(&id)
-                        .and_then(|raw| Date::decode(raw[33..41].try_into().unwrap()))
-                    && loan.end > end
-                {
-                    return Err(invalid(
-                        "Desfaça primeiro a alteração no término do contrato principal.",
-                    ));
+            ["loan"] | ["loan", _] => {
+                let period = player
+                    .contracts
+                    .loan
+                    .and_then(|loan| loan.loan_period)
+                    .ok_or_else(unknown)?;
+                let mut pending = self.loan_edits.get(&id).copied().ok_or_else(unknown)?;
+                match parts.as_slice() {
+                    ["loan"] if pending.recall || pending.end != period.end => {
+                        if self
+                            .contract_edits
+                            .get(&id)
+                            .and_then(|raw| Date::decode(raw[33..41].try_into().unwrap()))
+                            .is_some_and(|end| period.end > end)
+                        {
+                            return Err(invalid(
+                                "Desfaça primeiro a alteração no término do contrato principal.",
+                            ));
+                        }
+                        pending.end = period.end;
+                        pending.recall = false;
+                    }
+                    ["loan", "wage"] if pending.options.wage_share.is_some() => {
+                        pending.options.wage_share = None
+                    }
+                    ["loan", "cup"] if pending.options.allow_cup_matches.is_some() => {
+                        pending.options.allow_cup_matches = None
+                    }
+                    ["loan", "parent"] if pending.options.allow_parent_matches.is_some() => {
+                        pending.options.allow_parent_matches = None
+                    }
+                    _ => return Err(unknown()),
                 }
-                self.loan_edits.remove(&id).ok_or_else(unknown)?;
+                store(
+                    &mut self.loan_edits,
+                    id,
+                    LoanEdit::original(period),
+                    pending,
+                );
             }
             ["release"] => {
                 self.release_edits.remove(&id).ok_or_else(unknown)?;
@@ -329,6 +355,16 @@ impl Session {
         }) {
             return Err(invalid(
                 "Desfaça primeiro o novo empréstimo, que depende destes termos do contrato.",
+            ));
+        }
+        if self
+            .loan_edits
+            .get(&id)
+            .and_then(|loan| loan.options.wage_share)
+            .is_some_and(|share| share > i32_at(&pending, 0))
+        {
+            return Err(invalid(
+                "Desfaça primeiro a alteração na contribuição semanal do empréstimo.",
             ));
         }
         store(&mut self.contract_edits, id, record.raw, pending);

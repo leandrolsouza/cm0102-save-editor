@@ -1,4 +1,6 @@
-import { copy, copyValidity, displayDate, displayMoney, moneyInputLabel, withoutPoundsUnit } from "./profile-copy";
+import { copy, copyValidity, dateInputAttributes, displayDate, displayMoney, moneyInputLabel, withoutPoundsUnit } from "./profile-copy";
+import { parseDate } from "./dates";
+import { mountDateFields } from "./date-fields";
 import { clubFieldDetail, clubFieldLabel, clubFieldValue, clubReviewValue, clubTerm, isClubMoney } from "./club-translation";
 import { invoke } from "@tauri-apps/api/core";
 import { clearProfileErrors, showProfileError } from "./profile-validation";
@@ -76,7 +78,7 @@ export function mountClubProfile(
   profile: ClubProfile,
   changes: () => readonly ClubChange[],
   section: ClubSection,
-  backLabel: "reviewShort" | "clubs" | "overviewNav",
+  backLabel: "reviewShort" | "clubs" | "overviewNav" | "recruitment" | "recruitmentDepth",
   escape: (text: string) => string,
   work: (action: () => Promise<void>) => Promise<void>,
   submit: (fields: Fields, section: ClubSection, period: FinancePeriod) => Promise<void>,
@@ -196,7 +198,7 @@ export function mountClubProfile(
     const reciprocal = field.rival_reciprocal == null ? "" : `<div data-rival-reciprocal="${key}">
       <button type="button" class="button">${field.rival_reciprocal ? copy("removeReciprocalLink") : copy("addLinkAtTheOtherClub")}</button>
     </div>`;
-    return `<div class="club-field">${heading}${control}${note}${reciprocal}</div>`;
+    return `<div class="club-field">${heading}<div class="field-body">${control}${note}${reciprocal}</div></div>`;
   }
 
   function recordFields(title: string, fields: Field[], instructions = ""): string {
@@ -204,7 +206,7 @@ export function mountClubProfile(
     return `<fieldset class="ground-capacity">
       <legend>${title}</legend>
       ${instructions ? `<p class="muted">${instructions}</p>` : ""}
-      <div class="club-grid">${fields.map(fieldMarkup).join("")}</div>
+      <div class="field-grid club-grid">${fields.map(fieldMarkup).join("")}</div>
     </fieldset>`;
   }
 
@@ -237,8 +239,8 @@ export function mountClubProfile(
       <legend>${role} · ${escape(ground.label)}</legend>
       ${clubs.length > 1 ? `<details><summary>${copy("linkedStadiumUsers", clubs.length)}</summary>
         <p>${escape(clubs.join(" · "))}</p></details>` : ""}
-      <div class="club-grid">${fields.filter(({ editable }) => editable).map(fieldMarkup).join("")}</div>
-      <dl class="club-grid">${fields.filter(({ editable }) => !editable).map(fieldMarkup).join("")}</dl>
+      <div class="field-grid club-grid">${fields.filter(({ editable }) => editable).map(fieldMarkup).join("")}</div>
+      <dl class="field-grid club-grid">${fields.filter(({ editable }) => !editable).map(fieldMarkup).join("")}</dl>
     </fieldset>`;
   }
 
@@ -253,7 +255,7 @@ export function mountClubProfile(
       ${Object.keys(financePeriods).map((period) => `<div class="club-finance-columns" data-finance-period="${period}"${period === financePeriod ? "" : " hidden"}>
         ${[["income", copy("income")], ["expenses", copy("expenditure")]].map(([group, label]) => `<fieldset>
           <legend>${label}</legend>
-          <div class="club-grid">${fields.filter(({ ledger }) => ledger?.[0] === period && ledger[1] === group).map(fieldMarkup).join("")}</div>
+          <div class="field-grid club-grid">${fields.filter(({ ledger }) => ledger?.[0] === period && ledger[1] === group).map(fieldMarkup).join("")}</div>
         </fieldset>`).join("")}
       </div>`).join("")}
     </div>`;
@@ -270,7 +272,7 @@ export function mountClubProfile(
           </button>`).join("")}
       </nav>
     </header>
-    <form id="club-form" class="profile-fields" aria-labelledby="club-heading" tabindex="0" novalidate>
+    <form id="club-form" class="profile-fields" aria-labelledby="club-heading" tabindex="0" autocomplete="off" novalidate>
       ${(Object.keys(clubSections) as ClubSection[]).map((key) => {
         const fields = profile.fields.filter((field) => field.section === key && !field.ledger);
         const ground = fields.filter(({ key }) => key.startsWith("ground_") || ["capacity", "seats", "expansion"].includes(key));
@@ -293,9 +295,9 @@ export function mountClubProfile(
         const lastSeason = editable.filter(({ key }) => key === "last_division" || key === "last_position");
         const linked = profile.linked_team;
         return `<section id="club-panel-${key}" class="profile-section" data-club-panel="${key}" tabindex="-1" aria-labelledby="club-tab-${key}">
-          ${summary.length && (key !== "squad" || !profile.staff.length) ? `<dl class="club-grid club-profile-summary">${summary.map(fieldMarkup).join("")}</dl>` : ""}
+          ${summary.length && (key !== "squad" || !profile.staff.length) ? `<dl class="field-grid club-grid club-profile-summary">${summary.map(fieldMarkup).join("")}</dl>` : ""}
           ${key === "identity" && offerInstallationPicker && profile.needs_club_name_catalog && !profile.linked_team_unresolved ? '<button class="button" type="button" data-action="load-club-links">' + copy("selectGameFolder") + '</button>' : ""}
-          ${lastSeason.length ? `<div class="club-grid">${lastSeason.map(fieldMarkup).join("")}</div>` : ""}
+          ${lastSeason.length ? `<div class="field-grid club-grid">${lastSeason.map(fieldMarkup).join("")}</div>` : ""}
           ${(key === "identity" || key === "squad") && (linked || profile.linked_team_unresolved) ? `<fieldset class="ground-capacity">
             <legend>${linked?.detail ? clubTerm(linked.detail) : copy("linkedTeam")}</legend>
             ${linked ? `<button class="button" type="button" data-action="linked-team-roster"
@@ -336,37 +338,37 @@ export function mountClubProfile(
             ${group("all-time-records", copy("clubAllTimeRecords"), historyRecords(editable, false))}
             ${group("financial-records", copy("historicalFinancialFigures"), recordFields(
               copy("historicalFinancialFigures"), editable.filter(({ key }) => key.includes("_financial_")), copy("theseAreTheAmountsStoredInThe")))}`
-            : `<div class="club-grid club-core-fields">${overview.map(fieldMarkup).join("")}</div>`}
-          ${group("kit", copy("kitColours"), kits.length ? `<div class="club-grid">${kits.map(fieldMarkup).join("")}</div>` : "")}
+            : `<div class="field-grid club-grid club-core-fields">${overview.map(fieldMarkup).join("")}</div>`}
+          ${group("kit", copy("kitColours"), kits.length ? `<div class="field-grid club-grid">${kits.map(fieldMarkup).join("")}</div>` : "")}
           ${stadiumMarkup(clubFieldLabel("Estádio principal"), profile.ground, profile.ground_clubs, ground)}
           ${group("alternate-stadium", clubFieldLabel("Estádio alternativo"),
             stadiumMarkup(clubFieldLabel("Estádio alternativo"), profile.alternate_ground, profile.alternate_ground_clubs, alternateGround))}
           ${rivals.length ? group("rivalries", copy("rivalries"), `
             <p class="muted">${copy("eachSlotBelongsToThisClubThe")}</p>
-            <div class="club-grid">${rivals.filter(({ editable }) => editable).map(fieldMarkup).join("")}</div>
-            <dl class="club-grid">${rivals.filter(({ editable }) => !editable).map(fieldMarkup).join("")}</dl>
+            <div class="field-grid club-grid">${rivals.filter(({ editable }) => editable).map(fieldMarkup).join("")}</div>
+            <dl class="field-grid club-grid">${rivals.filter(({ editable }) => !editable).map(fieldMarkup).join("")}</dl>
           `) : ""}
           ${preferences.length ? group("people", copy("peopleLikedAndDislikedByTheClub"), `
-            <div class="club-grid">${preferences.map(fieldMarkup).join("")}</div>
+            <div class="field-grid club-grid">${preferences.map(fieldMarkup).join("")}</div>
           `) : ""}
           ${key === "finance" && !fields.length ? '<p class="empty">' + copy("financialDataIsUnavailableForThisProfile") + '</p>' : ""}
           ${financeDetails.length || financeControls.length ? group("financial-details", copy("clubFinancialDetails"), `
-            <dl class="club-grid">${financeDetails.map(fieldMarkup).join("")}</dl>
-            <div class="club-grid">${financeControls.map(fieldMarkup).join("")}</div>
+            <dl class="field-grid club-grid">${financeDetails.map(fieldMarkup).join("")}</dl>
+            <div class="field-grid club-grid">${financeControls.map(fieldMarkup).join("")}</div>
           `) : ""}
           ${investmentCredit ? group("investment", copy("recordASponsorshipOrInvestmentPayment"), `
-            <div class="club-grid">${fieldMarkup(investmentCredit)}</div>
+            <div class="field-grid club-grid">${fieldMarkup(investmentCredit)}</div>
           `) : ""}
           ${key === "finance" && profile.financial_news.length ? group("notices", copy("financialNotices"), `
             <p class="muted">${copy("mostRecentNoticeOfEachTypeIn")}</p>
-            <dl class="club-grid">${profile.financial_news.map(({ label, date, amount, transfer_budget }) => `
-              <div class="club-readonly"><dt>${clubTerm(label)}</dt><dd>${moneyMarkup(`${displayDate(date)} · ${displayMoney(amount)}`)}</dd>
-                ${transfer_budget !== null ? `<dd>${moneyMarkup(`${copy("transferBudgetAtTimeOfNotice")} · ${displayMoney(transfer_budget)}`)}</dd>` : ""}
+            <dl class="field-grid club-grid">${profile.financial_news.map(({ label, date, amount, transfer_budget }) => `
+              <div class="club-readonly"><dt>${clubTerm(label)}</dt><dd>${moneyMarkup(`${displayDate(date)} · ${displayMoney(amount)}`)}
+                ${transfer_budget !== null ? `<div>${moneyMarkup(`${copy("transferBudgetAtTimeOfNotice")} · ${displayMoney(transfer_budget)}`)}</div>` : ""}</dd>
               </div>`).join("")}</dl>
           `) : ""}
           ${key === "finance" && (board.length || profile.chairman_swap_options.length) ? group("board", copy("clubBoard"), `
-            <dl class="club-grid">${board.filter(({ editable }) => !editable).map(fieldMarkup).join("")}</dl>
-            <div class="club-grid">${board.filter(({ editable }) => editable).map(fieldMarkup).join("")}</div>
+            <dl class="field-grid club-grid">${board.filter(({ editable }) => !editable).map(fieldMarkup).join("")}</dl>
+            <div class="field-grid club-grid">${board.filter(({ editable }) => editable).map(fieldMarkup).join("")}</div>
             ${profile.chairman_swap_options.length ? `<fieldset class="ground-capacity">
             <legend>${copy("boardSwap")}</legend>
             <div class="club-field">
@@ -385,13 +387,13 @@ export function mountClubProfile(
             <legend>${copy("instalmentsFromCompletedTransfers")}
               ${fieldHelp("club-installments-note", copy("instalmentsFromCompletedTransfers"), copy("theGamePaysAndReceivesInstalmentsAt"), escape)}
             </legend>
-            <dl class="club-grid">${installments.filter(({ key }) => key.startsWith("installments_")).map(fieldMarkup).join("")}</dl>
+            <dl class="field-grid club-grid">${installments.filter(({ key }) => key.startsWith("installments_")).map(fieldMarkup).join("")}</dl>
             ${commits.map((amount, index) => {
               const months = installments.find(({ key }) => key === amount.key.replace("_amount_", "_months_"))!;
               const terms = [{ ...amount, detail: null }, months].map(fieldMarkup).join("");
               return `<fieldset class="ground-capacity">
                 <legend>${copy("instalmentCommitment", profile.installment_start + index + 1, amount.detail ? clubFieldDetail(amount.key, amount.detail) : "")}</legend>
-                ${amount.editable ? `<div class="club-grid">${terms}</div>` : `<dl class="club-grid">${terms}</dl>`}
+                ${amount.editable ? `<div class="field-grid club-grid">${terms}</div>` : `<dl class="field-grid club-grid">${terms}</dl>`}
               </fieldset>`;
             }).join("")}
             ${commits.some(({ editable }) => !editable) ? '<p class="muted">' + copy("editingRequiresReservesConsistentWithTheOutstanding") + '</p>' : ""}
@@ -407,7 +409,7 @@ export function mountClubProfile(
             ${group("statement", copy("clubFinancialStatement"), financeMarkup(profile.fields.filter(({ ledger }) => ledger)))}` : ""}
           ${key === "squad" ? '<button type="button" class="button" data-action="club-roster" data-i18n="openRoster"></button>' : ""}
           ${key === "squad" && profile.staff.length ? `<div class="table-frame">
-            <table aria-label="${copy("staffContracts")}">
+            <table class="club-staff-contracts" aria-label="${copy("staffContracts")}">
               <thead><tr><th scope="col">${copy("name")}</th><th scope="col">${copy("role")}</th>
                 <th scope="col">${moneyInputLabel(copy("weeklyWage2"))}</th><th scope="col">${copy("contractEnd")}</th></tr></thead>
               <tbody>${profile.staff.map(({ id, name, role, wage, ends_on, rolling, max_wage, can_edit_end }) => `<tr>
@@ -415,7 +417,7 @@ export function mountClubProfile(
                 <td>${max_wage === null ? wage === null ? "—" : moneyMarkup(displayMoney(wage)) : `<input class="club-staff-wage" type="number" data-money-input
                   min="0" max="${max_wage}" step="1" id="staff_wage_${id}" name="staff_wage_${id}" value="${wage ?? ""}"
                   aria-label="${escape(moneyInputLabel(copy("staffWageLabel", name)))}">`}</td>
-                <td>${can_edit_end ? `<input type="date" id="staff_end_${id}" name="staff_end_${id}" value="${ends_on ?? ""}"
+                <td>${can_edit_end ? `<input id="staff_end_${id}" name="staff_end_${id}" ${dateInputAttributes(ends_on)}
                   aria-label="${escape(copy("staffEndDateLabel", name))}">`
                 : rolling ? copy("rolling") : displayDate(ends_on)}</td>
               </tr>`).join("")}</tbody>
@@ -425,46 +427,60 @@ export function mountClubProfile(
             ? group("staff", copy("clubStaffManagement"), `
           ${eligibleStaff.length ? `<fieldset class="ground-capacity">
             <legend>${copy("staffRoles")}</legend>
-            <div class="club-grid">
+            <div class="field-grid club-grid">
               <div class="club-field">
                 <label for="staff_role_first">${copy("staffMember")}</label>
-                <select id="staff_role_first"><option value="">${copy("selectAStaffMember")}</option>${staffOptions(eligibleStaff)}</select>
+                <div class="field-body">
+                  <select id="staff_role_first"><option value="">${copy("selectAStaffMember")}</option>${staffOptions(eligibleStaff)}</select>
+                </div>
               </div>
               <div class="club-field">
                 <label for="staff_role_swap">${copy("vacancyOrStaffMemberToSwap")}</label>
-                <select id="staff_role_swap" disabled><option value="">${copy("selectTheDestination")}</option></select>
+                <div class="field-body">
+                  <select id="staff_role_swap" disabled><option value="">${copy("selectTheDestination")}</option></select>
+                </div>
               </div>
             </div>
             <button class="button" type="button" id="prepare-staff-role-swap" disabled>${copy("stageChange")}</button>
           </fieldset>` : ""}
           ${movableStaff.length ? `<fieldset class="ground-capacity">
             <legend>${copy("staffClubMove")}</legend>
-            <div class="club-grid">
+            <div class="field-grid club-grid">
               <div class="club-field">
                 <label for="staff_club_member">${copy("staffMember")}</label>
-                <select id="staff_club_member"><option value="">${copy("selectAStaffMember")}</option>${staffOptions(movableStaff)}</select>
+                <div class="field-body">
+                  <select id="staff_club_member"><option value="">${copy("selectAStaffMember")}</option>${staffOptions(movableStaff)}</select>
+                </div>
               </div>
               <div class="club-field">
                 <label for="staff_club_move">${copy("staffClubDestination")}</label>
-                ${searchCombo("staff_club_move")}
+                <div class="field-body">
+                  ${searchCombo("staff_club_move")}
+                </div>
               </div>
             </div>
             <button class="button" type="button" id="prepare-staff-club-move" disabled>${copy("stageChange")}</button>
           </fieldset>` : ""}
           ${profile.can_hire_staff ? `<fieldset class="ground-capacity">
             <legend>${copy("hireUnattachedStaff")}</legend>
-            <div class="club-grid">
+            <div class="field-grid club-grid">
               <div class="club-field">
                 <label for="staff_hire">${copy("staffMember")}</label>
-                ${searchCombo("staff_hire")}
+                <div class="field-body">
+                  ${searchCombo("staff_hire")}
+                </div>
               </div>
               <div class="club-field">
                 <label for="staff_hire_wage">${copy("staffHireSavedWage")}</label>
-                <input id="staff_hire_wage" type="number" min="0" step="1">
+                <div class="field-body">
+                  <input id="staff_hire_wage" type="number" min="0" step="1">
+                </div>
               </div>
               <div class="club-field">
                 <label for="staff_hire_end">${copy("contractEnd")}</label>
-                <input id="staff_hire_end" type="date">
+                <div class="field-body">
+                  <input id="staff_hire_end" ${dateInputAttributes()}>
+                </div>
               </div>
             </div>
             <button class="button" type="button" id="prepare-staff-hire" disabled>${copy("stageChange")}</button>
@@ -494,13 +510,14 @@ export function mountClubProfile(
     });
   }
   mountMoneyInputs(form);
+  mountDateFields(form);
   const prepareButton = root.querySelector<HTMLButtonElement>("[data-prepare]")!;
   const draftStatus = root.querySelector<HTMLElement>("[data-draft-status]")!;
   for (const change of preparedChanges()) {
     const key = change.ground_id != null && change.ground_id !== profile.ground?.id
       ? `alternate_${change.field}` : change.field.replace(/^installment_edit_/, "installment_amount_");
     const control = form.querySelector<HTMLElement>(`#${CSS.escape(key)}`);
-    const field = control?.closest<HTMLElement>(".club-field, td");
+    const field = control?.closest<HTMLElement>(".field-body, .club-field, td");
     if (!control || !field) continue;
     const note = document.createElement("small");
     note.id = `${key}-saved`;
@@ -605,10 +622,14 @@ export function mountClubProfile(
       return editable && current !== null && current !== value ? [[key, String(current)]] : [];
     }));
     for (const { id, wage, ends_on } of profile.staff) {
-      const terms = [[`staff_wage_${id}`, wage?.toString()], [`staff_end_${id}`, ends_on]] as const;
-      for (const [key, original] of terms) {
-        const current = data.get(key);
-        if (current !== null && current !== (original ?? "")) changes[key] = String(current);
+      const wageKey = `staff_wage_${id}`;
+      const currentWage = data.get(wageKey);
+      if (currentWage !== null && currentWage !== (wage?.toString() ?? "")) changes[wageKey] = String(currentWage);
+      const endKey = `staff_end_${id}`;
+      const currentEnd = data.get(endKey);
+      if (typeof currentEnd === "string") {
+        const end = parseDate(currentEnd) ?? currentEnd;
+        if (end !== (ends_on ?? "")) changes[endKey] = end;
       }
     }
     return changes;
@@ -741,7 +762,11 @@ export function mountClubProfile(
     prepareHire.addEventListener("click", () => {
       if (staff !== undefined && !prepareHire.disabled) {
         const wage = hireWage.valueAsNumber;
-        const end = hireEnd.value;
+        const end = parseDate(hireEnd.value);
+        if (!end) {
+          showProfileError(form, copy("invalidDate"), hireEnd.id);
+          return;
+        }
         prepareSwap("staff_hire", staff, (id) => stageSwap.hireStaff(id, wage, end));
       }
     });
@@ -779,6 +804,12 @@ export function mountClubProfile(
   }
   async function prepare(): Promise<boolean> {
     clearProfileErrors(form);
+    for (const input of form.querySelectorAll<HTMLInputElement>("input[data-date-input][name]:not(:disabled)")) {
+      if (input.value && !parseDate(input.value)) {
+        showProfileError(form, copy("invalidDate"), input.id);
+        return false;
+      }
+    }
     const invalidAmount = form.querySelector<HTMLInputElement>("input[data-money-input]:invalid");
     if (invalidAmount) {
       showProfileError(form, invalidAmount.validity.valueMissing ? copy("fillInThisField") : copyValidity(invalidAmount), invalidAmount.id);

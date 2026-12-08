@@ -507,6 +507,185 @@ fn league_state_offset(
     Ok(Some(offset))
 }
 
+fn interest_competition_block<'a>(
+    index: &'a Index,
+    competition: i32,
+    competition_name: &[u8],
+) -> Option<(&'a str, Block)> {
+    let suffix = format!("_{competition}.tmp");
+    let mut matches = index.blocks().filter(|(name, _)| name.ends_with(&suffix));
+    let first = matches.next()?;
+    if let Some(second) = matches.next() {
+        // A career reopened in another language can contain both table names.
+        let current = format!("{}{suffix}", crate::latin1(competition_name));
+        return [first, second]
+            .into_iter()
+            .chain(matches)
+            .find(|(name, _)| *name == current)
+            .map(|(name, &block)| (name, block));
+    }
+    Some((first.0, *first.1))
+}
+
+pub(crate) fn read_competition_form(
+    input: &mut (impl Read + Seek),
+    index: &Index,
+    competition: i32,
+    competition_name: &[u8],
+    club: i32,
+) -> Result<Option<Option<(u8, u8)>>> {
+    let Some((_, block)) = interest_competition_block(index, competition, competition_name) else {
+        return Ok(None);
+    };
+    let Some(count) = read_field::<4>(input, block, CLUB_STATS_OFFSET - 4)? else {
+        return Ok(None);
+    };
+    let count = u64::from(u32::from_le_bytes(count));
+    if count > (block.size - CLUB_STATS_OFFSET) / CLUB_STATS_SIZE {
+        return Ok(None);
+    }
+    let mut standings = None;
+    for row in 0..count {
+        let Some(stats) = read_field::<{ CLUB_STATS_SIZE as usize }>(
+            input,
+            block,
+            CLUB_STATS_OFFSET + row * CLUB_STATS_SIZE,
+        )?
+        else {
+            return Ok(None);
+        };
+        if i32_at(&stats, 0) == club && standings.replace((stats[4], stats[114])).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(standings))
+}
+
+pub(crate) struct LeagueInterestState {
+    pub(crate) rows: [[u8; CLUB_STATS_SIZE as usize]; 2],
+    pub(crate) club_count: i16,
+    pub(crate) direct_promotion: i8,
+    pub(crate) playoff_promotion: i8,
+    pub(crate) automatic_promotion: bool,
+    pub(crate) ordinary_league: bool,
+    pub(crate) name: String,
+}
+
+pub(crate) fn read_league_interest(
+    input: &mut (impl Read + Seek),
+    index: &Index,
+    division: i32,
+    division_name: &[u8],
+    clubs: [i32; 2],
+) -> Result<Option<LeagueInterestState>> {
+    let Some((name, block)) = interest_competition_block(index, division, division_name) else {
+        return Ok(None);
+    };
+    let Some(state) = league_state_offset(input, block, name)? else {
+        return Ok(None);
+    };
+    let Some(header) = read_field::<90>(input, block, state)? else {
+        return Ok(None);
+    };
+    let word = |offset| i16::from_le_bytes([header[offset], header[offset + 1]]);
+    let club_count = word(LEAGUE_CLUB_COUNT_OFFSET);
+    let match_rounds = word(LEAGUE_ROUNDS_OFFSET);
+    let (Ok(count @ 2..), Ok(rounds)) = (u64::try_from(club_count), u64::try_from(match_rounds))
+    else {
+        return Ok(None);
+    };
+    if i32_at(&header, LEAGUE_ID_OFFSET) != division
+        || read_field::<4>(input, block, CLUB_STATS_OFFSET - 4)?
+            .is_none_or(|bytes| u64::from(u32_at(&bytes, 0)) != count)
+    {
+        return Ok(None);
+    }
+    let mut offset = state + 90 + rounds * 65;
+    let Some(extra_fixtures) = read_field::<6>(input, block, offset)? else {
+        return Ok(None);
+    };
+    let extra_count = i16::from_le_bytes([extra_fixtures[4], extra_fixtures[5]]);
+    offset += 6;
+    if i32_at(&extra_fixtures, 0) != 0 {
+        let Ok(extra_count) = u64::try_from(extra_count) else {
+            return Ok(None);
+        };
+        offset += extra_count * 19;
+    }
+    offset += count * LEAGUE_CLUB_STATE_SIZE;
+    let Some(opponents) = read_field::<4>(input, block, offset)? else {
+        return Ok(None);
+    };
+    offset += 4;
+    match i32::from_le_bytes(opponents) {
+        0 => {}
+        1 => offset += count * (count - 1) * 14,
+        _ => return Ok(None),
+    }
+    let Some(form) = read_field::<4>(input, block, offset)? else {
+        return Ok(None);
+    };
+    offset += 4;
+    match i32::from_le_bytes(form) {
+        0 => {}
+        1 => {
+            let form_width = match word(21) {
+                -1 => {
+                    let Ok(rounds) = u64::try_from(word(45)) else {
+                        return Ok(None);
+                    };
+                    (count - 1) * rounds
+                }
+                width => {
+                    let Ok(width) = u64::try_from(width) else {
+                        return Ok(None);
+                    };
+                    width
+                }
+            };
+            offset += count * form_width;
+        }
+        _ => return Ok(None),
+    }
+    let Some(group) = read_field::<4>(input, block, offset + 4)? else {
+        return Ok(None);
+    };
+    let ordinary_league = i32::from_le_bytes(group) == -1 && header[51] == 2;
+    let mut rows = [None; 2];
+    for row in 0..count {
+        let Some(stats) = read_field::<{ CLUB_STATS_SIZE as usize }>(
+            input,
+            block,
+            CLUB_STATS_OFFSET + row * CLUB_STATS_SIZE,
+        )?
+        else {
+            return Ok(None);
+        };
+        let club = i32_at(&stats, 0);
+        if let Some(index) = clubs.iter().position(|&candidate| candidate == club)
+            && rows[index].replace(stats).is_some()
+        {
+            return Ok(None);
+        }
+    }
+    let [Some(first), Some(second)] = rows else {
+        return Ok(None);
+    };
+    let direct_promotion = header[68] as i8;
+    Ok(Some(LeagueInterestState {
+        rows: [first, second],
+        club_count,
+        direct_promotion,
+        playoff_promotion: header[69] as i8,
+        automatic_promotion: direct_promotion != 0 && header[72] & 2 != 0,
+        ordinary_league,
+        name: name
+            .rsplit_once('_')
+            .map_or(name, |(prefix, _)| prefix)
+            .to_owned(),
+    }))
+}
+
 pub(crate) struct LeagueTable {
     block: Block,
     offset: u64,

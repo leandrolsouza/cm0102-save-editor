@@ -1,5 +1,14 @@
 # Release Notes
 
+## 3.2.0
+
+- Add separate Recruitment and Squad Diagnosis screens that use the club you manage in the save. Review squad depth by formation and start a search from a position that needs cover.
+- Filter recruitment by position and side. See up to ten bargains, free agents or young prospects per category and sort the shortlist by clicking a column header.
+- Use **Interested only** to apply the game's player-interest rules before selecting the shortlist. Verified against official CM 3.9.68 and Restructures 26/27 V1.1. For a Restructures save stored outside the game folder, select the matching installation in Settings. [Validation](docs/release-validation.md#filtro-apenas-interessados-em-contratações)
+- Show colour-coded position badges across the player directory, club squads, recruitment and player profiles. Sort the player directory and club squads by name, position, current ability or potential ability.
+- Align fields across player and club profiles and keep transfer and loan forms on separate rows. Fill a transfer offer from the asking price and see the player's current wage alongside the offer.
+- Edit the wage contribution and match permissions of active loans on supported saves. Review and undo each field separately. [Loan validation](docs/release-validation.md#edição-do-empréstimo-em-curso-de-matías-viña)
+
 ## 3.1.0
 
 - Add quick edits for squad recovery, injury and suspension removal, and club balance credits.

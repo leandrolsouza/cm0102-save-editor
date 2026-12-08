@@ -1,6 +1,7 @@
-import { copy, displayDate, displayMoney, moneyInputLabel } from "./profile-copy";
+import { copy, dateInputAttributes, displayDate, displayMoney, moneyInputLabel } from "./profile-copy";
+import { formatDate, parseDate, readDate } from "./dates";
 import { fieldHelp, fieldHelpLabel } from "./field-help";
-import { moneyMarkup, resetMoneyInput } from "./money-display";
+import { moneyMarkup, resetMoneyInput, setMoneyInputPounds } from "./money-display";
 type Terms = {
   wage: number;
   bonuses: [number, number, number];
@@ -15,7 +16,21 @@ type Terms = {
 
 export type Contract = { original: Terms; pending: Terms | null; dates_editable: boolean; duration_editable: boolean };
 type LoanPermissions = { allow_cup_matches: boolean; allow_parent_matches: boolean };
-export type Loan = LoanPermissions & { club: string; starts_on: string; ends_on: string; pending_end: string | null; editable: boolean; early_return_on: string | null; return_scheduled: boolean; pending_return: boolean; wage_share: number | null };
+export type Loan = LoanPermissions & {
+  club: string;
+  starts_on: string;
+  ends_on: string;
+  pending_end: string | null;
+  editable: boolean;
+  early_return_on: string | null;
+  return_scheduled: boolean;
+  pending_return: boolean;
+  wage_share: number | null;
+  wage_share_editable: boolean;
+  pending_wage_share: number | null;
+  pending_allow_cup_matches: boolean | null;
+  pending_allow_parent_matches: boolean | null;
+};
 export type NewLoan = LoanPermissions & { club: string; club_id: number; end: string; wage_share: number };
 export type Release = { queued: boolean; pending_compensation: number | null };
 type TransferConditions = { installments: number; sellOnPercent: number; leagueBonus: number; leagueGames: number; internationalBonus: number; internationalGames: number };
@@ -23,6 +38,7 @@ type ExchangePlayer = { player_id: number; name: string; wage: number | null; co
 type TransferKind = "transfer" | "freeAgent" | "preContract";
 export type FutureTransfer = { kind: TransferKind; club_id: number; club: string; date: string; fee: number; conditions: TransferConditions; exchanges: ExchangePlayer[]; wage: number | null; contract_end: string | null };
 export type ScheduledTransfer = { can_edit: boolean; can_cancel: boolean; cancelled: boolean; pending: FutureTransfer | null };
+type TransferReference = { askingPrice: number | null; weeklyWage: number | null };
 
 const bonuses = [copy("goalBonus"), copy("assistBonus"), copy("cleanSheetBonus")];
 const clauses = [copy("nonPromotionReleaseClause"), copy("minimumFeeReleaseClause"), copy("lowAppearanceReleaseClause"), copy("relegationReleaseClause")];
@@ -46,13 +62,15 @@ export function showContract(contract: Contract | null, editable: boolean, clubL
     const canEdit = editable && datesEditable;
     return `<details class="attribute-group contract-editor" open>
       <summary>${copy("trial")}${clubLabel ? ` · ${clubLabel}` : ""}${pending ? ' <span class="pending">' + copy("pendingChange") + '</span>' : ""}</summary>
-      <div class="contract-grid">
+      <div class="field-grid contract-grid">
         <div><strong>${copy("trialStart")}</strong><div>${dateLabel(terms.starts_on)}</div></div>
         <div class="ability-field">
           <label for="trial-end">${copy("trialEnd")}</label>
-          <input id="trial-end" type="date" ${canEdit ? 'name="trial-end" required' : "readonly"}
-            value="${terms.ends_on ?? ""}" aria-describedby="trial-end-saved">
-          <small id="trial-end-saved">${copy("savedWithStatus", dateLabel(original.ends_on), pendingLabel(terms.ends_on !== original.ends_on))}</small>
+          <div class="field-body">
+            <input id="trial-end" ${dateInputAttributes(terms.ends_on)} ${canEdit ? 'name="trial-end" required' : "readonly"}
+              aria-describedby="trial-end-saved">
+            <small id="trial-end-saved">${copy("savedWithStatus", dateLabel(original.ends_on), pendingLabel(terms.ends_on !== original.ends_on))}</small>
+          </div>
         </div>
       </div>
     </details>`;
@@ -62,51 +80,59 @@ export function showContract(contract: Contract | null, editable: boolean, clubL
     const id = `contract-${key}`;
     return `<div class="ability-field">
       <label for="${id}">${moneyInputLabel(label)}</label>
-      <input id="${id}" name="${id}" type="number" step="1" value="${bonus && value === -1 ? "" : value}" data-money-input data-money-original="${previous}"
-        min="${bonus ? -1 : 0}" max="${key === "wage" ? maxWeeklyWage : maxMoneyI32}"
-        ${editable && !readOnly ? "" : "readonly"} ${bonus ? "" : "required"} aria-describedby="${id}-saved">
-      <small id="${id}-saved">${moneyMarkup(copy("savedWithStatus", money(previous, bonus), pendingLabel(value !== previous)))}</small>
+      <div class="field-body">
+        <input id="${id}" name="${id}" type="number" step="1" value="${bonus && value === -1 ? "" : value}" data-money-input data-money-original="${previous}"
+          min="${bonus ? -1 : 0}" max="${key === "wage" ? maxWeeklyWage : maxMoneyI32}"
+          ${editable && !readOnly ? "" : "readonly"} ${bonus ? "" : "required"} aria-describedby="${id}-saved">
+        <small id="${id}-saved">${moneyMarkup(copy("savedWithStatus", money(previous, bonus), pendingLabel(value !== previous)))}</small>
+      </div>
     </div>`;
   };
   return `<details class="attribute-group contract-editor" open>
     <summary>${copy("contract")}${clubLabel ? ` · ${clubLabel}` : ""}${pending ? ' <span class="pending">' + copy("pendingChange") + '</span>' : ""}</summary>
-    <div class="contract-grid">
+    <div class="field-grid contract-grid">
       <div class="ability-field">
         <label for="contract-type">${copy("workingHours")}</label>
-        <select id="contract-type" name="contract-type" ${editable ? "" : "disabled"} aria-describedby="contract-type-saved">
-          <option value="full" ${terms.part_time ? "" : "selected"}>${copy("fullTime")}</option>
-          <option value="part" ${terms.part_time ? "selected" : ""}>${copy("partTime")}</option>
-        </select>
-        <small id="contract-type-saved">${copy("savedWithStatus", typeLabel(original.part_time), pendingLabel(terms.part_time !== original.part_time))}</small>
+        <div class="field-body">
+          <select id="contract-type" name="contract-type" ${editable ? "" : "disabled"} aria-describedby="contract-type-saved">
+            <option value="full" ${terms.part_time ? "" : "selected"}>${copy("fullTime")}</option>
+            <option value="part" ${terms.part_time ? "selected" : ""}>${copy("partTime")}</option>
+          </select>
+          <small id="contract-type-saved">${copy("savedWithStatus", typeLabel(original.part_time), pendingLabel(terms.part_time !== original.part_time))}</small>
+        </div>
       </div>
       <div class="ability-field">
         <label for="contract-duration">${copy("term")}</label>
-        <select id="contract-duration" ${durationEditable ? 'name="contract-duration"' : "disabled"} aria-describedby="contract-duration-saved">
-          <option value="fixed" ${!terms.rolling ? "selected" : ""}>${copy("fixedTerm")}</option>
-          <option value="rolling" ${terms.rolling ? "selected" : ""}>${copy("rolling")}</option>
-        </select>
-        ${durationEditable ? "" : `<input type="hidden" name="contract-duration" value="${terms.rolling ? "rolling" : "fixed"}">`}
-        <small id="contract-duration-saved">${copy("savedWithStatus", durationLabel(original.rolling), pendingLabel(terms.rolling !== original.rolling))}</small>
+        <div class="field-body">
+          <select id="contract-duration" ${durationEditable ? 'name="contract-duration"' : "disabled"} aria-describedby="contract-duration-saved">
+            <option value="fixed" ${!terms.rolling ? "selected" : ""}>${copy("fixedTerm")}</option>
+            <option value="rolling" ${terms.rolling ? "selected" : ""}>${copy("rolling")}</option>
+          </select>
+          ${durationEditable ? "" : `<input type="hidden" name="contract-duration" value="${terms.rolling ? "rolling" : "fixed"}">`}
+          <small id="contract-duration-saved">${copy("savedWithStatus", durationLabel(original.rolling), pendingLabel(terms.rolling !== original.rolling))}</small>
+        </div>
       </div>
       ${numberField("wage", copy("weeklyWage"), terms.wage, original.wage)}
       ${(["starts_on", "ends_on"] as const).map((key) => {
         const id = `contract-${key}`;
         return `<div class="ability-field">
           <label for="${id}">${key === "starts_on" ? copy("contractStart") : copy("referenceEndDate")}</label>
-          <input id="${id}" name="${id}" type="date" value="${terms[key] ?? ""}" ${editable && datesEditable ? "required" : "readonly"} aria-describedby="${id}-saved">
-          <small id="${id}-saved">${copy("savedWithStatus", dateLabel(original[key]), pendingLabel(terms[key] !== original[key]))}</small>
+          <div class="field-body">
+            <input id="${id}" name="${id}" ${dateInputAttributes(terms[key])} ${editable && datesEditable ? "required" : "readonly"} aria-describedby="${id}-saved">
+            <small id="${id}-saved">${copy("savedWithStatus", dateLabel(original[key]), pendingLabel(terms[key] !== original[key]))}</small>
+          </div>
         </div>`;
       }).join("")}
     </div>
     <div class="contract-extras">
       <fieldset class="contract-fieldset">
         <legend>${copy("bonuses")}</legend>
-        <div class="contract-grid contract-bonuses">${bonuses.map((label, index) => numberField(`bonus-${index}`, `${label} (£)`, terms.bonuses[index], original.bonuses[index], true)).join("")}</div>
+        <div class="field-grid contract-grid contract-bonuses">${bonuses.map((label, index) => numberField(`bonus-${index}`, `${label} (£)`, terms.bonuses[index], original.bonuses[index], true)).join("")}</div>
         ${editable ? '<p class="muted">' + copy("leaveABonusBlankToRemoveIt") + '</p>' : ""}
       </fieldset>
       <fieldset class="contract-fieldset">
         <legend>${copy("clauses")}</legend>
-        <div class="contract-grid contract-clauses">
+        <div class="field-grid contract-grid contract-clauses">
           ${clauses.map((label, index) => `<label class="contract-check">
             <input id="contract-clause-${index}" name="contract-clause-${index}" type="checkbox" data-clause ${terms.clauses[index] ? "checked" : ""} ${editable ? "" : "disabled"}>
             <span>${label}${terms.clauses[index] !== original.clauses[index] ? ' <span class="pending">' + copy("pendingChange") + '</span>' : ""}</span>
@@ -123,21 +149,47 @@ export function showLoan(loan: Loan | null, editable: boolean, club: string, par
   if (!loan) return "";
   const canEdit = editable && loan.editable;
   const showEndHelp = canEdit && !loan.return_scheduled;
+  const pending = [loan.pending_end, loan.pending_wage_share, loan.pending_allow_cup_matches, loan.pending_allow_parent_matches]
+    .some((value) => value !== null);
+  const permission = (id: string, label: string, original: boolean, draft: boolean | null) => {
+    if (!canEdit) return `<div>${label}<div>${loanPermissionLabel(original)}</div></div>`;
+    const allowed = draft ?? original;
+    return `<div class="ability-field">
+      <label for="${id}">${label}</label>
+      <div class="field-body">
+        <select id="${id}" name="${id}" aria-describedby="${id}-saved">
+          <option value="true"${allowed ? " selected" : ""}>${loanPermissionLabel(true)}</option>
+          <option value="false"${allowed ? "" : " selected"}>${loanPermissionLabel(false)}</option>
+        </select>
+        <small id="${id}-saved">${copy("savedWithStatus", loanPermissionLabel(original), pendingLabel(draft !== null))}</small>
+      </div>
+    </div>`;
+  };
   return `<details class="attribute-group contract-editor">
-    <summary>${copy("loan")} · ${club}${loan.pending_end ? ' <span class="pending">' + copy("pendingChange") + '</span>' : ""}</summary>
+    <summary>${copy("loan")} · ${club}${pending ? ' <span class="pending">' + copy("pendingChange") + '</span>' : ""}</summary>
     ${parent ? `<p>${copy("loanParentClub", parent)}</p>` : ""}
-    <div class="contract-grid">
+    <div class="field-grid contract-grid">
       <div>${copy("loanStart")} <div>${dateLabel(loan.starts_on)}</div></div>
       <div class="ability-field">
         ${showEndHelp ? fieldHelpLabel("loan-end", copy("loanEnd"), copy("cmProcessesTheReturnToTheParent"), escape)
           : `<label for="loan-end">${copy("loanEnd")}</label>`}
-        <input id="loan-end" ${canEdit ? 'name="loan-end" required' : "readonly"} ${loan.pending_return ? "disabled" : ""} type="date"
-          value="${loan.pending_end ?? loan.ends_on}" data-manual-end="${loan.pending_return ? loan.ends_on : loan.pending_end ?? loan.ends_on}" aria-describedby="loan-end-saved${showEndHelp ? ' loan-end-note' : ''}">
-        <small id="loan-end-saved">${copy("savedWithStatus", dateLabel(loan.ends_on), pendingLabel(loan.pending_end !== null))}</small>
+        <div class="field-body">
+          <input id="loan-end" ${canEdit ? 'name="loan-end" required' : "readonly"} ${loan.pending_return ? "disabled" : ""} ${dateInputAttributes(loan.pending_end ?? loan.ends_on)}
+            data-manual-end="${formatDate(loan.pending_return ? loan.ends_on : loan.pending_end ?? loan.ends_on)}" aria-describedby="loan-end-saved${showEndHelp ? ' loan-end-note' : ''}">
+          <small id="loan-end-saved">${copy("savedWithStatus", dateLabel(loan.ends_on), pendingLabel(loan.pending_end !== null))}</small>
+        </div>
       </div>
-      ${loan.wage_share === null ? "" : `<div>${copy("receivingClubSWeeklyContribution")} <div>${moneyMarkup(money(loan.wage_share))}</div></div>`}
-      <div>${copy("cupMatches")} <div>${loanPermissionLabel(loan.allow_cup_matches)}</div></div>
-      <div>${copy("matchesAgainstTheParentClub")} <div>${loanPermissionLabel(loan.allow_parent_matches)}</div></div>
+      ${loan.wage_share === null ? "" : canEdit && loan.wage_share_editable ? `<div class="ability-field">
+        <label for="loan-wage">${moneyInputLabel(copy("receivingClubSWeeklyContribution2"))}</label>
+        <div class="field-body">
+          <input id="loan-wage" name="loan-wage" type="number" step="1" min="0" max="${maxMoneyI32}"
+            data-money-input data-money-original="${loan.wage_share}" required
+            value="${loan.pending_wage_share ?? loan.wage_share}" aria-describedby="loan-wage-saved">
+          <small id="loan-wage-saved">${moneyMarkup(copy("savedWithStatus", money(loan.wage_share), pendingLabel(loan.pending_wage_share !== null)))}</small>
+        </div>
+      </div>` : `<div>${copy("receivingClubSWeeklyContribution")} <div>${moneyMarkup(money(loan.wage_share))}</div></div>`}
+      ${permission("loan-cup", copy("cupMatches"), loan.allow_cup_matches, loan.pending_allow_cup_matches)}
+      ${permission("loan-parent", copy("matchesAgainstTheParentClub"), loan.allow_parent_matches, loan.pending_allow_parent_matches)}
     </div>
     ${canEdit && loan.early_return_on ? `<label><input id="loan-recall" name="loan-recall" type="checkbox"
       data-return-on="${loan.early_return_on}" ${loan.pending_return ? "checked" : ""}> ${copy("requestReturnOnTheNextCareerDay")}</label>` : ""}
@@ -153,7 +205,7 @@ export function wireContract(form: HTMLFormElement): void {
     recall.addEventListener("change", () => {
       if (recall.checked) manual = end.value;
       end.disabled = recall.checked;
-      end.value = recall.checked ? recall.dataset.returnOn ?? manual : manual;
+      end.value = recall.checked && recall.dataset.returnOn ? formatDate(recall.dataset.returnOn) : manual;
     });
   }
   const flags = [...form.querySelectorAll<HTMLInputElement>("[data-clause]")];
@@ -193,14 +245,14 @@ export function releaseChanges(release: Release | null) {
   return amount == null ? [] : [[copy("releaseWhenTheCareerAdvances"), copy("atAClub"), copy("releaseWithCompensation", money(amount)), "release"] as const];
 }
 
-export function showFutureTransfer(transfer: FutureTransfer | null, scheduled: ScheduledTransfer | null, escape: (value: string) => string): string {
+export function showFutureTransfer(transfer: FutureTransfer | null, scheduled: ScheduledTransfer | null, reference: TransferReference, escape: (value: string) => string): string {
   if (!transfer) return "";
   const mode = scheduled?.cancelled ? "cancel" : scheduled?.pending ? "update" : "keep";
   const isExchange = transfer.exchanges.length > 0;
   const current = scheduled?.pending ?? transfer;
   return `<details class="attribute-group contract-editor"${mode !== "keep" ? " open" : ""}>
     <summary>${agreementLabels[transfer.kind]} · ${escape(transfer.club)}${mode !== "keep" ? ' <span class="pending">' + copy("pendingChange") + '</span>' : ""}</summary>
-    <dl class="contract-grid">
+    <dl class="field-grid contract-grid">
       <div><dt>${arrivalLabels[transfer.kind]}</dt><dd>${dateLabel(transfer.date)}</dd></div>
       <div><dt>${copy("transferFee")}</dt><dd>${transfer.fee < 0 ? "—" : moneyMarkup(money(transfer.fee))}</dd></div>
       ${transfer.wage == null ? "" : `<div><dt>${copy("newWeeklyWage")}</dt><dd>${moneyMarkup(money(transfer.wage))}</dd></div>`}
@@ -208,7 +260,7 @@ export function showFutureTransfer(transfer: FutureTransfer | null, scheduled: S
       ${transferConditionLabels(transfer.conditions).filter(([, value]) => value !== "—")
         .map(([label, value]) => `<div><dt>${label}</dt><dd>${moneyMarkup(value)}</dd></div>`).join("")}
     </dl>
-    ${transfer.exchanges.map((player) => `<dl class="contract-grid">
+    ${transfer.exchanges.map((player) => `<dl class="field-grid contract-grid">
       <div><dt>${copy("playerInExchange")}</dt><dd>${escape(player.name)}</dd></div>
       ${player.wage == null ? "" : `<div><dt>${copy("exchangePlayerSWeeklyWage")}</dt><dd>${moneyMarkup(money(player.wage))}</dd></div>`}
       ${player.contract_end == null ? "" : `<div><dt>${copy("exchangePlayerSContractEnd")}</dt><dd>${dateLabel(player.contract_end)}</dd></div>`}
@@ -224,6 +276,7 @@ export function showFutureTransfer(transfer: FutureTransfer | null, scheduled: S
     ${scheduled.can_edit ? transferFields(current, current.club, {
       disabled: mode !== "update",
       hideDisabled: true,
+      reference,
       termsHelpId: "scheduled-transfer-terms-note",
       fixedArrival: current.kind !== "transfer" ? current.date : undefined,
       lockedExchange: isExchange ? { club: escape(current.club), player: escape(current.exchanges[0].name) } : undefined,
@@ -232,7 +285,7 @@ export function showFutureTransfer(transfer: FutureTransfer | null, scheduled: S
   </details>`;
 }
 
-export function showTransferEditor(pending: FutureTransfer | null, freeDate: string | null, preContractDate: string | null, escape: (text: string) => string): string {
+export function showTransferEditor(pending: FutureTransfer | null, freeDate: string | null, preContractDate: string | null, reference: TransferReference, escape: (text: string) => string): string {
   const title = freeDate ? copy("freeAgentSigning") : preContractDate ? copy("newDeal") : copy("transfer");
   return `<details class="contract-editor contract-movement"${pending || freeDate || preContractDate ? " open" : ""}>
     <summary>${title}${pending ? ' <span class="pending">' + copy("pendingChange") + '</span>' : ""}</summary>
@@ -244,33 +297,45 @@ export function showTransferEditor(pending: FutureTransfer | null, freeDate: str
         <label class="contract-check"><input name="transfer-kind" type="radio" value="preContract"${pending?.kind === "preContract" ? " checked" : ""}> ${copy("agreePreContract")}</label>
       </div>
     </fieldset>` : `<label class="contract-check"><input name="transfer-enabled" type="checkbox"${pending ? " checked" : ""}> ${freeDate ? copy("signFreeAgent") : copy("scheduleTransfer")}</label>`}
-    ${transferFields(pending, pending?.club ?? "", { disabled: !pending, hideDisabled: true, allowExchange: !freeDate, fixedArrival: freeDate ?? undefined, chooseKind: !!preContractDate }, escape)}
+    ${transferFields(pending, pending?.club ?? "", { disabled: !pending, hideDisabled: true, allowExchange: !freeDate, fixedArrival: freeDate ?? undefined, chooseKind: !!preContractDate, reference }, escape)}
     <p class="muted">${copy("onTheScheduledDateCmEvaluatesThe")}</p>
   </details>`;
 }
 
-function transferFields(transfer: FutureTransfer | null, name: string, { disabled, hideDisabled, allowExchange, fixedArrival, chooseKind, lockedExchange, termsHelpId = "new-transfer-terms-note" }: {
+function transferFields(transfer: FutureTransfer | null, name: string, { disabled, hideDisabled, allowExchange, fixedArrival, chooseKind, lockedExchange, reference, termsHelpId = "new-transfer-terms-note" }: {
   disabled: boolean; hideDisabled?: boolean; allowExchange?: boolean; fixedArrival?: string; chooseKind?: boolean; lockedExchange?: { club: string; player: string };
-  termsHelpId?: string;
+  reference: TransferReference; termsHelpId?: string;
 }, escape: (text: string) => string): string {
-  const number = (key: string, label: string, value: number | null | undefined, max: number, min = 0, required = true) =>
-    `<div class="ability-field"><label for="transfer-${key}">${transferMoneyFields.has(key) ? moneyInputLabel(label) : label}</label>
-      <input id="transfer-${key}" name="transfer-${key}" type="number" step="1" min="${Math.min(min, value ?? min)}" max="${Math.max(max, value ?? max)}" value="${value ?? ""}"${required ? " required" : ""}${transferMoneyFields.has(key) ? " data-money-input" : ""}></div>`;
+  const { askingPrice, weeklyWage } = reference;
+  const hasAskingPrice = askingPrice !== null && askingPrice >= 0;
+  const references = new Map([
+    ["fee", hasAskingPrice ? copy("askingPriceReference", money(askingPrice)) : ""],
+    ["wage", weeklyWage === null ? "" : copy("weeklyWageReference", money(weeklyWage))],
+  ]);
+  const number = (key: string, label: string, value: number | null | undefined, max: number, min = 0, required = true) => {
+    const note = references.get(key);
+    return `<div class="ability-field"><label for="transfer-${key}">${transferMoneyFields.has(key) ? moneyInputLabel(label) : label}</label>
+      <div class="field-body">
+        <input id="transfer-${key}" name="transfer-${key}" type="number" step="1" min="${Math.min(min, value ?? min)}" max="${Math.max(max, value ?? max)}" value="${value ?? ""}"${required ? " required" : ""}${transferMoneyFields.has(key) ? " data-money-input" : ""}${note ? ` aria-describedby="transfer-${key}-reference"` : ""}>
+        ${note ? `<small id="transfer-${key}-reference" class="muted">${moneyMarkup(note)}</small>` : ""}
+        ${key === "fee" && hasAskingPrice ? `<button type="button" class="button transfer-reference-action" data-use-asking-price="${askingPrice}">${copy("useAskingPrice")}</button>` : ""}
+      </div></div>`;
+  };
   const conditions = transfer?.conditions;
   const exchange = transfer?.exchanges[0];
   const kind = transfer?.kind ?? (fixedArrival ? "freeAgent" : "transfer");
   const fixed = kind !== "transfer";
   return `<fieldset id="transfer-fields" class="contract-fieldset"${disabled ? " disabled" : ""}${disabled && hideDisabled ? " hidden" : ""}>
       <legend>${copy("destinationAndNewContract")}</legend>
-      <div class="contract-grid">
+      <div class="field-grid contract-grid transfer-draft-grid">
         ${chooseKind ? "" : `<input type="hidden" name="transfer-kind" value="${kind}">`}
         <div class="ability-field contract-destination">${lockedExchange
           ? `<span>${copy("buyingClub")}</span><strong>${lockedExchange.club}</strong><input type="hidden" name="transfer-club" value="${transfer?.club_id}">`
           : `<label for="transfer-club">${copy("destinationClub")}</label>${searchCombo("transfer-club", { name: "transfer-club", value: name, choice: transfer ? String(transfer.club_id) : "", placeholder: copy("searchForAClub") })}`}</div>
         <div class="ability-field"><label for="transfer-date">${arrivalLabels[kind]}</label>
-          <input id="transfer-date" name="transfer-date" type="date" ${fixed ? "readonly" : "required"} value="${transfer?.date ?? fixedArrival ?? ""}"></div>
+          <div class="field-body"><input id="transfer-date" name="transfer-date" ${dateInputAttributes(transfer?.date ?? fixedArrival)} ${fixed ? "readonly" : "required"}></div></div>
         <div class="ability-field"><label for="transfer-end">${copy("newContractEndDate")}</label>
-          <input id="transfer-end" name="transfer-end" type="date" required value="${transfer?.contract_end ?? ""}"></div>
+          <div class="field-body"><input id="transfer-end" name="transfer-end" ${dateInputAttributes(transfer?.contract_end)} required></div></div>
         ${fixedArrival ? "" : number("fee", copy("transferFee2"), transfer?.fee, maxMoneyI32)}
         ${number("wage", copy("newWeeklyWage2"), transfer?.wage, maxWeeklyWage)}
       </div>
@@ -278,11 +343,11 @@ function transferFields(transfer: FutureTransfer | null, name: string, { disable
         <legend>${copy("transferTerms")}
           ${fieldHelp(termsHelpId, copy("transferTerms"), copy("instalmentPaymentTiming"), escape)}
         </legend>
-        <div class="contract-grid">
+        <div class="field-grid contract-grid transfer-draft-grid">
           ${number("installments", copy("monthlyInstalments"), conditions?.installments || null, 127, 2, false)}
           ${number("sell-on", copy("shareOfNextSale"), conditions?.sellOnPercent || null, 100, 0, false)}
         </div>
-        <div class="contract-grid">
+        <div class="field-grid contract-grid transfer-draft-grid">
           ${number("league-bonus", copy("paymentForLeagueAppearances"), conditions?.leagueBonus || null, maxMoneyI32, 0, false)}
           ${number("league-games", copy("leagueAppearances2"), conditions?.leagueGames ?? 10, 127, 1, false)}
           ${number("international-bonus", copy("paymentForInternationalAppearances"), conditions?.internationalBonus || null, maxMoneyI32, 0, false)}
@@ -293,14 +358,14 @@ function transferFields(transfer: FutureTransfer | null, name: string, { disable
       ${allowExchange || lockedExchange ? `<fieldset class="contract-fieldset transfer-exchange">
         <legend>${copy("playerExchange")}</legend>
         ${lockedExchange ? "" : `<label class="contract-check"><input name="transfer-exchange-enabled" type="checkbox"${exchange ? " checked" : ""}${transfer ? "" : " disabled"}> ${copy("includeAPlayerFromTheBuyingClub")}</label>`}
-        <fieldset id="transfer-exchange-fields" class="contract-grid"${exchange ? "" : " hidden disabled"}>
+        <fieldset id="transfer-exchange-fields" class="field-grid contract-grid"${exchange ? "" : " hidden disabled"}>
           <div class="ability-field contract-destination">${lockedExchange
             ? `<span>${copy("playerInExchange")}</span><strong>${lockedExchange.player}</strong><input type="hidden" name="transfer-exchange-player" value="${exchange?.player_id}">`
             : `<label for="transfer-exchange-player">${copy("playerInExchange")}</label>${searchCombo("transfer-exchange-player", { name: "transfer-exchange-player", choice: exchange ? String(exchange.player_id) : "", value: exchange?.name, placeholder: copy("searchTheBuyingClubSSquad") })}`}
           </div>
           ${number("exchange-wage", copy("exchangePlayerSWeeklyWage2"), exchange?.wage, maxWeeklyWage)}
           <div class="ability-field"><label for="transfer-exchange-end">${copy("exchangePlayerSContractEnd")}</label>
-            <input id="transfer-exchange-end" name="transfer-exchange-end" type="date" required value="${exchange?.contract_end ?? ""}">
+            <div class="field-body"><input id="transfer-exchange-end" name="transfer-exchange-end" ${dateInputAttributes(exchange?.contract_end)} required></div>
           </div>
         </fieldset>
       </fieldset>` : ""}
@@ -331,6 +396,15 @@ function wireMovement(form: HTMLFormElement, prefix: string): void {
 export function wireTransfers(form: HTMLFormElement, targetId: number): void {
   wireMovement(form, "transfer");
   wireMovement(form, "new-loan");
+  const useAskingPrice = form.querySelector<HTMLButtonElement>("[data-use-asking-price]");
+  const transferFee = form.querySelector<HTMLInputElement>("#transfer-fee");
+  if (useAskingPrice && transferFee) {
+    useAskingPrice.addEventListener("click", () => {
+      setMoneyInputPounds(transferFee, useAskingPrice.dataset.useAskingPrice!);
+      transferFee.dispatchEvent(new Event("change", { bubbles: true }));
+      transferFee.focus();
+    });
+  }
   const kind = form.querySelector<HTMLFieldSetElement>("#transfer-kind");
   if (kind) {
     const date = form.querySelector<HTMLInputElement>("#transfer-date")!;
@@ -343,12 +417,13 @@ export function wireTransfers(form: HTMLFormElement, targetId: number): void {
       if (!date.readOnly) manualDate = date.value;
       date.readOnly = preContract;
       date.required = !preContract;
-      if (preContract && expiry?.value.length === 10) {
-        const arrival = new Date(`${expiry.value}T00:00:00Z`);
+      const expiryDate = preContract && expiry && parseDate(expiry.value);
+      if (expiryDate) {
+        const arrival = new Date(`${expiryDate}T00:00:00Z`);
         arrival.setUTCDate(arrival.getUTCDate() + 1);
-        date.value = arrival.toISOString().slice(0, 10);
+        date.value = formatDate(arrival.toISOString().slice(0, 10));
       } else {
-        date.value = preContract ? kind!.dataset.preContractDate! : manualDate;
+        date.value = preContract ? formatDate(kind!.dataset.preContractDate!) : manualDate;
       }
       date.labels?.item(0)?.replaceChildren(arrivalLabels[preContract ? "preContract" : "transfer"]);
       fee.disabled = fee.closest<HTMLElement>(".ability-field")!.hidden = preContract;
@@ -386,7 +461,7 @@ export function wireTransfers(form: HTMLFormElement, targetId: number): void {
       selectedBuyer = buyer.value;
       checkbox.checked = false;
       combo.reset();
-      for (const input of fields.querySelectorAll<HTMLInputElement>('input[type="number"], input[type="date"], input[data-money-input]')) {
+      for (const input of fields.querySelectorAll<HTMLInputElement>('input[type="number"], input[data-date-input], input[data-money-input]')) {
         if (input.hasAttribute("data-money-input")) resetMoneyInput(input);
         else input.value = "";
       }
@@ -401,13 +476,13 @@ export function showNewLoanEditor(pending: NewLoan | null, name: string): string
     <label class="contract-check"><input name="new-loan-enabled" type="checkbox"${pending ? " checked" : ""}> ${copy("loanOutPlayer")}</label>
     <fieldset id="new-loan-fields" class="contract-fieldset"${pending ? "" : " disabled"}>
       <legend>${copy("destinationAndTerms")}</legend>
-      <div class="contract-grid">
+      <div class="field-grid contract-grid">
         <div class="ability-field contract-destination"><label for="new-loan-club">${copy("destinationClub")}</label>
           ${searchCombo("new-loan-club", { name: "new-loan-club", value: name, choice: pending ? String(pending.club_id) : "", placeholder: copy("searchForAClub") })}</div>
         <div class="ability-field"><label for="new-loan-end">${copy("loanEnd")}</label>
-          <input id="new-loan-end" name="new-loan-end" type="date" required value="${pending?.end ?? ""}"></div>
+          <div class="field-body"><input id="new-loan-end" name="new-loan-end" ${dateInputAttributes(pending?.end)} required></div></div>
         <div class="ability-field"><label for="new-loan-wage">${moneyInputLabel(copy("receivingClubSWeeklyContribution2"))}</label>
-          <input id="new-loan-wage" name="new-loan-wage" type="number" step="1" min="0" max="${maxWeeklyWage}" required data-money-input value="${pending?.wage_share ?? 0}"></div>
+          <div class="field-body"><input id="new-loan-wage" name="new-loan-wage" type="number" step="1" min="0" max="${maxWeeklyWage}" required data-money-input value="${pending?.wage_share ?? 0}"></div></div>
       </div>
       <div class="contract-permissions">
         <label class="contract-check"><input name="new-loan-cup" type="checkbox"${pending?.allow_cup_matches ? " checked" : ""}> ${copy("allowCupMatches")}</label>
@@ -436,8 +511,8 @@ function transferInput(data: FormData) {
   return {
     kind,
     clubId: Number(data.get("transfer-club")),
-    date: String(data.get("transfer-date") ?? ""),
-    contractEnd: String(data.get("transfer-end") ?? ""),
+    date: readDate(data, "transfer-date") ?? "",
+    contractEnd: readDate(data, "transfer-end") ?? "",
     fee: Number(data.get("transfer-fee")),
     conditions: kind === "transfer" ? {
       installments: Number(data.get("transfer-installments")),
@@ -451,7 +526,7 @@ function transferInput(data: FormData) {
     exchange: data.has("transfer-exchange-wage") ? {
       playerId: Number(data.get("transfer-exchange-player")),
       wage: Number(data.get("transfer-exchange-wage")),
-      contractEnd: String(data.get("transfer-exchange-end") ?? ""),
+      contractEnd: readDate(data, "transfer-exchange-end") ?? "",
     } : null,
   };
 }
@@ -460,7 +535,7 @@ export function readNewLoan(data: FormData) {
   if (!data.has("new-loan-enabled")) return null;
   return {
     clubId: Number(data.get("new-loan-club")),
-    end: String(data.get("new-loan-end") ?? ""),
+    end: readDate(data, "new-loan-end") ?? "",
     wageShare: Number(data.get("new-loan-wage")),
     allowCupMatches: data.has("new-loan-cup"),
     allowParentMatches: data.has("new-loan-parent"),
@@ -538,14 +613,13 @@ export function readContract(data: FormData): Terms | null {
     return value === "" ? -1 : Number(value);
   };
   const clause = (index: number) => data.has(`contract-clause-${index}`);
-  const date = (key: string) => String(data.get(`contract-${key}`) ?? "") || null;
   return {
     wage: Number(data.get("contract-wage")),
     bonuses: [bonus(0), bonus(1), bonus(2)],
     clauses: [clause(0), clause(1), clause(2), clause(3)],
     release_fee: Number(data.get([0, 1, 2, 3].some(clause) ? "contract-release_fee" : "contract-original-fee")),
-    starts_on: date("starts_on"),
-    ends_on: date("ends_on"),
+    starts_on: readDate(data, "contract-starts_on"),
+    ends_on: readDate(data, "contract-ends_on"),
     part_time: data.get("contract-type") === "part",
     rolling: data.get("contract-duration") === "rolling",
     trial: false,
@@ -570,9 +644,21 @@ export function contractChanges(contract: Contract | null) {
 }
 
 export function loanChanges(loan: Loan | null) {
-  if (!loan?.pending_end) return [];
-  if (loan.pending_return) return [[copy("earlyLoanRecall"), dateLabel(loan.ends_on), dateLabel(loan.pending_end), "loan"] as const];
-  return [[copy("loanEnd"), dateLabel(loan.ends_on), dateLabel(loan.pending_end), "loan"] as const];
+  if (!loan) return [];
+  const changes: (readonly [string, string, string, string])[] = [];
+  if (loan.pending_end) {
+    changes.push([copy(loan.pending_return ? "earlyLoanRecall" : "loanEnd"), dateLabel(loan.ends_on), dateLabel(loan.pending_end), "loan"]);
+  }
+  if (loan.wage_share !== null && loan.pending_wage_share !== null) {
+    changes.push([copy("receivingClubSWeeklyContribution"), money(loan.wage_share), money(loan.pending_wage_share), "loan:wage"]);
+  }
+  if (loan.pending_allow_cup_matches !== null) {
+    changes.push([copy("cupMatches"), loanPermissionLabel(loan.allow_cup_matches), loanPermissionLabel(loan.pending_allow_cup_matches), "loan:cup"]);
+  }
+  if (loan.pending_allow_parent_matches !== null) {
+    changes.push([copy("matchesAgainstTheParentClub"), loanPermissionLabel(loan.allow_parent_matches), loanPermissionLabel(loan.pending_allow_parent_matches), "loan:parent"]);
+  }
+  return changes;
 }
 import { invoke } from "@tauri-apps/api/core";
 import { mountSearchCombo, searchCombo } from "./search-combo";

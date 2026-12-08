@@ -94,7 +94,7 @@ export function mountClubClauses(
     dialog.setAttribute("aria-labelledby", "clause-heading");
     dialog.innerHTML = `<h2 id="clause-heading">${copy("clauseForPlayer", clause.player)}</h2>
       <p class="muted">${escape(clause.counterpart ?? copy("clubUnavailable"))} · ${moneyMarkup(describe(terms))}</p>
-      <form>
+      <form autocomplete="off">
         <div class="club-field"><label for="clause-value">${resale ? copy("shareOfNextSale") : moneyInputLabel(copy("amountPayable"))}</label>
           <input id="clause-value" type="number" min="1" max="${resale ? 100 : 2147483647}" step="1" required value="${value}" ${resale ? "" : "data-money-input"} autofocus>
         </div>

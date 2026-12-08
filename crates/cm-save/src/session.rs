@@ -1,15 +1,16 @@
 use crate::{
-    AttributeValue, Block, CallUp, CareerRow, CareerStats, Error, Index, NewLoanRequest,
-    PreferenceIds, PreferenceTarget, Preferences, Result, ScheduledTransferRequest,
+    AttributeValue, Block, CallUp, CareerRow, CareerStats, Error, Index, LoanOptions,
+    NewLoanRequest, PreferenceIds, PreferenceTarget, Preferences, Result, ScheduledTransferRequest,
     TransferConditions, TransferExchangeRequest, TransferKind, TransferRequest,
     active_stats::{ACTIVE_FIRST, ACTIVE_LEAGUE, ActiveStats},
     attributes::{Attributes, FIELDS, GOALKEEPER},
     club_calendar::{archive_cutoff, argentine_archive_year, english_premier_division},
     contracts::{
         AcceptedOffers, AgreedTerms, CONTRACT_FLAGS_OFFSET, ContractExpansion, ContractRecord,
-        ContractState, ContractTerms, Contracts, LINK_SIZE, LINK_START, LOAN_END_OFFSET,
-        LoanContract, MAX_WAGE, PlannedLoan, PlayerContracts, ROLE_OFFSET, SCHEDULED_SLOT_OFFSET,
-        SHIRT_OFFSET, TERMS_OFFSET, TERMS_SIZE, TRANSFER_OFFSET, loan_record, read_contract_links,
+        ContractState, ContractTerms, Contracts, LINK_SIZE, LINK_START, LOAN_CUP_OFFSET,
+        LOAN_END_OFFSET, LOAN_PARENT_OFFSET, LOAN_WAGE_SHARE_OFFSET, LoanContract, LoanPeriod,
+        MAX_WAGE, PlannedLoan, PlayerContracts, ROLE_OFFSET, SCHEDULED_SLOT_OFFSET, SHIRT_OFFSET,
+        TERMS_OFFSET, TERMS_SIZE, TRANSFER_OFFSET, loan_record, read_contract_links,
         read_contracts,
     },
     date::Date,
@@ -37,6 +38,7 @@ use crate::{
     u32_at,
 };
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map::Entry},
     fs::{self, File},
     io::{self, BufReader, Read, Seek, SeekFrom, Write},
@@ -50,16 +52,25 @@ mod attribute_copy;
 mod club_links;
 #[path = "club_profile.rs"]
 mod club_profile;
+#[path = "player_interest.rs"]
+mod player_interest;
+#[path = "player_position.rs"]
+mod player_position;
 #[path = "quick_squad.rs"]
 mod quick_squad;
+#[path = "recruitment.rs"]
+mod recruitment;
 #[path = "undo.rs"]
 mod undo;
 pub use attribute_copy::{AttributeCopyDraft, AttributeCopyRow};
+pub(crate) use club_profile::financial_wealth_band;
 pub use club_profile::{
     ClubChange, ClubDirectoryEntry, ClubField, ClubFinancialNews, ClubHonour, ClubOption,
     ClubPodium, ClubProfile, ClubStaffRow,
 };
+pub use player_position::PlayerPosition;
 pub use quick_squad::{QuickSquadAction, QuickSquadField, QuickSquadPreview, QuickSquadRow};
+pub use recruitment::{RecruitmentCandidate, RecruitmentDepth, RecruitmentSelection};
 
 const CLUB_SIZE: usize = 581;
 const CLUB_NATION_OFFSET: usize = 83;
@@ -120,6 +131,9 @@ pub struct Abilities {
 
 #[derive(Clone, Copy, Debug)]
 pub enum PlayerOrder {
+    NameDescending,
+    PositionAscending,
+    PositionDescending,
     CurrentAscending,
     CurrentDescending,
     PotentialAscending,
@@ -263,6 +277,7 @@ pub struct ProfileEdit<'a> {
     pub trial_end: Option<&'a str>,
     pub loan_end: Option<&'a str>,
     pub loan_recall: bool,
+    pub loan_options: LoanOptions,
     pub new_loan: Option<NewLoanRequest<'a>>,
     pub release_compensation: Option<i32>,
     pub transfer: Option<TransferRequest<'a>>,
@@ -283,6 +298,10 @@ struct Country {
     eu_nationality: bool,
     swiss_nationality: bool,
     has_reserve_squad: bool,
+    interest_region: u8,
+    interest_language: u8,
+    interest_economic_band: i8,
+    interest_transfer_class: i8,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -291,10 +310,21 @@ struct IdentityEdit {
     nations: [i32; 2],
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct LoanEdit {
     end: Date,
     recall: bool,
+    options: LoanOptions,
+}
+
+impl LoanEdit {
+    fn original(period: LoanPeriod) -> Self {
+        Self {
+            end: period.end,
+            recall: false,
+            options: LoanOptions::default(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -358,6 +388,8 @@ pub struct Session {
     people: Vec<Person>,
     people_lookup: HashMap<i32, Option<usize>>,
     club_staff_contracts: BTreeMap<i32, ContractState>,
+    interest_fifa_rules: Option<bool>,
+    interest_languages: Option<player_interest::LanguageTable>,
 }
 
 struct NameTable {
@@ -408,6 +440,10 @@ impl Patch {
 
 impl Session {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_installation(path, None)
+    }
+
+    pub fn open_with_installation(path: &Path, installation: Option<&Path>) -> Result<Self> {
         let file = open_source(path)?;
         let length = file.metadata()?.len();
         let mut source = BufReader::new(file);
@@ -464,6 +500,16 @@ impl Session {
             .collect();
         let mut club_profiles =
             club_profile::ClubProfiles::read(&mut source, &index, current_date)?;
+        let interest_rules = player_interest::InterestRules::for_save(&club_profiles);
+        let interest_fifa_rules = if interest_rules.is_some() {
+            player_interest::read_fifa_rules(&mut source, &index)?
+        } else {
+            None
+        };
+        let interest_languages = match (interest_fifa_rules, index.block("player stats.dat")) {
+            (Some(_), Ok(block)) => player_interest::LanguageTable::read(&mut source, block)?,
+            _ => None,
+        };
         let names = [
             read_names(&mut source, &index, NAME_BLOCKS[0])?,
             read_names(&mut source, &index, NAME_BLOCKS[1])?,
@@ -809,7 +855,7 @@ impl Session {
         } else {
             0..0
         };
-        Ok(Self {
+        let mut session = Self {
             source,
             length,
             clubs,
@@ -859,7 +905,19 @@ impl Session {
             people,
             people_lookup,
             club_staff_contracts,
-        })
+            interest_fifa_rules,
+            interest_languages,
+        };
+        if matches!(
+            interest_rules,
+            Some(player_interest::InterestRules::Restructures2627)
+        ) && installation
+            .and_then(|folder| session.load_club_links(folder).ok())
+            .is_none_or(|count| count == 0)
+        {
+            session.detect_club_links(path);
+        }
+        Ok(session)
     }
 
     pub fn club(&self, id: i32) -> Option<&Club> {
@@ -1078,15 +1136,26 @@ impl Session {
             return page(matches, start, limit);
         };
         let mut players: Vec<_> = matches.collect();
-        players.sort_by_cached_key(|player| {
-            let abilities = self.pending(player).unwrap_or(player.abilities);
-            match order {
-                PlayerOrder::CurrentAscending => i32::from(abilities.ca),
-                PlayerOrder::CurrentDescending => -i32::from(abilities.ca),
-                PlayerOrder::PotentialAscending => i32::from(abilities.pa),
-                PlayerOrder::PotentialDescending => -i32::from(abilities.pa),
+        let abilities = |player: &&Player| self.pending(player).unwrap_or(player.abilities);
+        match order {
+            PlayerOrder::NameDescending => {
+                players.sort_by_cached_key(|p| Reverse(fold_search(&p.name)))
             }
-        });
+            PlayerOrder::PositionAscending => {
+                players.sort_by_cached_key(|p| self.player_position(p).sort_key())
+            }
+            PlayerOrder::PositionDescending => {
+                players.sort_by_cached_key(|p| Reverse(self.player_position(p).sort_key()))
+            }
+            PlayerOrder::CurrentAscending => players.sort_by_cached_key(|p| abilities(p).ca),
+            PlayerOrder::CurrentDescending => {
+                players.sort_by_cached_key(|p| Reverse(abilities(p).ca))
+            }
+            PlayerOrder::PotentialAscending => players.sort_by_cached_key(|p| abilities(p).pa),
+            PlayerOrder::PotentialDescending => {
+                players.sort_by_cached_key(|p| Reverse(abilities(p).pa))
+            }
+        }
         Page {
             total: players.len(),
             items: players.into_iter().skip(start).take(limit).collect(),
@@ -2349,15 +2418,90 @@ impl Session {
             club: self.clubs[*club].name.clone(),
             starts_on: period.start.iso(),
             ends_on: period.end.iso(),
-            pending_end: pending.map(|edit| edit.end.iso()),
+            pending_end: pending
+                .filter(|edit| edit.end != period.end || edit.recall)
+                .map(|edit| edit.end.iso()),
             editable,
             early_return_on: self.early_loan_return(player).map(Date::iso),
             return_scheduled,
             pending_return: pending.is_some_and(|edit| edit.recall),
             wage_share: (period.wage_share >= 0).then_some(period.wage_share),
-            allow_cup_matches: period.allow_cup_matches,
-            allow_parent_matches: period.allow_parent_matches,
+            allow_cup_matches: period.cup_matches != 0,
+            allow_parent_matches: period.parent_matches != 0,
+            wage_share_editable: editable
+                && period.wage_share >= 0
+                && player
+                    .contracts
+                    .primary
+                    .and_then(|primary| primary.terms)
+                    .is_some(),
+            pending_options: pending.map_or_else(LoanOptions::default, |edit| edit.options),
         })
+    }
+
+    fn prepare_loan_edit(
+        &self,
+        player: &Player,
+        end: Option<&str>,
+        recall: bool,
+        options: LoanOptions,
+    ) -> Result<Option<Option<LoanEdit>>> {
+        if end.is_none() && !recall && options == LoanOptions::default() {
+            return Ok(None);
+        }
+        if recall && end.is_some() {
+            return Err(invalid(
+                "Escolha entre antecipar o retorno e informar uma data de término.",
+            ));
+        }
+        let period = player
+            .contracts
+            .loan
+            .filter(|loan| !loan.ending_loan())
+            .and_then(|loan| loan.loan_period);
+        let (period, today) = period
+            .zip(
+                self.current_date
+                    .filter(|_| player.contracts.primary.is_some()),
+            )
+            .ok_or_else(|| invalid("O empréstimo está indisponível para edição."))?;
+        let original = LoanEdit::original(period);
+        let mut edit = self.loan_edits.get(&player.id).copied().unwrap_or(original);
+        if recall {
+            edit.end = self.early_loan_return(player).ok_or_else(|| {
+                invalid("O retorno antecipado está indisponível para este jogador.")
+            })?;
+            edit.recall = true;
+        } else if let Some(end) = end {
+            let end = Date::parse(end).map_err(|_| {
+                invalid("Informe uma data válida para o fim do empréstimo.").at("loan-end")
+            })?;
+            if end != period.end
+                && (end < period.start
+                    || !(1..=i32::from(i16::MAX)).contains(&end.days_since(today)))
+            {
+                return Err(invalid(
+                    "O prazo do empréstimo deve ser posterior à data da carreira e respeitar sua data de início.",
+                ).at("loan-end"));
+            }
+            edit.end = end;
+            edit.recall = false;
+        }
+        if let Some(wage) = options.wage_share {
+            if period.wage_share < 0 {
+                return Err(invalid("O empréstimo está indisponível para edição.").at("loan-wage"));
+            }
+            edit.options.wage_share = (wage != period.wage_share).then_some(wage);
+        }
+        if let Some(allowed) = options.allow_cup_matches {
+            edit.options.allow_cup_matches =
+                (allowed != (period.cup_matches != 0)).then_some(allowed);
+        }
+        if let Some(allowed) = options.allow_parent_matches {
+            edit.options.allow_parent_matches =
+                (allowed != (period.parent_matches != 0)).then_some(allowed);
+        }
+        Ok(Some((edit != original).then_some(edit)))
     }
 
     fn early_loan_return(&self, player: &Player) -> Option<Date> {
@@ -3463,44 +3607,25 @@ impl Session {
                     .map_err(|error| error.at("transfer-fields"))
             })
             .transpose()?;
-        let loan = if input.loan_recall {
-            if input.loan_end.is_some() {
+        let loan = self.prepare_loan_edit(
+            player,
+            input.loan_end,
+            input.loan_recall,
+            input.loan_options,
+        )?;
+        let loan_wage = loan
+            .unwrap_or_else(|| self.loan_edits.get(&id).copied())
+            .and_then(|edit| edit.options.wage_share);
+        if let Some(wage) = loan_wage {
+            let primary = contract
+                .unwrap_or_else(|| self.contract_edits.get(&id).copied())
+                .or_else(|| player.contracts.primary?.terms.map(|terms| terms.raw));
+            if primary.is_none_or(|terms| !(0..=i32_at(&terms, 0)).contains(&wage)) {
                 return Err(invalid(
-                    "Escolha entre antecipar o retorno e informar uma data de término.",
-                ));
+                    "A contribuição semanal deve ficar entre zero e o salário do contrato principal.",
+                ).at("loan-wage"));
             }
-            let end = self.early_loan_return(player).ok_or_else(|| {
-                invalid("O retorno antecipado está indisponível para este jogador.")
-            })?;
-            Some(Some(LoanEdit { end, recall: true }))
-        } else if let Some(end) = input.loan_end {
-            let period = player
-                .contracts
-                .loan
-                .filter(|loan| !loan.ending_loan())
-                .and_then(|loan| loan.loan_period)
-                .ok_or_else(|| invalid("O empréstimo está indisponível para edição."))?;
-            let end = Date::parse(end).map_err(|_| {
-                invalid("Informe uma data válida para o fim do empréstimo.").at("loan-end")
-            })?;
-            if end == period.end {
-                Some(None)
-            } else {
-                let today = self
-                    .current_date
-                    .filter(|_| player.contracts.primary.is_some())
-                    .ok_or_else(|| invalid("O empréstimo está indisponível para edição."))?;
-                if end < period.start || !(1..=i32::from(i16::MAX)).contains(&end.days_since(today))
-                {
-                    return Err(invalid(
-                        "O prazo do empréstimo deve ser posterior à data da carreira e respeitar sua data de início.",
-                    ).at("loan-end"));
-                }
-                Some(Some(LoanEdit { end, recall: false }))
-            }
-        } else {
-            None
-        };
+        }
         if let Some(period) = player.contracts.loan.and_then(|loan| loan.loan_period) {
             let original = player.contracts.primary.and_then(|primary| primary.ends_on);
             let primary = contract
@@ -4106,11 +4231,45 @@ impl Session {
             let period = loan
                 .loan_period
                 .ok_or_else(|| invalid("Prazo do empréstimo indisponível para exportação."))?;
-            edits.push(Patch::bytes(
-                loan.offset + LOAN_END_OFFSET,
-                period.original_end,
-                after.end.encode(),
-            ));
+            if after.end != period.end {
+                edits.push(Patch::bytes(
+                    loan.offset + LOAN_END_OFFSET,
+                    period.original_end,
+                    after.end.encode(),
+                ));
+            }
+            if let Some(wage) = after.options.wage_share {
+                for (offset, before) in [
+                    (TERMS_OFFSET, period.wage_share),
+                    (LOAN_WAGE_SHARE_OFFSET, period.additional_wage_share),
+                ] {
+                    edits.push(Patch::bytes(
+                        loan.offset + offset,
+                        before.to_le_bytes(),
+                        wage.to_le_bytes(),
+                    ));
+                }
+            }
+            for (offset, before, allowed) in [
+                (
+                    LOAN_CUP_OFFSET,
+                    period.cup_matches,
+                    after.options.allow_cup_matches,
+                ),
+                (
+                    LOAN_PARENT_OFFSET,
+                    period.parent_matches,
+                    after.options.allow_parent_matches,
+                ),
+            ] {
+                if let Some(allowed) = allowed {
+                    edits.push(Patch::bytes(
+                        loan.offset + offset,
+                        [before],
+                        [u8::from(allowed)],
+                    ));
+                }
+            }
             if after.recall {
                 edits.push(Patch::bytes(
                     loan.offset + CONTRACT_FLAGS_OFFSET,
@@ -4828,6 +4987,10 @@ fn read_countries(
             countries.push(Country {
                 id,
                 code: row[83..86].try_into().unwrap(),
+                interest_region: row[118],
+                interest_language: row[119],
+                interest_economic_band: row[126] as i8,
+                interest_transfer_class: row[133] as i8,
                 continent: i32_at(row, 113),
                 national_stadium: i32_at(row, 128),
                 active_league: row[284] != 0,

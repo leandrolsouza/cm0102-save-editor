@@ -64,7 +64,7 @@ export function mountClubHonours(
     dialog.className = "club-podium-dialog";
     dialog.setAttribute("aria-labelledby", "honour-heading");
     dialog.innerHTML = `<h2 id="honour-heading">${escape(podium.competition)}</h2>
-      <form id="honour-form" novalidate>
+      <form id="honour-form" autocomplete="off" novalidate>
         ${id === undefined ? `<div class="club-field"><label for="honour-competition">${copy("competition")}</label>
           ${searchCombo("honour-competition", { name: "competition", placeholder: copy("searchForACompetition") })}
         </div>` : ""}

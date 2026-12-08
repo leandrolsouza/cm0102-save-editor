@@ -1,8 +1,8 @@
 use cm_save::{
-    Abilities, Error, Index, InjuryRecovery, InternationalRecord, NewLoanRequest, NewSuspension,
-    PlayerOrder, PreferenceIds, ProfileEdit, QuickSquadAction, QuickSquadField,
-    ScheduledTransferRequest, Session, SquadState, TransferConditions, TransferExchangeRequest,
-    TransferKind, TransferRequest,
+    Abilities, Error, Index, InjuryRecovery, InternationalRecord, LoanOptions, NewLoanRequest,
+    NewSuspension, PlayerOrder, PreferenceIds, ProfileEdit, QuickSquadAction, QuickSquadField,
+    RecruitmentSelection, ScheduledTransferRequest, Session, SquadState, TransferConditions,
+    TransferExchangeRequest, TransferKind, TransferRequest,
 };
 use std::{
     collections::BTreeMap,
@@ -84,6 +84,155 @@ fn container(blocks: &[(&str, &[u8])]) -> Vec<u8> {
 
 fn fixture() -> Vec<u8> {
     fixture_with_index(None)
+}
+
+#[test]
+fn recruitment_surfaces_good_value_and_rejects_expensive_or_unsuitable_players() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let mut clubs = [0; 2 * 581];
+    for (id, club) in clubs.chunks_exact_mut(581).enumerate() {
+        put32(club, 0, id as i32);
+        put_text(club, 4, format!("Club {id}").as_bytes());
+        put32(club, 87, -1);
+    }
+    let mut finance = [0; 2 * 359];
+    finance[..8].copy_from_slice(&100_000_i64.to_le_bytes());
+    put32(&mut finance, 359 + 8, 1);
+    let mut general = [0; 3952];
+    put_text(&mut general, 2004, b"3.9.68");
+    put32(&mut general, 3944, (2001 << 16) | 194);
+    let mut staff = [0; 8 * 110];
+    let mut players = [0; 8 * 70];
+    let mut names = [0; 8 * 60];
+    let mut contracts = [0; 8 + 8 * 80];
+    put32(&mut contracts, 4, 8);
+    // On the career date, one day separates players aged 21 and 22.
+    for (id, (club, day, side, ca, pa, fee, wage)) in [
+        (0, 194, 24, 100, 150, 0, 800),
+        (1, 195, 24, 105, 130, 2_000, 100),
+        (1, 194, 24, 110, 150, 20_001, 100),
+        (1, 195, 23, 110, 150, 100, 100),
+        (1, 195, 24, 110, 150, 100, 801),
+        (1, 194, 24, 112, 150, 10_000, 500),
+        (1, 195, 24, 103, 105, 5_000, 200),
+        (1, 194, 24, 80, 140, 100, 100),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let person = &mut staff[id * 110..][..110];
+        put32(person, 0, id as i32);
+        put32(person, 4, id as i32);
+        put32(person, 8, -1);
+        put32(person, 12, -1);
+        put32(person, 16, (1979 << 16) | day);
+        put32(person, 57, club);
+        put32(person, 82, fee);
+        put32(person, 97, id as i32);
+        put_text(&mut names, id * 60, format!("Player {id}").as_bytes());
+        let player = &mut players[id * 70..][..70];
+        put32(player, 0, id as i32);
+        put_text(player, 5, &[ca, 0, pa, 0]);
+        player[17] = 20;
+        if matches!(id, 1 | 3) {
+            player[18] = 17;
+        }
+        player[side] = 20;
+        let contract = &mut contracts[8 + 80 * id..][..80];
+        put32(contract, 0, id as i32);
+        put32(contract, 4, club);
+        put32(contract, 12, wage);
+        contract[53] = 2;
+    }
+    fs::write(
+        &source,
+        container(&[
+            ("club.dat", &clubs),
+            ("nat_club.dat", &[]),
+            ("finance.dat", &finance),
+            ("staff.dat", &staff),
+            ("player.dat", &players),
+            ("contract.dat", &contracts),
+            ("first_names.dat", &names),
+            ("second_names.dat", &[]),
+            ("common_names.dat", &[]),
+            ("general.dat", &general),
+        ]),
+    )
+    .unwrap();
+    let mut save = Session::open(&source).unwrap();
+    let selection = |show_potential| RecruitmentSelection {
+        club: Some(0),
+        role: Some("defender"),
+        side: Some("left"),
+        show_potential,
+    };
+    let depth = save.recruitment_depth(Some(0), "442").unwrap();
+    assert_eq!(depth.iter().map(|row| row.slots).sum::<usize>(), 11);
+    assert_eq!(
+        depth
+            .iter()
+            .find(|row| row.position == "leftBack")
+            .unwrap()
+            .starters,
+        ["Player 0"]
+    );
+    let market = save.recruitment_market(selection(false)).unwrap();
+    assert_eq!(market.limits.unwrap().maximum_fee, Some(20_000));
+    assert_eq!(
+        market.bargains.iter().map(|row| row.id).collect::<Vec<_>>(),
+        [1, 6, 5]
+    );
+    assert_eq!(market.prospects.len(), 1);
+    assert_eq!(
+        (
+            market.prospects[0].id,
+            market.prospects[0].age,
+            market.prospects[0].pa
+        ),
+        (1, Some(21), None)
+    );
+    let shown = save.recruitment_market(selection(true)).unwrap();
+    assert_eq!(shown.prospects[0].pa, Some(130));
+    let unsupported = save
+        .recruitment_market_with_interest(selection(false), true)
+        .unwrap();
+    assert!(!unsupported.interest_available);
+    assert!(!unsupported.interest_incomplete);
+    assert_eq!(
+        unsupported
+            .bargains
+            .iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>(),
+        [1, 6, 5]
+    );
+    let midfielder = |side| RecruitmentSelection {
+        role: Some("defensiveMidfielder"),
+        side,
+        ..selection(false)
+    };
+    let left = save.recruitment_market(midfielder(Some("left"))).unwrap();
+    assert_eq!(
+        left.bargains.iter().map(|row| row.id).collect::<Vec<_>>(),
+        [1]
+    );
+    let right = save.recruitment_market(midfielder(Some("right"))).unwrap();
+    assert_eq!(
+        right.bargains.iter().map(|row| row.id).collect::<Vec<_>>(),
+        [3]
+    );
+    let any_side = save.recruitment_market(midfielder(None)).unwrap();
+    assert_eq!(any_side.bargains.len(), 2);
+    let side_only = save
+        .recruitment_market(RecruitmentSelection {
+            role: None,
+            ..selection(false)
+        })
+        .unwrap();
+    assert_eq!(side_only.bargains.len(), 3);
+    assert!(!save.has_pending_changes());
 }
 
 #[test]
@@ -2312,6 +2461,7 @@ fn replaces_a_call_up_and_adds_missing_club_count_during_the_fixture_window() {
             trial_end: None,
             loan_end: None,
             loan_recall: false,
+            loan_options: Default::default(),
             new_loan: None,
             release_compensation: None,
             transfer: None,
@@ -3526,6 +3676,7 @@ fn appends_a_release_without_replacing_existing_queue_entries() {
                 trial_end: None,
                 loan_end: None,
                 loan_recall: false,
+                loan_options: Default::default(),
                 new_loan: None,
                 release_compensation: compensation,
                 transfer: None,
@@ -3704,6 +3855,7 @@ fn exports_a_transfer_with_a_release_and_current_contract_edit() {
         trial_end: None,
         loan_end: None,
         loan_recall: false,
+        loan_options: Default::default(),
         new_loan: None,
         release_compensation,
         transfer,
@@ -4623,6 +4775,7 @@ fn uses_indexed_parent_and_loan_contracts_even_when_a_club_has_another_record() 
                 trial_end: None,
                 loan_end: end,
                 loan_recall: recall,
+                loan_options: Default::default(),
                 new_loan: None,
                 release_compensation: None,
                 transfer: None,
@@ -4659,6 +4812,82 @@ fn uses_indexed_parent_and_loan_contracts_even_when_a_club_has_another_record() 
     assert!(!loan.editable);
     assert_eq!(reopened.squad_state(player).shirt_number, Some(49));
     assert!(stage(&mut reopened, None, true).is_err());
+
+    let options = LoanOptions {
+        wage_share: Some(800),
+        allow_cup_matches: Some(false),
+        allow_parent_matches: Some(true),
+    };
+    let stage_options = |session: &mut Session, loan_options, primary_wage| {
+        let mut terms = session
+            .contract_terms(session.player(121).unwrap())
+            .unwrap()
+            .0;
+        terms.wage = primary_wage;
+        session.stage_player_profile(
+            121,
+            ProfileEdit {
+                abilities,
+                names: ["João", "", ""],
+                birth_date: "",
+                nationalities: ["#0", "#0"],
+                international: None,
+                attributes: &[],
+                preferences: None,
+                squad_state: None,
+                suspensions: None,
+                new_suspension: None,
+                contract: Some(terms),
+                trial_end: None,
+                loan_end: None,
+                loan_recall: false,
+                loan_options,
+                new_loan: None,
+                release_compensation: None,
+                transfer: None,
+            },
+        )
+    };
+    assert!(stage_options(&mut reopened, options, 2_300).is_err());
+    drop(reopened);
+    let mut session = Session::open(&source).unwrap();
+    let error = stage_options(&mut session, options, 799).unwrap_err();
+    assert_eq!(error.field(), Some("loan-wage"));
+    assert!(session.changed_players().next().is_none());
+    stage_options(&mut session, options, 1_500).unwrap();
+    let pending = session.loan_contract(session.player(121).unwrap()).unwrap();
+    assert_eq!(pending.pending_end, None);
+    assert_eq!(pending.pending_options, options);
+    let edited = dir.0.join("loan.sav");
+    session.export(&edited).unwrap();
+    let unchanged = fs::read(&source).unwrap();
+    let mut expected_terms = unchanged.clone();
+    let temporary = start + 80;
+    put32(&mut expected_terms, temporary + 12, 800);
+    put32(&mut expected_terms, temporary + 54, 800);
+    expected_terms[temporary + 28] = 0;
+    expected_terms[temporary + 29] = 1;
+    assert_eq!(fs::read(&edited).unwrap(), expected_terms);
+    let reopened = Session::open(&edited).unwrap();
+    let saved = reopened
+        .loan_contract(reopened.player(121).unwrap())
+        .unwrap();
+    assert_eq!(saved.wage_share, Some(800));
+    assert!(!saved.allow_cup_matches);
+    assert!(saved.allow_parent_matches);
+    assert_eq!(saved.ends_on, "2001-10-31");
+    drop(reopened);
+
+    stage_options(&mut session, options, 1_500).unwrap();
+    session.undo_field(121, "loan:cup").unwrap();
+    session.undo_field(121, "loan:wage").unwrap();
+    let pending = session.loan_contract(session.player(121).unwrap()).unwrap();
+    assert_eq!(pending.pending_options.allow_parent_matches, Some(true));
+    assert_eq!(pending.pending_options.allow_cup_matches, None);
+    assert_eq!(pending.pending_options.wage_share, None);
+    session.undo_field(121, "loan:parent").unwrap();
+    assert!(session.changed_players().next().is_none());
+    assert_eq!(fs::read(&source).unwrap(), unchanged);
 }
 
 #[test]
@@ -4749,6 +4978,7 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
                 trial_end: None,
                 loan_end: None,
                 loan_recall: false,
+                loan_options: Default::default(),
                 new_loan: None,
                 release_compensation: None,
                 transfer: None,
@@ -4827,6 +5057,7 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
                 trial_end: None,
                 loan_end: None,
                 loan_recall: false,
+                loan_options: Default::default(),
                 new_loan: None,
                 release_compensation: None,
                 transfer: None,
@@ -5139,6 +5370,7 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
                 trial_end: None,
                 loan_end: None,
                 loan_recall: false,
+                loan_options: Default::default(),
                 new_loan: None,
                 release_compensation: None,
                 transfer: None,
@@ -5284,6 +5516,7 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
                 trial_end: None,
                 loan_end: None,
                 loan_recall: false,
+                loan_options: Default::default(),
                 new_loan: None,
                 release_compensation: None,
                 transfer: None,
@@ -5435,6 +5668,55 @@ fn orders_filtered_players_before_pagination_using_prepared_abilities() {
     assert_eq!(
         page(&save, PlayerOrder::PotentialDescending, None, 0),
         (2, 322)
+    );
+}
+
+#[test]
+fn orders_squad_names_and_effective_positions_before_pagination() {
+    let dir = FixtureDir::new();
+    let path = dir.0.join("test.sav");
+    let mut bytes = fixture();
+    let index = Index::read(Cursor::new(&bytes), bytes.len() as u64).unwrap();
+    let players = index.block("player.dat").unwrap().offset as usize;
+    let staff = index.block("staff.dat").unwrap().offset as usize;
+    put32(&mut bytes, staff + 110 + 57, 88);
+    bytes[players + 21] = 20; // Striker.
+    bytes[players + 70 + 17] = 20; // Defender.
+    fs::write(&path, bytes).unwrap();
+    let mut save = Session::open(&path).unwrap();
+    let player_at = |save: &Session, order, start| {
+        let page = save.find_players("", Some(88), None, order, start, 1);
+        assert_eq!(page.total, 2);
+        page.items[0].id
+    };
+
+    assert_eq!(player_at(&save, None, 0), 121);
+    assert_eq!(player_at(&save, Some(PlayerOrder::NameDescending), 0), 322);
+    assert_eq!(
+        player_at(&save, Some(PlayerOrder::PositionAscending), 0),
+        322
+    );
+    assert_eq!(
+        player_at(&save, Some(PlayerOrder::PositionAscending), 1),
+        121
+    );
+    assert_eq!(
+        player_at(&save, Some(PlayerOrder::PositionDescending), 0),
+        121
+    );
+
+    save.stage_with_attributes(
+        121,
+        Abilities { ca: 144, pa: 180 },
+        ["João", "", ""],
+        "",
+        ["#0", "#0"],
+        &[("goalkeeper", 20)],
+    )
+    .unwrap();
+    assert_eq!(
+        player_at(&save, Some(PlayerOrder::PositionAscending), 0),
+        121
     );
 }
 
@@ -5665,6 +5947,7 @@ fn exports_international_totals_without_changing_call_up_or_other_records() {
         trial_end: None,
         loan_end: None,
         loan_recall: false,
+        loan_options: Default::default(),
         new_loan: None,
         release_compensation: None,
         transfer: None,
@@ -6079,6 +6362,7 @@ fn edits_four_preference_lists_without_touching_other_records() {
                 trial_end: None,
                 loan_end: None,
                 loan_recall: false,
+                loan_options: Default::default(),
                 new_loan: None,
                 release_compensation: None,
                 transfer: None,

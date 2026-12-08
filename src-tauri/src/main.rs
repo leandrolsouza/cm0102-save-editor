@@ -4,10 +4,11 @@ mod updates;
 
 use cm_save::{
     Abilities, AttributeCopyDraft, AttributeValue, ContractTerms, Error as SaveError, Identity,
-    InjuryRecovery, InternationalRecord, LoanContract, NewLoanRequest, NewSuspension, Player,
-    PlayerOrder, PreferenceIds, PreferenceTarget, Preferences, ProfileEdit, QuickSquadAction,
-    ScheduledTransferRequest, Session, SquadState, Suspension, TransferConditions,
-    TransferExchangeRequest, TransferKind, TransferRequest,
+    InjuryRecovery, InternationalRecord, LoanContract, LoanOptions, NewLoanRequest, NewSuspension,
+    Player, PlayerOrder, PlayerPosition, PreferenceIds, PreferenceTarget, Preferences, ProfileEdit,
+    QuickSquadAction, RecruitmentCandidate, RecruitmentSelection, ScheduledTransferRequest,
+    Session, SquadState, Suspension, TransferConditions, TransferExchangeRequest, TransferKind,
+    TransferRequest,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -263,6 +264,8 @@ struct PlayerItem {
     editable: bool,
     pending: Option<AbilityItem>,
     roster_destination: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    position: Option<PlayerPositionItem>,
 }
 
 #[derive(Serialize)]
@@ -272,9 +275,25 @@ struct AbilityItem {
 }
 
 #[derive(Serialize)]
+struct PlayerPositionItem {
+    roles: Vec<&'static str>,
+    sides: Vec<&'static str>,
+}
+
+impl From<PlayerPosition> for PlayerPositionItem {
+    fn from(position: PlayerPosition) -> Self {
+        Self {
+            roles: position.roles,
+            sides: position.sides,
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct PlayerProfile {
     #[serde(flatten)]
     item: PlayerItem,
+    playing_position: Option<PlayerPositionItem>,
     names: [String; 3],
     pending_names: Option<[String; 3]>,
     can_create_names: [bool; 3],
@@ -451,6 +470,10 @@ struct LoanItem {
     wage_share: Option<i32>,
     allow_cup_matches: bool,
     allow_parent_matches: bool,
+    wage_share_editable: bool,
+    pending_wage_share: Option<i32>,
+    pending_allow_cup_matches: Option<bool>,
+    pending_allow_parent_matches: Option<bool>,
 }
 
 impl From<LoanContract> for LoanItem {
@@ -467,6 +490,10 @@ impl From<LoanContract> for LoanItem {
             wage_share: loan.wage_share,
             allow_cup_matches: loan.allow_cup_matches,
             allow_parent_matches: loan.allow_parent_matches,
+            wage_share_editable: loan.wage_share_editable,
+            pending_wage_share: loan.pending_options.wage_share,
+            pending_allow_cup_matches: loan.pending_options.allow_cup_matches,
+            pending_allow_parent_matches: loan.pending_options.allow_parent_matches,
         }
     }
 }
@@ -755,6 +782,9 @@ struct ProfileInput {
     loan_end: Option<String>,
     #[serde(default)]
     loan_recall: bool,
+    loan_wage_share: Option<i32>,
+    loan_allow_cup_matches: Option<bool>,
+    loan_allow_parent_matches: Option<bool>,
     new_loan: Option<NewLoanInput>,
     release_compensation: Option<i32>,
     transfer: Option<TransferInput>,
@@ -919,6 +949,7 @@ impl PlayerProfile {
         let (international, pending_international) = save.international(player);
         Self {
             item: PlayerItem::from_player(save, player),
+            playing_position: include_all_attributes.then(|| save.player_position(player).into()),
             names: save.names(player).map(str::to_owned),
             pending_names: save
                 .pending_names(player)
@@ -1016,7 +1047,11 @@ impl PlayerProfile {
                 .map(str::to_owned),
             loan: save
                 .loan_contract(player)
-                .filter(|loan| include_all_attributes || loan.pending_end.is_some())
+                .filter(|loan| {
+                    include_all_attributes
+                        || loan.pending_end.is_some()
+                        || loan.pending_options != LoanOptions::default()
+                })
                 .map(Into::into),
             release: save
                 .release_status(player)
@@ -1092,6 +1127,7 @@ impl PlayerItem {
                 pa: value.pa,
             }),
             roster_destination: None,
+            position: None,
         }
     }
 }
@@ -1143,11 +1179,12 @@ impl From<String> for SaveOperationError {
 #[tauri::command]
 async fn open_save(
     path: PathBuf,
+    installation: Option<PathBuf>,
     editor: State<'_, Editor>,
 ) -> Result<SaveInfo, SaveOperationError> {
     let state = editor.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let save = Session::open(&path)?;
+        let save = Session::open_with_installation(&path, installation.as_deref())?;
         let result = SaveInfo {
             path: path.display().to_string(),
             name: path
@@ -1216,7 +1253,11 @@ fn search_save(
         let total = club_count + player_count;
         let club_offset = |index: usize| {
             index.min(paired).div_ceil(2)
-                + if club_count > player_count { index.saturating_sub(paired) } else { 0 }
+                + if club_count > player_count {
+                    index.saturating_sub(paired)
+                } else {
+                    0
+                }
         };
         let start = start.min(total);
         let end = (start + 16).min(total);
@@ -1260,14 +1301,30 @@ fn search_save(
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum QuickSquadActionInput {
-    Fitness { minimum: i16 },
-    Morale { minimum: i16 },
-    Recover { match_fitness: bool },
+    Fitness {
+        minimum: i16,
+    },
+    Morale {
+        minimum: i16,
+    },
+    Recover {
+        match_fitness: bool,
+    },
     Heal,
     Suspensions,
-    Cash { credit: i32 },
-    Abilities { ca: Option<i16>, pa: Option<i16> },
-    Attributes { technical: bool, mental: bool, physical: bool, goalkeeping: bool },
+    Cash {
+        credit: i32,
+    },
+    Abilities {
+        ca: Option<i16>,
+        pa: Option<i16>,
+    },
+    Attributes {
+        technical: bool,
+        mental: bool,
+        physical: bool,
+        goalkeeping: bool,
+    },
 }
 
 #[derive(Serialize)]
@@ -1311,8 +1368,17 @@ fn plan_quick_squad(
             Input::Suspensions => QuickSquadAction::ClearSuspensions,
             Input::Cash { credit } => QuickSquadAction::Cash(credit),
             Input::Abilities { ca, pa } => QuickSquadAction::Abilities { ca, pa },
-            Input::Attributes { technical, mental, physical, goalkeeping } =>
-                QuickSquadAction::Attributes { technical, mental, physical, goalkeeping },
+            Input::Attributes {
+                technical,
+                mental,
+                physical,
+                goalkeeping,
+            } => QuickSquadAction::Attributes {
+                technical,
+                mental,
+                physical,
+                goalkeeping,
+            },
         };
         let preview = save
             .preview_quick_action(club, squad, action)
@@ -1322,7 +1388,9 @@ fn plan_quick_squad(
             let mut seen = std::collections::HashSet::new();
             for row in &preview.rows {
                 if seen.insert(row.player_id) {
-                    let player = save.player(row.player_id).map_err(|error| error.to_string())?;
+                    let player = save
+                        .player(row.player_id)
+                        .map_err(|error| error.to_string())?;
                     players.push(QuickSquadPlayerItem {
                         id: row.player_id,
                         name: player.name.clone(),
@@ -1356,10 +1424,15 @@ fn stage_quick_squad(
         save.stage_quick_selection(id, players.as_deref())
             .map_err(|error| error.to_string())?;
         Ok(QuickSquadChanges {
-            players: save.changed_players()
+            players: save
+                .changed_players()
                 .map(|player| PlayerProfile::from_player(save, player, false))
                 .collect(),
-            clubs: save.club_changes().into_iter().map(ClubChangeItem).collect(),
+            clubs: save
+                .club_changes()
+                .into_iter()
+                .map(ClubChangeItem)
+                .collect(),
         })
     })
 }
@@ -1958,10 +2031,135 @@ fn undo_club_field(
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum PlayerOrderItem {
+    NameDesc,
+    PositionAsc,
+    PositionDesc,
     CaAsc,
     CaDesc,
     PaAsc,
     PaDesc,
+}
+
+#[derive(Serialize)]
+struct RecruitmentDepthItem {
+    position: &'static str,
+    slots: usize,
+    starters: Vec<String>,
+    backups: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct RecruitmentFilters {
+    role: Option<String>,
+    side: Option<String>,
+    show_potential: bool,
+    #[serde(default)]
+    interested_only: bool,
+}
+
+#[derive(Serialize)]
+struct RecruitmentCandidateItem {
+    id: i32,
+    name: String,
+    club: Option<String>,
+    playing_position: PlayerPositionItem,
+    age: Option<i16>,
+    ca: i16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pa: Option<i16>,
+    asking_price: i32,
+    wage: Option<i32>,
+}
+
+#[derive(Serialize)]
+struct RecruitmentMarketItem {
+    limits: Option<RecruitmentLimitsItem>,
+    bargains: Vec<RecruitmentCandidateItem>,
+    free_agents: Vec<RecruitmentCandidateItem>,
+    prospects: Vec<RecruitmentCandidateItem>,
+    interest_available: bool,
+    interest_incomplete: bool,
+}
+
+#[derive(Serialize)]
+struct RecruitmentLimitsItem {
+    maximum_fee: Option<i64>,
+    weekly_wage: Option<i32>,
+    squad_ability: Option<i16>,
+}
+
+impl From<RecruitmentCandidate<'_>> for RecruitmentCandidateItem {
+    fn from(player: RecruitmentCandidate<'_>) -> Self {
+        Self {
+            id: player.id,
+            name: player.name.into(),
+            club: player.club.map(str::to_owned),
+            playing_position: player.playing_position.into(),
+            age: player.age,
+            ca: player.ca,
+            pa: player.pa,
+            asking_price: player.asking_price,
+            wage: player.wage,
+        }
+    }
+}
+
+#[tauri::command]
+fn recruitment_depth(
+    club: Option<i32>,
+    formation: String,
+    editor: State<Editor>,
+) -> Result<Vec<RecruitmentDepthItem>, String> {
+    editor.use_session(|save| {
+        let depth = save
+            .recruitment_depth(club, &formation)
+            .map_err(|error| error.to_string())?;
+        Ok(depth
+            .into_iter()
+            .map(|row| RecruitmentDepthItem {
+                position: row.position,
+                slots: row.slots,
+                starters: row.starters,
+                backups: row.backups,
+            })
+            .collect())
+    })
+}
+
+#[tauri::command]
+async fn recruitment_opportunities(
+    filters: RecruitmentFilters,
+    editor: State<'_, Editor>,
+) -> Result<RecruitmentMarketItem, String> {
+    let editor = Editor(Arc::clone(&editor.0));
+    tauri::async_runtime::spawn_blocking(move || {
+        editor.use_session(|save| {
+            let selection = RecruitmentSelection {
+                club: save.managed_clubs().next().map(|club| club.id),
+                role: filters.role.as_deref(),
+                side: filters.side.as_deref(),
+                show_potential: filters.show_potential,
+            };
+            let market = save
+                .recruitment_market_with_interest(selection, filters.interested_only)
+                .map_err(|error| error.to_string())?;
+            let limits = market.limits.map(|limits| RecruitmentLimitsItem {
+                maximum_fee: limits.maximum_fee,
+                weekly_wage: limits.weekly_wage,
+                squad_ability: limits.squad_ability,
+            });
+            Ok(RecruitmentMarketItem {
+                limits,
+                bargains: market.bargains.into_iter().map(Into::into).collect(),
+                free_agents: market.free_agents.into_iter().map(Into::into).collect(),
+                prospects: market.prospects.into_iter().map(Into::into).collect(),
+                interest_available: market.interest_available,
+                interest_incomplete: market.interest_incomplete,
+            })
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -1970,6 +2168,7 @@ fn find_players(
     club_id: Option<i32>,
     squad: Option<u8>,
     order: Option<PlayerOrderItem>,
+    include_position: Option<bool>,
     start: usize,
     editor: State<Editor>,
 ) -> Result<Page<PlayerItem>, String> {
@@ -1978,6 +2177,9 @@ fn find_players(
             return Err("Selecione uma equipe do clube.".into());
         }
         let order = order.map(|order| match order {
+            PlayerOrderItem::NameDesc => PlayerOrder::NameDescending,
+            PlayerOrderItem::PositionAsc => PlayerOrder::PositionAscending,
+            PlayerOrderItem::PositionDesc => PlayerOrder::PositionDescending,
             PlayerOrderItem::CaAsc => PlayerOrder::CurrentAscending,
             PlayerOrderItem::CaDesc => PlayerOrder::CurrentDescending,
             PlayerOrderItem::PaAsc => PlayerOrder::PotentialAscending,
@@ -1993,6 +2195,9 @@ fn find_players(
                     let mut item = PlayerItem::from_player(save, player);
                     if club_id.is_some() {
                         item.roster_destination = save.roster_team_destination(player);
+                    }
+                    if include_position == Some(true) {
+                        item.position = Some(save.player_position(player).into());
                     }
                     item
                 })
@@ -2242,6 +2447,11 @@ fn stage_player(
             trial_end: profile.trial_end.as_deref(),
             loan_end: profile.loan_end.as_deref(),
             loan_recall: profile.loan_recall,
+            loan_options: LoanOptions {
+                wage_share: profile.loan_wage_share,
+                allow_cup_matches: profile.loan_allow_cup_matches,
+                allow_parent_matches: profile.loan_allow_parent_matches,
+            },
             new_loan: profile.new_loan.as_ref().map(|loan| NewLoanRequest {
                 club_id: loan.club_id,
                 end: &loan.end,
@@ -2411,6 +2621,8 @@ fn main() {
             stage_club_transfer_clause,
             stage_club_manager_swap,
             find_players,
+            recruitment_depth,
+            recruitment_opportunities,
             find_transfer_exchange_players,
             player,
             preview_attribute_copy,

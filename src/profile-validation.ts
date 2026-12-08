@@ -1,5 +1,6 @@
 import { copy, copyValidity } from "./profile-copy";
 import { editorError } from "./editor-errors";
+import { parseDate } from "./dates";
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
 function isControl(element: unknown): element is Control {
@@ -47,7 +48,7 @@ export function showProfileError(form: HTMLFormElement, error: unknown, fallback
       cell.append(message);
       row.after(errorRow);
     } else {
-      (target.closest(".ability-field") ?? target.parentElement)?.append(message);
+      (target.closest(".field-body, .ability-field, .club-field") ?? target.parentElement)?.append(message);
     }
     revealProfileTarget(target);
   } else {
@@ -62,7 +63,12 @@ export function showProfileError(form: HTMLFormElement, error: unknown, fallback
 export function validateProfileForm(form: HTMLFormElement): boolean {
   clearProfileErrors(form);
   for (const control of form.elements) {
-    if (!isControl(control) || !control.willValidate || control.validity.valid) continue;
+    if (!isControl(control) || !control.willValidate) continue;
+    if (control instanceof HTMLInputElement && control.hasAttribute("data-date-input") && control.value && !parseDate(control.value)) {
+      showProfileError(form, copy("invalidDate"), control.id);
+      return false;
+    }
+    if (control.validity.valid) continue;
     const { validity } = control;
     const message = validity.customError && control instanceof HTMLInputElement ? copyValidity(control)
       : validity.valueMissing ? copy("fillInThisField")

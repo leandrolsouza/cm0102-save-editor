@@ -1,5 +1,71 @@
 # Validação de versões
 
+## Filtro Apenas interessados em Contratações
+
+Em 08/12/2026, a compilação de validação do Tauri no Windows abriu os saves do Cruzeiro (Restructures 26/27 V1.1, 20/11/2027) e do Arsenal (3.9.68, 14/07/2001) pela lista de recentes. No Cruzeiro, ligar o filtro trocou Hugo Burcio por Nikola Maras e preencheu as dez vagas de **Bons e baratos**. As categorias **Sem clube** e **Jovens promessas** também apresentaram dez resultados. Desligar o filtro trouxe Andrew O’Neill de volta à lista de jovens. Na carreira oficial, **Bons e baratos** passou de seis para três resultados ao marcar a opção.
+
+O teste de núcleo com formato sem regras conhecidas confirmou a disponibilidade desativada e a lista original. Para conferir a interface, alterei apenas a versão em uma cópia local do save do Cruzeiro, de `26/27 V1.1` para `26/27 TEST`. O editor abriu a cópia, ocultou a opção e mostrou os dez jogadores de **Sem clube**.
+
+No CM 3.9.68 oficial, abri `arsdayq.sav` com a mídia original montada em modo somente leitura. No Arsenal em 01/09/2001, a pesquisa foi de 2.582 para 1.247 resultados ao marcar **Interessados**. Registrei as decisões do jogo para cada ID. Depois das correções nos pesos, nas regras de jovens e nas referências de clube e nacionalidade, o núcleo coincidiu nos 2.533 contratados, 30 livres e 19 emprestados. O SHA-256 do save continuou `e17115ca945ef3366e910b8cf4854f2ecc511e33ac741af05beb4c86ec1845c`.
+
+Na compilação regular do Tauri, abri `arsdayq.sav` e confirmei Arsenal e 01/09/2001. Com o filtro desmarcado, **Bons e baratos** exibiu Romário, Enzo Maresca e Marcelinho Carioca. Marcar o filtro preservou a categoria e exibiu o estado vazio. Desmarcar restaurou os mesmos três nomes.
+
+No Restructures 26/27 V1.1, abri `Cruzeiro.sav` em 20/11/2027. A busca mostrou 5.950 jogadores com **Interessados** em **Qualquer** e 3.564 com **Sim**. As 5.802 decisões sobre contratados, as 46 sobre livres e as 102 sobre emprestados coincidiram com o núcleo. Na compilação regular do Tauri, a mesma carreira abriu com o filtro disponível. Marcar a opção retirou Hugo Burcio e incluiu Bahram Goudarzi em **Bons e baratos**, mantendo dez resultados. **Sem clube** e **Jovens promessas** também mostraram dez. Desmarcar na categoria de jovens preservou a seleção e restaurou Gustav Ruby-Johansen e Andrew O’Neill. O save original manteve o SHA-256 `713664002002787f6201a3076682f4a81639e9d7c4dd4d66c3c182cbdabba5de`.
+
+## Ordenação em Contratações
+
+No Tauri com `Cruzeiro.sav`, conferi a ordenação nos dois sentidos dos oito cabeçalhos disponíveis entre **Bons e baratos**, **Sem clube** e **Jovens promessas**. A ordenação conservou os dez candidatos da lista. Confirmei o foco ao ordenar pelo teclado, a volta da ficha com PA em ordem crescente e a desativação dessa ordenação ao ocultar a coluna.
+
+## Limite de recomendações
+
+Com o limite de 10, o núcleo retornou 10 jogadores em cada categoria para `Cruzeiro.sav`. Para o Benfica em `magvac.sav`, retornou 10 em **Bons e baratos**, 7 em **Sem clube** e 10 em **Jovens promessas**, sem filtros de posição ou lado.
+
+## Clube automático e filtros de Contratações
+
+No Tauri com `Cruzeiro.sav`, Contratações e Diagnóstico do elenco mostraram o Cruzeiro no cabeçalho. Em Contratações, os seletores de posição e lado ficaram lado a lado nas larguras de 640, 1024 e 1400 px. O atalho de lateral esquerdo voltou com Defesa e Esquerda selecionadas, inclusive após trocar o idioma. A verificação da interface sem clube comandado mostrou a mensagem de indisponibilidade nas duas telas.
+
+## Menus de Contratações e Diagnóstico do elenco
+
+No Tauri com `magvac.sav`, abri as duas telas pela barra lateral. A busca de reforços para o Benfica manteve a categoria, a posição e o lado ao alternar com o diagnóstico do Casa Pia em 4-3-3. **Ver oportunidades** na vaga de lateral esquerdo abriu Contratações para o Casa Pia com os filtros Defesa e Esquerda. A busca global permitiu abrir a ficha do clube pelo diagnóstico e voltar à mesma formação. Em 640 px e em inglês, confirmei os menus separados e a volta da ficha de um jovem candidato com a categoria e o foco restaurados.
+
+## Selos de posição
+
+No Tauri com `Cruzeiro.sav`, conferi os selos em **Jogadores** e no **Elenco**, a 1024 e 640 px. Em português, um guarda-redes mostrou **GR** e Gabriel Pec mostrou **MO/AV** com **D/E**. Em inglês, as mesmas posições apareceram como **GK** e **AM/F** com **R/L**. A descrição completa ficou no título do selo e no texto acessível da célula. A ordenação por posição manteve os guarda-redes no início da ordem crescente.
+
+Conferi as quatro cores no elenco do Cruzeiro. Os segmentos de meio-campo e ataque de Gabriel Pec mantiveram cores distintas nas duas listas e nos dois idiomas. O contraste medido entre o texto e o fundo ficou entre 8,1:1 e 8,7:1. Em 640 px, a ordenação por posição continuou colocando os guarda-redes primeiro.
+
+Em **Contratações**, `magvac.sav` exibiu selos em **Bons e baratos**, **Sem clube** e **Jovens promessas**, com seis candidatos em cada categoria conferida. No diagnóstico, a vaga de lateral esquerdo mostrou **D** e **E** com o nome tático disponível na descrição do selo. O 4-3-3 exibiu as pontas. A ficha do candidato mostrou o mesmo selo da lista e traduziu a descrição ao trocar o idioma com a ficha aberta. A volta restaurou o foco no candidato. Em 640 px, conferi o diagnóstico e a vitrine em inglês.
+
+## Ordenação na aba Jogadores
+
+No Tauri com `Cruzeiro.sav`, a aba **Jogadores** mostrou as posições dos 50 resultados da primeira página. Conferi os dois sentidos em cada cabeçalho, comparei CA e PA na passagem da primeira para a segunda página e confirmei que uma nova ordenação volta à primeira página. A busca por Gabriel, o filtro do Cruzeiro e a ordem por posição foram preservados ao voltar da ficha. Em 640 px, conferi o cabeçalho e a ordenação de **Position** em inglês.
+
+## Ordenação do elenco
+
+No Tauri, o elenco de `Cruzeiro.sav` mostrou as posições dos 32 jogadores. Conferi os dois sentidos de ordenação por jogador, posição, CA e PA, a ativação pelo teclado e a indicação de direção. Com o filtro da equipe principal e a busca por Gabriel, a volta da ficha preservou ambos os filtros e a ordem por PA. Em 640 px, conferi a coluna **Position** em inglês. O teste sintético confirmou a paginação após a ordenação e o uso da posição preparada.
+
+## Alinhamento dos campos de contrato
+
+No WebView2 do Tauri, abri `Cruzeiro.sav` e conferi a ficha de Matheus Cunha em português e inglês, com larguras de 640, 1024 e 1400 px. Datas, valores e contagens da transferência ficaram alinhados dentro de cada linha. Em 1024 × 768, Transferência e Novo empréstimo ocuparam linhas de mesma largura, e a mensagem de data inválida apareceu abaixo do campo sem deslocar os controles vizinhos. `npm run check` e `npm run build` passaram.
+
+## Alinhamento nas fichas e nos filtros
+
+No Tauri com `Cruzeiro.sav`, conferi as sete abas de Matheus Cunha e as cinco do Cruzeiro em português e inglês, nas larguras de 640, 1024 e 1400 px. As medições confirmaram o alinhamento dos campos e dos valores de leitura na mesma linha. Em 1024 × 768, preparei uma edição de reputação e conferi o valor salvo abaixo do campo. A busca global, os filtros de Clubes, Jogadores, Contratações e Revisão e os controles de Edição rápida foram conferidos na mesma largura.
+
+## Contratações
+
+No Tauri de desenvolvimento, `magvac.sav` abriu com o Benfica selecionado. A troca de 4-4-2 para 4-3-3 exibiu as pontas, e **Buscar reforços** em Goleiro aplicou a posição e excluiu jogadores do Benfica. A busca paginou os resultados, filtrou jovens de até 21 anos e exibiu o PA somente após ativar **Mostrar PA**. Abrir e voltar da ficha de Bernt Klaverboer restaurou a página, os filtros e o foco na linha. Em 700 px, a busca por nome funcionou com Enter e a rolagem horizontal ficou dentro da tabela. O seletor também abriu o diagnóstico do Sporting.
+
+Os testes sintéticos cobrem a distribuição de um jogador versátil em apenas uma vaga, os lados da posição, a véspera e o dia do aniversário de 22 anos e a ausência de PA na resposta padrão. O SHA-256 da origem ficou em `d981b69393bef380b4fd044b5349f0d924867ea43cdba00ef1f193ca39fdc82e` após o teste.
+
+Na busca por patamar, a troca do Benfica para o Casa Pia atualizou os limites na interface. No mesmo save, o Benfica tinha verba estimada de £10.246.044, referência salarial de £20.000 por semana e faixa de CA de 131 a 158. No Casa Pia, os valores foram £51.707, £2.000 e CA de 107 a 134. O filtro de jovens do Casa Pia baixou o piso de CA para 92 e manteve os mesmos limites financeiros. A primeira página de cada clube respeitou os limites exibidos, e a do Benfica B, com verba zero, retornou só jogadores livres.
+
+Na vitrine de oportunidades, `magvac.sav` abriu com seis barganhas para o Benfica. A lista de jovens escondeu o PA até a opção ser marcada, e a volta da ficha restaurou a categoria, a opção e o foco. Em 700 px, o atalho do diagnóstico mostrou apenas goleiros na categoria selecionada. A resposta do comando trouxe até seis nomes por categoria para Benfica e Casa Pia, dentro dos limites de taxa e salário. O Benfica B recebeu jogadores livres e jovens sem taxa. O teste sintético comparou laterais de níveis diferentes e verificou que a opção de menor custo ficou na frente, além de excluir valores acima do teto, posição incompatível e jovens sem margem de evolução.
+
+No Tauri, `01-vina-control-test.sav` mostrou **Defesa/Médio Defensivo (Esquerda)** na ficha de Matías Viña, como na imagem do Restructures. A mudança de idioma atualizou o rótulo para **Defender/Defensive Midfielder (Left)** com a ficha aberta. Em `magvac.sav`, a linha de Riyad Mahrez e sua ficha mostraram **Médio Ofensivo/Avançado (Direita)**.
+
+No Tauri com `magvac.sav`, **Médio Defensivo** com **Esquerda** filtrou as três categorias de oportunidades. Os resultados incluíram jogadores com **Esquerda/Centro**. A seleção sobreviveu à troca de 4-4-2 para 4-3-3 no diagnóstico. O atalho de lateral esquerdo aplicou **Defesa** e **Esquerda**, e a volta da ficha restaurou os filtros. O teste sintético confirmou as combinações de Médio Defensivo com Esquerda, Direita e Qualquer lado e a seleção isolada de Esquerda.
+
 ## Visão geral e edição rápida do elenco
 
 ### Busca na barra superior
@@ -1784,6 +1850,7 @@ As amostras principais são o Arsenal no CM 3.9.68 oficial e o Cruzeiro no patch
 | Inscrição europeia durante o empréstimo | Transições `2 → 16 → 4` confirmadas no empréstimo de Henry ao Le Havre e no retorno ao Arsenal | As mesmas transições foram confirmadas no empréstimo de Zaïre-Emery ao Le Havre e no retorno ao PSG | As regravações também confirmaram os elencos e a baixa do vínculo temporário. [Inscrição europeia durante o empréstimo](save-format.md#inscrição-europeia-durante-o-empréstimo) |
 | Empréstimo durante a Libertadores | Sem amostra dedicada | Matheus Pereira jogou pelo Cruzeiro, pelo Flamengo durante o empréstimo e pelo Cruzeiro após retornar. Cássio voltou a disputar a fase de grupos pelo Cruzeiro após o retorno do Palmeiras | A prova cobre participação e históricos na fase de grupos das amostras. [Empréstimos na Libertadores](#empréstimos-na-libertadores) |
 | Permissões para copas e jogos contra o clube de origem durante empréstimo | Escrita validada com três cópias. Stuart Taylor registrou zero, uma ou duas titularidades em copas conforme as permissões | O jogo regravou as duas permissões e registrou partidas de Matheus Pereira na Libertadores | O CM oficial confirmou o efeito de cada permissão nas três cópias. [Condições de participação em partidas](save-format.md#condições-de-participação-em-partidas) · [Empréstimos na Libertadores](#empréstimos-na-libertadores) |
+| Edição das condições de um empréstimo em curso | Sem amostra dedicada | Regravação das três opções de Matías Viña após avanço até junho, com recálculo da folha dos dois clubes | A amostra registrou ausência na Copa do Brasil e contra o Flamengo. Viña entrou em cinco partidas da Libertadores com a restrição de taça gravada. [Edição do empréstimo em curso de Matías Viña](#edição-do-empréstimo-em-curso-de-matías-viña) |
 | Transferência acertada | Escrita validada para Luzhny no West Ham e para Ashley Cole no Reading com a janela fechada | Escrita validada para a transferência nacional de Wanderson, com partidas pelo destino | O vínculo nas posições nativas foi regravado pelos dois jogos. Inscrições formais em outras competições seguem em validação. [Transferência acertada](save-format.md#transferência-acertada) · [Transferência para o Flamengo](#transferência-para-o-flamengo) |
 | Contratação livre e pré-contrato | Regravados no jogo com Ginola no West Ham e Luzhny no Manchester United, elencos e contratos conferidos | Regravados com Coady no West Ham e Evanilson no Sunderland, elencos e contratos conferidos | As carreiras avançaram pelas duas chegadas até 18 de julho de 2001 no original e 4 de julho de 2026 no Restructures com a DLL de diagnóstico da liga de academias. [Contratação sem clube e pré-contrato](save-format.md#contratação-sem-clube-e-pré-contrato) |
 | Inscrição europeia em transferência definitiva | O CM regravou a transição `2 → 8` na transferência de Luzhny ao Manchester United e arquivou os dois jogos continentais pelo Arsenal | O jogo regravou `2 → 8` para Ndjantou e `2 → 0` para Safonov. Ndjantou entrou como suplente pelo Rennes na Liga Europa com o marcador `8` preservado | [Inscrição europeia em transferência definitiva](save-format.md#inscrição-europeia-em-transferência-definitiva) · [Inscrições europeias no Restructures](#inscrições-europeias-no-restructures) |
@@ -1817,6 +1884,14 @@ A regravação de 8 de setembro confirmou Hakimi de volta ao PSG e Evanilson ao 
 Na primeira prova, os contadores da temporada permaneceram em zero para Brighton e Sunderland. Depois da correção, outra exportação emprestou Désiré Doué e Lucas Chevalier do PSG ao Crystal Palace em 27 de agosto. Em `transfer.dat`, somente o contador do Crystal Palace mudou, de 0 para 2. O Restructures regravou em 12 de setembro, com ambos de volta ao PSG, uma partida de liga arquivada para cada jogador e o contador do Crystal Palace ainda em 2. [Cotas na Inglaterra](save-format.md#cotas-de-empréstimos-na-inglaterra)
 
 Após a inclusão das cotas por versão, uma exportação separada da carreira de junho emprestou Evanilson do Bournemouth ao Sunderland até 4 de julho. O Restructures abriu a cópia, avançou e regravou em 18 de julho. O save confirmou Evanilson apenas no Bournemouth, o contrato temporário baixado, a licença inglesa preservada e o contador do Sunderland em 1. O SHA-256 da origem permaneceu igual.
+
+### Edição do empréstimo em curso de Matías Viña
+
+O Restructures 26/27 V1.1 abriu a cópia de 3 de janeiro de 2027. Na ficha de Matías Viña, o contrato do Flamengo exibiu **Não pode jogar na taça** e **Não pode jogar contra o Flamengo**. Após avançar e regravar em 5 de janeiro, a folha semanal gravada do Cruzeiro passou de £237.264 para £237.393 e a do Flamengo de £250.565 para £250.436. O contrato principal preservou o salário bruto de £4.000 e o temporário manteve a contribuição de £129 e os dois indicadores em zero.
+
+A simulação em férias avançou até 13 de junho. O confronto com o Flamengo foi remarcado de 24 de fevereiro para 2 de junho e terminou em 2 a 2. Pela Copa do Brasil, o Cruzeiro venceu o Fortaleza por 2 a 1 em 21 de abril e perdeu por 1 a 0 em 12 de maio. As súmulas das três partidas e dos jogos do Campeonato Mineiro não contêm Viña. O registro de temporada totalizou 12 partidas na Série A, com duas titularidades, e cinco entradas como suplente na Libertadores. As súmulas da Libertadores identificam o jogador nesses cinco jogos. A restrição de taça coexistiu com as participações continentais nesta versão e nesta amostra.
+
+A releitura da regravação de 13 de junho confirmou a contribuição de £129 nos dois campos, os dois indicadores restritos, o Flamengo como clube de origem, o Cruzeiro como destino e o término em 30 de dezembro de 2027. A origem e a cópia de entrada preservaram seus hashes. O SHA-256 da regravação é `e63499a181b33907b1918d9e9a695c453fb8db67f139edcd1d2f83c250119dcf`. [Formato do contrato temporário](save-format.md#edição-das-condições-de-um-empréstimo-em-curso)
 
 ### Empréstimos na Libertadores
 

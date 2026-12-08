@@ -1,7 +1,7 @@
 import { fieldHelp } from "./field-help";
 import { copy, exactPounds, moneyAmounts, setCopyValidity } from "./profile-copy";
 import { locale } from "./i18n";
-import { displayCurrency, formatMoneyInput, hasCurrencyConversion, parseMoneyInput, poundsAmount, roundToPounds, type CurrencyUnit, type MoneyAmount } from "./currency";
+import { displayCurrency, formatMoneyInput, hasCurrencyConversion, isMoneyInputText, parseMoneyInput, poundsAmount, roundToPounds, type CurrencyUnit, type MoneyAmount } from "./currency";
 
 let nextNote = 0;
 type Draft = { amount: MoneyAmount | null; entered?: { text: string; unit: CurrencyUnit; locale: string } };
@@ -74,13 +74,30 @@ export function mountMoneyInputs(root: ParentNode): void {
     input.inputMode = "decimal";
     input.spellcheck = false;
     input.after(preview);
+    const canEnter = (text: string) => isMoneyInputText(text, locale, !input.min || Number(input.min) < 0);
+    input.addEventListener("beforeinput", (event) => {
+      if (!event.data || !event.inputType.startsWith("insert")) return;
+      const next = input.value.slice(0, input.selectionStart ?? 0) + event.data + input.value.slice(input.selectionEnd ?? input.value.length);
+      if (!canEnter(next)) event.preventDefault();
+    });
     input.addEventListener("input", () => {
       const text = input.value;
+      if (!canEnter(text)) {
+        renderInput(input, editor);
+        return;
+      }
       editor.draft = {
         amount: parseMoneyInput(text, locale, displayCurrency),
         entered: { text, unit: displayCurrency, locale },
       };
       updatePreview(input, editor);
+    });
+    input.addEventListener("blur", () => {
+      const { amount, entered } = editor.draft;
+      if (!entered || !amount || !input.validity.valid) return;
+      const text = formatMoneyInput(amount, locale, displayCurrency);
+      editor.draft.entered = { text, unit: displayCurrency, locale };
+      input.value = text;
     });
     renderInput(input, editor);
   }
@@ -94,11 +111,17 @@ export function refreshMoneyInputs(): void {
 }
 
 export function resetMoneyInput(input: HTMLInputElement): void {
-  input.value = "";
+  setMoneyInputPounds(input, "");
+}
+
+export function setMoneyInputPounds(input: HTMLInputElement, value: string): void {
   const editor = editors.get(input);
-  if (!editor) return;
-  editor.draft = savedDraft("");
-  updatePreview(input, editor);
+  if (!editor) {
+    input.value = value;
+    return;
+  }
+  editor.draft = savedDraft(value);
+  renderInput(input, editor);
 }
 
 export function moneyFormData(form: HTMLFormElement): FormData {

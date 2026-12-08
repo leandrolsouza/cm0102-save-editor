@@ -103,7 +103,7 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
       <section class="panel overview-quick" aria-labelledby="overview-quick-heading">
         <h2 id="overview-quick-heading">${t("quickSquad")}</h2>
         ${club ? `
-          <form id="overview-quick-form">
+          <form id="overview-quick-form" autocomplete="off">
             <fieldset class="overview-quick-fields">
               <legend class="sr-only">${t("quickSquad")}</legend>
               <div class="overview-operations">
@@ -130,7 +130,7 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
           ${selectable ? `<dialog id="quick-player-dialog" class="quick-player-dialog" aria-labelledby="quick-player-heading">
             <h2 id="quick-player-heading">${t("quickChoosePlayers")}</h2>
             <label for="quick-player-search">${t("quickFindPlayer")}</label>
-            <input id="quick-player-search" type="search" autofocus>
+            <input id="quick-player-search" type="search" autocomplete="off" autofocus>
             <div class="overview-actions">
               <button class="button" type="button" id="quick-select-all">${t("quickSelectAll")}</button>
               <button class="button" type="button" id="quick-select-none">${t("quickSelectNone")}</button>

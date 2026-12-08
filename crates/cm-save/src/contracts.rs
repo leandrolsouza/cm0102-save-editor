@@ -16,6 +16,9 @@ pub(crate) const CONTRACT_SIZE: usize = 80;
 pub(crate) const TERMS_OFFSET: u64 = 12;
 pub(crate) const TERMS_SIZE: usize = 42;
 pub(crate) const LOAN_END_OFFSET: u64 = 45;
+pub(crate) const LOAN_WAGE_SHARE_OFFSET: u64 = 54;
+pub(crate) const LOAN_CUP_OFFSET: u64 = 28;
+pub(crate) const LOAN_PARENT_OFFSET: u64 = 29;
 pub(crate) const CONTRACT_FLAGS_OFFSET: u64 = 53;
 pub(crate) const SHIRT_OFFSET: u64 = 58;
 pub(crate) const TRANSFER_OFFSET: u64 = 78;
@@ -461,6 +464,15 @@ pub struct LoanContract {
     pub wage_share: Option<i32>,
     pub allow_cup_matches: bool,
     pub allow_parent_matches: bool,
+    pub wage_share_editable: bool,
+    pub pending_options: LoanOptions,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoanOptions {
+    pub wage_share: Option<i32>,
+    pub allow_cup_matches: Option<bool>,
+    pub allow_parent_matches: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -485,8 +497,9 @@ pub(crate) struct LoanPeriod {
     pub end: Date,
     pub original_end: [u8; 8],
     pub wage_share: i32,
-    pub allow_cup_matches: bool,
-    pub allow_parent_matches: bool,
+    pub additional_wage_share: i32,
+    pub cup_matches: u8,
+    pub parent_matches: u8,
 }
 
 #[derive(Debug, Default)]
@@ -853,8 +866,9 @@ pub(crate) fn read_contracts(input: &mut BufReader<File>, block: Block) -> Resul
                     end,
                     original_end: end_bytes,
                     wage_share: i32_at(row, 12),
-                    allow_cup_matches: row[28] != 0,
-                    allow_parent_matches: row[29] != 0,
+                    additional_wage_share: i32_at(row, LOAN_WAGE_SHARE_OFFSET as usize),
+                    cup_matches: row[LOAN_CUP_OFFSET as usize],
+                    parent_matches: row[LOAN_PARENT_OFFSET as usize],
                 }),
                 _ => None,
             };

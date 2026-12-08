@@ -615,6 +615,14 @@ const INSTALLMENT_PAGE_SIZE: usize = 20;
 const INSTALLMENT_PREFIX: &str = "installment_";
 const INSTALLMENT_EDIT_PREFIX: &str = "installment_edit_";
 const FINANCE_OWNER: usize = 8;
+
+pub(super) struct InterestFinances {
+    pub(super) reputation: i16,
+    pub(super) balance: i64,
+    pub(super) wage_reference: i32,
+    pub(super) wage_limit: i32,
+}
+
 const BALANCE_LIMIT: i32 = 1_000_000_000;
 const BALANCE: Field = Field::new("balance", "Saldo (£)", FINANCE, 0, Kind::Balance);
 const REPUTATION: Field = Field::new("reputation", "Reputação", IDENTITY, 128, Kind::Reputation);
@@ -640,22 +648,32 @@ fn financial_status(balance: i64, reputation: i64, receivership: u8) -> Option<&
     {
         return None;
     }
+    Some(match financial_wealth_band(balance, reputation) {
+        2 => "Rico",
+        1 => "Estável",
+        -2 if receivership == 1 => "Falido",
+        -2 | -1 => "Inseguro",
+        _ => "Regular",
+    })
+}
+
+pub(crate) fn financial_wealth_band(balance: i64, reputation: i64) -> i8 {
     let poor = if reputation < 5_000 {
         -250 * reputation
     } else {
         (3_750 - reputation) * 1_000
     };
-    Some(if balance > 5_000_000 + 2_500 * reputation {
-        "Rico"
+    if balance > 5_000_000 + 2_500 * reputation {
+        2
     } else if balance > 3_500_000 + 1_000 * reputation {
-        "Estável"
-    } else if balance < -2_500_000 - 1_500 * reputation && receivership == 1 {
-        "Falido"
+        1
+    } else if balance < -2_500_000 - 1_500 * reputation {
+        -2
     } else if balance < poor {
-        "Inseguro"
+        -1
     } else {
-        "Regular"
-    })
+        0
+    }
 }
 
 fn monthly_interest_rate(balance: i64, reputation: i64) -> Option<(&'static str, i64)> {
@@ -3224,6 +3242,37 @@ impl Session {
             .then(|| i16::from_le_bytes([attributes[10], attributes[11]])))
     }
 
+    fn club_budget_weeks(&mut self, id: i32, row: &ClubRecord, nation: i32) -> Result<Option<i32>> {
+        if !row.finance_status_known || row.board.is_none() {
+            return Ok(None);
+        }
+        let chairman = self.club_profiles.chairman_swaps.get(&id).map_or_else(
+            || i32_at(&row.club, CHAIRMAN_SLOT),
+            |swap| swap.slots[1].staff,
+        );
+        self.transfer_budget_weeks(chairman, nation)
+    }
+
+    fn installment_reserve_delta(&self, id: i32, rows: &[PendingInstallment]) -> i64 {
+        rows.iter()
+            .filter_map(|entry| {
+                let edit = self.club_profiles.installments.get(&entry.offset)?;
+                let sign = if entry.seller == id { 1 } else { -1 };
+                Some(i64::from(edit.reserve_delta) * sign)
+            })
+            .sum()
+    }
+
+    pub(super) fn recruitment_budget(&mut self, id: i32) -> Result<Option<i64>> {
+        let nation = self.profile_club(id)?.nation;
+        let row = self.club_profile_row(id)?;
+        let weeks = self.club_budget_weeks(id, &row, nation)?;
+        let installments = self.transfer_installments(id).unwrap_or_default();
+        let delta = self.installment_reserve_delta(id, installments);
+        let [saved, prepared] = self.transfer_budget_estimates(id, &row, weeks, delta)?;
+        Ok(prepared.or(saved).map(|amount| amount.max(0)))
+    }
+
     fn transfer_budget_estimates(
         &mut self,
         id: i32,
@@ -3465,6 +3514,10 @@ impl Session {
             let player = self.player(self.person(staff)?.record_player?).ok()?;
             let primary = player.contracts.primary?;
             let loan = player.contracts.loan;
+            let pending_share = self
+                .loan_edits
+                .get(&player.id)
+                .and_then(|edit| edit.options.wage_share);
             if primary.club == id {
                 let raw = primary.terms?.raw;
                 let draft = self.contract_edits.get(&player.id).unwrap_or(&raw);
@@ -3478,11 +3531,11 @@ impl Session {
                 }
                 payroll.add(
                     i32_at(&raw, 0).checked_sub(share)?,
-                    i32_at(draft, 0).checked_sub(share)?,
+                    i32_at(draft, 0).checked_sub(pending_share.unwrap_or(share))?,
                 )?;
             } else {
                 let loan = loan.filter(|loan| loan.club == id)?.loan_period?;
-                payroll.add(loan.wage_share, loan.wage_share)?;
+                payroll.add(loan.wage_share, pending_share.unwrap_or(loan.wage_share))?;
             }
         }
         Some(payroll)
@@ -4687,6 +4740,24 @@ impl Session {
             .ok_or_else(|| invalid("Clube não localizado no save."))
     }
 
+    pub(super) fn saved_interest_finances(&mut self, id: i32) -> Result<Option<InterestFinances>> {
+        let record = self.club_profile_row(id)?;
+        let Some((_, finance)) = record.finance else {
+            return Ok(None);
+        };
+        if i32_at(&finance, FINANCE_OWNER) != id {
+            return Ok(None);
+        }
+        let reputation = i16::from_le_bytes(record.club[128..130].try_into().unwrap());
+        let balance = i64::from_le_bytes(finance[..8].try_into().unwrap());
+        Ok(Some(InterestFinances {
+            reputation,
+            balance,
+            wage_reference: i32_at(&finance, 16),
+            wage_limit: i32_at(&finance, 20),
+        }))
+    }
+
     fn club_profile_row(&mut self, id: i32) -> Result<ClubRecord> {
         let club = self.profile_club(id)?;
         let offset = club.offset;
@@ -5462,27 +5533,12 @@ impl Session {
             }
         }
         let row = self.club_profile_row(id)?;
-        let budget_weeks = if row.finance_status_known && row.board.is_some() {
-            let chairman = self.club_profiles.chairman_swaps.get(&id).map_or_else(
-                || i32_at(&row.club, CHAIRMAN_SLOT),
-                |swap| swap.slots[1].staff,
-            );
-            self.transfer_budget_weeks(chairman, nation)?
-        } else {
-            None
-        };
+        let budget_weeks = self.club_budget_weeks(id, &row, nation)?;
         let rows = self
             .transfer_installments(id)
             .filter(|_| row.finance_status_known)
             .unwrap_or_default();
-        let installment_reserve_delta = rows
-            .iter()
-            .filter_map(|entry| {
-                let edit = self.club_profiles.installments.get(&entry.offset)?;
-                let sign = if entry.seller == id { 1 } else { -1 };
-                Some(i64::from(edit.reserve_delta) * sign)
-            })
-            .sum::<i64>();
+        let installment_reserve_delta = self.installment_reserve_delta(id, rows);
         let installment_total = rows.len();
         let installment_start = installment
             .and_then(|offset| rows.iter().position(|entry| entry.offset == offset))

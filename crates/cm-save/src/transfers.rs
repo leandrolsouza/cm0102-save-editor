@@ -371,6 +371,84 @@ struct TransferOffer {
     size: usize,
     contract_reference: u32,
     simple: bool,
+    related_slots: Vec<u32>,
+    substatus: u8,
+}
+
+#[derive(Default)]
+struct InterestAgreements {
+    direct: HashSet<i32>,
+    exchange: HashMap<i32, Vec<(i32, bool)>>,
+    people: HashMap<i32, u8>,
+}
+
+impl InterestAgreements {
+    fn from_offers(offers: &HashMap<u32, TransferOffer>, people: HashMap<i32, u8>) -> Self {
+        let mut agreements = Self {
+            people,
+            ..Self::default()
+        };
+        let mut ordered: Vec<_> = offers.iter().collect();
+        ordered.sort_unstable_by_key(|(slot, _)| **slot);
+        let mut examined = HashSet::new();
+        for (_, offer) in ordered {
+            if agreements.people.contains_key(&offer.owner) && examined.insert(offer.owner) {
+                let has_direct = if offer.related_slots.is_empty() {
+                    offer.status == 19
+                } else {
+                    offer.related_slots.iter().any(|slot| {
+                        offers.get(slot).is_some_and(|linked| {
+                            linked.owner == offer.owner && linked.status == 19
+                        })
+                    })
+                };
+                if has_direct {
+                    agreements.direct.insert(offer.owner);
+                }
+            }
+
+            // The exchange lookup counts only open offers for the player's
+            // current contract club. Closed offers do not consume its limit.
+            let open = match offer.status {
+                2 | 3 | 4 | 16 | 20 => false,
+                15 => offer.substatus < 3,
+                _ => true,
+            };
+            if open {
+                for (index, &staff) in offer.exchange_owners.iter().enumerate() {
+                    if agreements
+                        .people
+                        .get(&staff)
+                        .is_some_and(|&count| count != 0)
+                    {
+                        let exchanges = agreements.exchange.entry(staff).or_default();
+                        // The original search counts this offer once even if
+                        // the same person occurs more than once in the exchange.
+                        if !offer.exchange_owners[..index].contains(&staff) {
+                            exchanges.push((offer.destination, offer.status == 19));
+                        }
+                    }
+                }
+            }
+        }
+        agreements
+    }
+
+    fn contains(&self, staff: i32, club: Option<i32>) -> bool {
+        if self.direct.contains(&staff) {
+            return true;
+        }
+        let Some((club, count)) = club.zip(self.people.get(&staff).copied()) else {
+            return false;
+        };
+        self.exchange.get(&staff).is_some_and(|offers| {
+            offers
+                .iter()
+                .filter(|&&(destination, _)| destination == club)
+                .take(usize::from(count))
+                .any(|&(_, agreed)| agreed)
+        })
+    }
 }
 
 #[derive(Default)]
@@ -380,10 +458,15 @@ struct StaffTransferFlags {
     single_agreement: HashSet<i32>,
     single_exchange: HashSet<i32>,
     completed_clauses: HashMap<i32, (u8, u8)>,
+    interest_flags: HashMap<i32, u8>,
 }
 
 impl StaffTransferFlags {
-    fn read_row(&mut self, id: i32, [flags, offers, _, _, _, _, _, baseline]: [u8; 8]) {
+    fn read_row(&mut self, id: i32, row: [u8; 8]) {
+        let [flags, offers, _, _, _, _, _, baseline] = row;
+        if flags & 0x10 != 0 {
+            self.interest_flags.insert(id, row[2]);
+        }
         if flags & 0x0e != 0 {
             self.completed_clauses.insert(id, (flags & 0x0e, baseline));
         }
@@ -496,6 +579,8 @@ pub(crate) struct ReleaseQueue {
     loan_counts: Vec<u8>,
     installments: Option<HashMap<i32, Vec<PendingInstallment>>>,
     completed_clauses: Option<Vec<CompletedTransferClause>>,
+    interest_agreements: InterestAgreements,
+    scouting_club_table: Block,
 }
 
 #[derive(Clone, Copy)]
@@ -505,6 +590,26 @@ pub(crate) struct TransferLayout {
 }
 
 impl ReleaseQueue {
+    pub(crate) fn scouted_club_reputation(
+        &self,
+        input: &mut (impl Read + Seek),
+        club: i32,
+    ) -> Result<Option<i16>> {
+        const WIDTH: u64 = 9;
+        let Ok(club) = u64::try_from(club) else {
+            return Ok(None);
+        };
+        if club >= self.scouting_club_table.size / WIDTH {
+            return Ok(None);
+        }
+        input.seek(SeekFrom::Start(
+            self.scouting_club_table.offset + club * WIDTH + 5,
+        ))?;
+        let mut field = [0; 2];
+        input.read_exact(&mut field)?;
+        Ok(Some(i16::from_le_bytes(field)))
+    }
+
     pub fn completed_clauses(&self) -> Option<&[CompletedTransferClause]> {
         self.completed_clauses.as_deref()
     }
@@ -528,6 +633,10 @@ impl ReleaseQueue {
 
     pub fn future_deal(&self, id: i32) -> Option<&FutureDeal> {
         self.future.get(&id)
+    }
+
+    pub(crate) fn has_interest_agreement(&self, staff: i32, club: Option<i32>) -> bool {
+        self.interest_agreements.contains(staff, club)
     }
 
     pub fn editable_future(&self, id: i32) -> Option<&FutureDeal> {
@@ -603,8 +712,10 @@ impl ReleaseQueue {
                         return None;
                     }
                     let mut only_self = links <= 1;
+                    let mut related_slots = Vec::new();
                     for _ in 0..links {
                         let link = cursor.word32()?;
+                        related_slots.push(link);
                         if !primary || link != slot {
                             only_self = false;
                             referenced_slots.insert(link);
@@ -649,6 +760,8 @@ impl ReleaseQueue {
                                     size: usize::try_from(cursor.position - position).ok()?,
                                     contract_reference: u32_at(&row, 36),
                                     simple: only_self && accepted_exchange && parent == -1,
+                                    related_slots,
+                                    substatus: row[46],
                                 },
                             )
                             .is_some()
@@ -678,6 +791,10 @@ impl ReleaseQueue {
             if layout.clubs > cursor.remaining() / 9 {
                 return None;
             }
+            let scouting_club_table = Block {
+                offset: cursor.position,
+                size: layout.clubs * 9,
+            };
             let mut club_histories = 0;
             for _ in 0..layout.clubs {
                 // A nonzero serialized pointer marks a club with 40 records.
@@ -793,6 +910,11 @@ impl ReleaseQueue {
                 loan_counts,
                 installments,
                 completed_clauses,
+                scouting_club_table,
+                interest_agreements: InterestAgreements::from_offers(
+                    &offers,
+                    staff_flags.interest_flags,
+                ),
             })
         })();
         if let Some(error) = cursor.error {
@@ -1435,6 +1557,51 @@ impl<'a, R: Read + Seek> TransferCursor<'a, R> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn resolves_interest_agreements_using_the_first_offer_and_the_exchange_counter() {
+        let offer = |owner, destination, status, related_slots, exchange_owners| TransferOffer {
+            owner,
+            destination,
+            fee: 0,
+            free: false,
+            conditions: TransferConditions::default(),
+            exchange_owners,
+            status,
+            position: 0,
+            size: 0,
+            contract_reference: 0,
+            simple: false,
+            related_slots,
+            substatus: 0,
+        };
+        let offers = HashMap::from([
+            (0, offer(10, 1, 4, vec![0, 5, 6], vec![])),
+            (1, offer(12, 2, 4, vec![1], vec![20])),
+            (2, offer(13, 2, 1, vec![], vec![21, 21])),
+            (3, offer(14, 2, 19, vec![], vec![20, 21, 22])),
+            (4, offer(14, 2, 19, vec![], vec![23])),
+            (5, offer(10, 1, 19, vec![0, 5], vec![])),
+            (6, offer(11, 1, 19, vec![], vec![])),
+            (7, offer(15, 1, 4, vec![6], vec![])),
+        ]);
+        let agreements = InterestAgreements::from_offers(
+            &offers,
+            HashMap::from([(10, 0), (15, 0), (20, 1), (21, 1), (22, 0)]),
+        );
+        assert!(agreements.contains(10, None));
+        assert!(!agreements.contains(11, None));
+        assert!(!agreements.contains(15, None));
+        assert!(agreements.contains(20, Some(2)));
+        assert!(!agreements.contains(20, Some(3)));
+        assert!(!agreements.contains(20, None));
+        assert!(!agreements.contains(21, Some(2)));
+        assert!(!agreements.contains(22, Some(2)));
+        assert!(!agreements.contains(23, Some(2)));
+
+        let agreements = InterestAgreements::from_offers(&offers, HashMap::from([(21, 2)]));
+        assert!(agreements.contains(21, Some(2)));
+    }
 
     #[test]
     fn reconciles_installment_reserves_after_monthly_payments() {
