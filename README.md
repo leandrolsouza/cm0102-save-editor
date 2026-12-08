@@ -1,10 +1,10 @@
 # CM 01/02 Save Editor
 
-A Windows x64 save editor for Championship Manager 01/02. Edit player, club and staff profiles, apply quick edits to a squad, and export a separate copy of your career.
+A Windows x64 save editor for Championship Manager 01/02. Version 4.0.0 adds a dedicated staff directory, individual staff profiles and new Quick edits for players, staff and opposing clubs.
 
 **[Download the latest Windows x64 installer](https://github.com/leandrolsouza/cm0102-save-editor/releases/latest)** · [Release notes](CHANGELOG.md) · [Save compatibility](docs/compatibility.md)
 
-![Home showing the Cruzeiro club shortcuts and eight quick edits, with player and club search in the header](docs/screenshots/save-overview.png)
+![Home in version 4.0.0 showing Cruzeiro's club shortcuts, global search and Quick edits](docs/screenshots/save-overview.png)
 
 ## Getting started
 
@@ -16,15 +16,32 @@ Use **Settings** to change the display currency, game folder or language. The ed
 
 ## Screenshots
 
-### Quick squad edits
+### Staff directory and profiles
 
-Use **Quick edits** on Home to restore condition or morale, recover the squad, heal injuries, clear suspensions, add club funds, raise CA and PA, or maximise attribute groups. Ability and attribute edits have an optional player picker. **Stage changes** opens **Review changes**, where you can check each affected record and undo edits before exporting.
+Search **Staff** by name, filter by role, club or employment status, and sort by name, role or club. Open a profile to edit supported contract terms, reputation, coaching style and ratings. The **Transfers** tab offers the hires, moves, role changes, releases and appointments available for the selected person and save.
+
+![Staff directory with search, filters and sortable columns](docs/screenshots/staff-directory.jpg)
+
+![Aaron Briggs's staff profile showing coaching style, reputation, coaching and scouting ratings](docs/screenshots/staff-profile.jpg)
+
+### Quick edits
+
+- **Maximise attributes** offers attribute groups and positional presets. A preset shows the changes for each player and the position and side ratings behind each suggestion. For wide roles, choose the right side, left side or both before adjusting the selection.
+- **Improve staff** previews role-specific coaching, scouting or physiotherapy changes. The default target is 20.
+- **Renew player contracts** and **Renew staff contracts** suggest eligible contracts expiring within one in-game year. The default adds three years to the current expiry and keeps the weekly wage. Select who to include after comparing both dates.
+- **Wreck rival** previews physical condition, morale and cash changes. Choose up to 11 eligible injury targets, with the opposing club added to each target's disliked clubs. The suggestions use CA, then PA, and include a goalkeeper when eligible. Choose a replacement slot if a target's list is full.
+
+The squad recovery, injury and suspension removal, balance credit and CA/PA tools are also available from **Home**. In **Review changes**, a staged CA edit shows the visible ratings affected. Review supports undoing individual changes and supported batches before exporting.
+
+![Staff renewal preview comparing current and proposed expiry dates and showing unchanged weekly wages](docs/screenshots/staff-contract-renewal.jpg)
+
+![Wreck rival preview showing Atlético Mineiro's balance, condition, morale, and paired injuries and disliked-club changes](docs/screenshots/rival-preview.jpg)
 
 ### Club finances
 
 The club profile includes identity, stadium and facilities, finances and board, squad and staff, and competitions and history. The fields available depend on the save and game version.
 
-![Arsenal's finances and board section showing balance, wage bill and estimated transfer budget](docs/screenshots/club-finances.jpg)
+![Cruzeiro's Finances and board tab showing balance, wage bill and estimated transfer budget](docs/screenshots/club-finances.jpg)
 
 ## Documentation
 
@@ -61,3 +78,9 @@ cargo run --manifest-path crates/cm-save/Cargo.toml -- inspect game/Cruzeiro.sav
 cargo run --manifest-path crates/cm-save/Cargo.toml -- roster game/Cruzeiro.sav "Cruzeiro Esporte Clube"
 cargo run --manifest-path crates/cm-save/Cargo.toml -- export game/Cruzeiro.sav 11491 141 - game/Cruzeiro-editado.sav
 ```
+
+## Licence
+
+The original editor code and project documentation are available under the [MIT License](LICENSE). Copies or substantial portions must retain the copyright notice crediting Leandro Luiz De Souza and the MIT licence text.
+
+Championship Manager, its assets and databases, game saves and third-party dependencies remain subject to their respective rights and licences.

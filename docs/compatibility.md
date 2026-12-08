@@ -12,7 +12,13 @@ The original CM 3.9.68 and Restructures 26/27 V1.1 are the primary validation ta
 - Staff actions depend on recognised jobs, contracts and vacancies. A manager appointment selects a candidate for an existing vacancy. CM completes the appointment as the career advances.
 - Both the original CM 3.9.68 and Restructures 26/27 V1.1 re-saved exports with a staff release and a completed manager appointment. The Restructures test preserved the edited coaching rating and the dual-role player's club, wage and expiry. See the operation-level results for tested roles and conditions. [Staff validation (Portuguese)](release-validation.md#edição-de-comissão-na-v40)
 
-## Player editing in 2.0.0
+## Quick edits in 4.0.0
+
+- Player and staff renewals require confirmed fixed-term contracts. The preview uses the current career date and the effective contract expiry. The batch changes expiry and preserves the weekly wage.
+- Attribute presets and staff improvements show available edits before staging. Suggestions use saved position and side ratings, or recognised staff roles.
+- **Wreck rival** uses the opposing club's first team. A paired injury and disliked-club edit requires an eligible injury target and an individual preference record the editor can safely edit. The Restructures 26/27 V1.1 test re-saved the Atlético Mineiro career after one day and retained both effects for all 11 selected players. The game recalculates condition and can also change morale as the calendar advances. [Quick edits validation (Portuguese)](release-validation.md#visão-geral-e-edição-rápida-do-elenco)
+
+## Player editing
 
 | Area | Coverage |
 | --- | --- |
@@ -23,15 +29,15 @@ The original CM 3.9.68 and Restructures 26/27 V1.1 are the primary validation ta
 
 The Windows x64 installer was tested locally. The installed app exported an ability edit that the original CM 3.9.68 preserved after advancing the career, and a release for Restructures 26/27 V1.1 that matched the queue record from the in-game validation case. Clean Windows installation testing remains pending. [Package validation (Portuguese)](release-validation.md#v200) · [Field-by-field player matrix (Portuguese)](release-validation.md#matriz-de-compatibilidade)
 
-## Club editing in 3.0 preview
+## Club editing
 
-The `3.0.0-beta.12` Windows x64 preview covers club identity and links, stadiums and facilities, finances and board targets, squads and staff, competitions and history. Both the original CM 3.9.68 and Restructures 26/27 V1.1 loaded, advanced and re-saved exports combining club and player edits. Coverage varies by field. [Beta.12 package validation (Portuguese)](release-validation.md#v300-beta12) · [Field-by-field club matrix (Portuguese)](release-validation.md#matriz-de-compatibilidade-da-v30)
+The club profile covers identity and links, stadiums and facilities, finances and board targets, squads and staff, competitions and history. Both the original CM 3.9.68 and Restructures 26/27 V1.1 loaded, advanced and re-saved exports combining club and player edits. Coverage varies by field. [Field-by-field club matrix (Portuguese)](release-validation.md#matriz-de-compatibilidade-da-v30)
 
-The development build shows an estimate of the current transfer budget in the selected currency, with a separate preview for pending edits. The amount in a financial notice comes from the date of that notice. Both game versions re-saved edits to the board's transfer budget adjustment and immediate credits recorded under Investments. [Finance validation (Portuguese)](release-validation.md#finanças-e-diretoria)
+The finance tab shows an estimate of the current transfer budget in the selected currency, with a separate preview for pending edits. The amount in a financial notice comes from the date of that notice. Both game versions re-saved edits to the board's transfer budget adjustment and immediate credits recorded under Investments. [Finance validation (Portuguese)](release-validation.md#finanças-e-diretoria)
 
 Sponsorship notices can be read from the manager's inbox when present. The notice format was checked against both game executables and tested with synthetic data. The surveyed saves contained board changes and stock market notices. Debt due dates and sponsorship contract terms remain unmapped. [Financial notice evidence (Portuguese)](release-validation.md#notícias-de-patrocínio-e-outros-eventos-financeiros)
 
-The development build moves staff between clubs with a confirmed vacancy and hires unattached staff into the supported roles. The original 3.9.68 and Restructures both retained tested moves and hires after matches and a re-save. The player profile can display an academy arrival date when a matching news item is available. [Staff and player validation (Portuguese)](release-validation.md#contratações-da-comissão-observadas-no-restructures)
+The editor moves staff between clubs with a confirmed vacancy and hires unattached staff into supported roles. The original 3.9.68 and Restructures both retained tested moves and hires after matches and a re-save. The player profile can display an academy arrival date when a matching news item is available. [Staff and player validation (Portuguese)](release-validation.md#contratações-da-comissão-observadas-no-restructures)
 
 | Preseason swap | Validation status |
 | --- | --- |
@@ -41,11 +47,11 @@ The development build moves staff between clubs with a confirmed vacancy and hir
 | Restructures 26/27 V1.1, top two Argentine divisions | The game re-saved Boca Juniors–Acassuso after matches in both divisions and after the rollover. The 2028 groups, archived scores and previous finishes were checked. [Argentine evidence (Portuguese)](release-validation.md#virada-da-temporada-argentina) |
 | Restructures 26/27 V1.1, Liga Portugal 2–Liga 3 | The game re-saved Vizela–Belenenses after the opening rounds and season rollover. The new entrants, fixtures and previous finishes were checked. [Portuguese evidence (Portuguese)](release-validation.md#virada-da-temporada-portuguesa) |
 
-The development build updates a swapped home fixture when its venue matches a registered ground of the outgoing club. Restructures played and re-saved the corrected Argentine fixtures at La Bombonera and La Quema. A separate export also moved Boca's main stadium to Arena do Grêmio. Restructures showed Boca's first home league match at Arena do Grêmio, and the February 17 re-save confirmed the venue and 4–1 result. [Argentine venue evidence (Portuguese)](release-validation.md#cópia-experimental-da-troca-argentina)
+A division swap updates a home fixture when its venue matches a registered ground of the outgoing club. Restructures played and re-saved the corrected Argentine fixtures at La Bombonera and La Quema. A separate export also moved Boca's main stadium to Arena do Grêmio. Restructures showed Boca's first home league match at Arena do Grêmio, and the February 17 re-save confirmed the venue and 4–1 result. [Argentine venue evidence (Portuguese)](release-validation.md#cópia-experimental-da-troca-argentina)
 
 Stadium edits update the saved candidate table and preserve existing venue reservations. The game selects venues when it schedules new fixtures. In Restructures, two runs from the same save selected different grounds for the same Supercopa Rei match. [Neutral venue validation (Portuguese)](release-validation.md#sede-da-supercopa-rei-no-restructures)
 
-The stable 3.0 release and validation of its Windows installer and updater are pending. [Roadmap](../ROADMAP.md#previews-and-goals-for-the-stable-30-release) · [Release acceptance checklist (Portuguese)](release-validation.md#aceite-do-lançamento-da-v30)
+The 4.0.0 Windows x64 installer and its updater manifest are published. The updater in 3.2.0 detected and downloaded 4.0.0 during validation. [Public release validation (Portuguese)](release-validation.md#release-pública-400)
 
 ## Initial release
 

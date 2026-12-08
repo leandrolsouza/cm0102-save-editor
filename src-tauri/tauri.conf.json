@@ -26,6 +26,8 @@
   },
   "bundle": {
     "active": true,
+    "licenseFile": "../LICENSE",
+    "resources": { "../LICENSE": "LICENSE" },
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"]
   }
