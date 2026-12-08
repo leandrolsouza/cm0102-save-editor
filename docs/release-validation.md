@@ -1,5 +1,11 @@
 # Validação de versões
 
+## Release pública 3.2.0
+
+Em 08/12/2026, o GitHub Actions publicou o instalador Windows x64 assinado de `ea0a16289b602b310806397259030919b157135b`. Os três anexos públicos coincidiram com o artefato do workflow. O instalador teve SHA-256 `5d28a30169a3f9e08761a961613d1024ee8a149ddee75ecf9ff0fd50a4157c13`. A chave pública incorporada na 3.1.0 verificou a assinatura do instalador e a versão autenticada 3.2.0. O manifesto público da versão mais recente apontou para o mesmo instalador e assinatura. [Release](https://github.com/leandrolsouza/cm0102-save-editor/releases/tag/v3.2.0) · [Execução de publicação](https://github.com/leandrolsouza/cm0102-save-editor/actions/runs/48077915913)
+
+O executável extraído do pacote público abriu o save do Cruzeiro e mostrou dez jogadores em **Bons e baratos**. Ao marcar **Apenas interessados**, Bahram Goudarzi entrou no lugar de Hugo Burcio e a lista manteve dez nomes. Em um perfil isolado, a 3.1.0 detectou a versão pública 3.2.0, baixou o pacote e ofereceu **Reiniciar e instalar**. O reinício pelo atualizador ficou pendente.
+
 ## Filtro Apenas interessados em Contratações
 
 Em 08/12/2026, a compilação de validação do Tauri no Windows abriu os saves do Cruzeiro (Restructures 26/27 V1.1, 20/11/2027) e do Arsenal (3.9.68, 14/07/2001) pela lista de recentes. No Cruzeiro, ligar o filtro trocou Hugo Burcio por Nikola Maras e preencheu as dez vagas de **Bons e baratos**. As categorias **Sem clube** e **Jovens promessas** também apresentaram dez resultados. Desligar o filtro trouxe Andrew O’Neill de volta à lista de jovens. Na carreira oficial, **Bons e baratos** passou de seis para três resultados ao marcar a opção.
