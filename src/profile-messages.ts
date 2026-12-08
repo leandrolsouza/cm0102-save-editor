@@ -25,6 +25,7 @@ const messages = {
   aboutCredits: ["Editor desenvolvido por Leandro Souza. Championship Manager 01/02 foi desenvolvido pela Sports Interactive e publicado pela Eidos Interactive.","The editor was developed by Leandro Souza. Championship Manager 01/02 was developed by Sports Interactive and published by Eidos Interactive."],
   repository: ["Repositório","Repository"],
   supportAndBugReports: ["Suporte e bugs","Support and bug reports"],
+  authorLinkedin: ["LinkedIn do autor","Author’s LinkedIn"],
   updates: ["Atualizações","Updates"],
   downloadProgress: ["Progresso do download","Download progress"],
   positionGoalkeeper: ["Guarda-Redes","Goalkeeper"],

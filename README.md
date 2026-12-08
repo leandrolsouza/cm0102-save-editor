@@ -4,6 +4,8 @@ A Windows x64 save editor for Championship Manager 01/02. Version 4.0.0 adds a d
 
 **[Download the latest Windows x64 installer](https://github.com/leandrolsouza/cm0102-save-editor/releases/latest)** · [Release notes](CHANGELOG.md) · [Save compatibility](docs/compatibility.md)
 
+Developed by Leandro Souza. [LinkedIn](https://www.linkedin.com/in/leandrolsouza/)
+
 ![Home in version 4.0.0 showing Cruzeiro's club shortcuts, global search and Quick edits](docs/screenshots/save-overview.png)
 
 ## Getting started

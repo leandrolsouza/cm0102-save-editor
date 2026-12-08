@@ -255,6 +255,7 @@ pub(crate) async fn install_app_update(
 pub(crate) enum ProjectLink {
     Repository,
     Support,
+    Linkedin,
 }
 
 #[tauri::command]
@@ -267,9 +268,10 @@ pub(crate) fn open_project_link(link: ProjectLink) -> Result<(), String> {
         let url = match link {
             ProjectLink::Repository => "https://github.com/leandrolsouza/cm0102-save-editor",
             ProjectLink::Support => "https://github.com/leandrolsouza/cm0102-save-editor/issues",
+            ProjectLink::Linkedin => "https://www.linkedin.com/in/leandrolsouza/",
         };
         let target: Vec<u16> = url.encode_utf16().chain([0]).collect();
-        // A chamada recebe apenas URLs fixas do projeto e uma cadeia terminada em NUL.
+        // A chamada recebe apenas URLs fixas e uma cadeia terminada em NUL.
         let result = unsafe {
             ShellExecuteW(
                 std::ptr::null_mut(),

@@ -1,5 +1,11 @@
 # Release Notes
 
+## 4.0.1
+
+- Add Leandro Souza's LinkedIn profile to the README and the app's About dialog.
+- Refresh the v4.0 screenshots and compatibility documentation.
+- Include the project's MIT licence and author credit in the Windows installer.
+
 ## 4.0.0
 
 - Add a Staff directory with name search and filters for role, club and employment status. Sort by name, role or club, and open staff profiles from the directory or the club's staff table.
