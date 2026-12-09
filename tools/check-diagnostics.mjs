@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
-import ts from "typescript";
+import { diagnosticMessages, diagnosticTemplates } from "../src/diagnostic-messages.ts";
 
 const project = new URL("../", import.meta.url);
-const source = await readFile(new URL("src/diagnostic-messages.ts", project), "utf8");
-const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
-const { diagnosticMessages, diagnosticTemplates } = await import(
-  "data:text/javascript;base64," + Buffer.from(compiled.outputText).toString("base64")
-);
 const templates = new Map(diagnosticTemplates);
 
 function placeholders(message) {
