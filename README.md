@@ -1,6 +1,6 @@
 # CM 01/02 Save Editor
 
-A Windows x64 save editor for Championship Manager 01/02. Version 4.0.0 adds a dedicated staff directory, individual staff profiles and new Quick edits for players, staff and opposing clubs.
+A Windows x64 save editor for Championship Manager 01/02. Version 4.1 adds senior national team appointments, advanced player search with CM Scout ratings, player transformations and a redesigned Home.
 
 **[Download the latest Windows x64 installer](https://github.com/leandrolsouza/cm0102-save-editor/releases/latest)** · [Release notes](CHANGELOG.md) · [Save compatibility](docs/compatibility.md)
 
@@ -15,6 +15,8 @@ Developed by Leandro Souza. [LinkedIn](https://www.linkedin.com/in/leandrolsouza
 3. Stage edits and open **Review changes** to check the saved and proposed values or undo an edit. Select **Export copy** to write a new save. The original stays read-only.
 
 Use **Settings** to change the display currency, game folder or language. The editor supports British English and Brazilian Portuguese and keeps your draft when you switch languages. Use **About** to check the installed version and download signed updates.
+
+Use **Take charge of a national team** on **Home** to stage an offer while keeping your club job. For eligible replacements on supported Restructures saves, the departure and offer fit in one export. Advance in CM and accept the offer in the news. [National team validation](docs/release-validation.md#substituição-do-treinador-da-seleção)
 
 ## Screenshots
 
