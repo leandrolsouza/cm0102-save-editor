@@ -1,5 +1,91 @@
 # Validação de versões
 
+## Substituição do treinador da seleção
+
+No CM 3.9.68, o Brasil começou com Paulo Zagallo (15079) e o Arsenal com o treinador humano 15950. No Tauri, **Assumir seleção** mostrou Zagallo como titular, levou a dispensa à revisão e exportou `nationalsuccession-tauri-departure.sav`. A saída é idêntica, byte a byte, à cópia aberta para o primeiro ensaio no CM. O jogo publicou a dispensa, encerrou o vínculo internacional de Zagallo e gravou uma única vaga para o Brasil. O teste do núcleo também desfez a dispensa antes de prepará-la novamente.
+
+O núcleo preparou a proposta na vaga gerada pelo jogo. Com a data original, o CM emitiu a oferta em 25/07/2001. No ensaio de aceite, a data da vaga em uma cópia local foi adiantada para testar a resposta sem passar por um período de férias. O próprio CM emitiu a oferta e aplicou o aceite em 19/07/2001. A comparação incluiu os seguintes arquivos em `game/.editor-validation/vanilla/`.
+
+| Save | Linhas do Brasil em `man_conf.dat` | Titular do Brasil | Treinador do Arsenal |
+| --- | ---: | --- | --- |
+| `nationalqa-editor-input.sav` | 0 | Zagallo | 15950 |
+| `nationalsuccession-vacant.sav` | 1 | Vago | 15950 |
+| `nationalsuccession-early-offer-before.sav` | 1 | Vago | 15950 |
+| `nationalsuccession-early-offer-after.sav` | 1 | 15950 | 15950 |
+| `nationalsuccession-early-offer-after-advance.sav` (16/09/2001) | 0 | 15950 | 15950 |
+
+O save de setembro confirmou os vínculos recíprocos do treinador humano com Brasil e Arsenal. Zagallo continuou sem vínculo com a seleção. A inspeção isolada do histórico ficou pendente.
+
+### Lisca no Vila Nova e Leandro Souza no Cruzeiro
+
+No Restructures 26/27 V1.1, a carreira do Cruzeiro de 12/02/2028 tinha Lisca (22118) no Brasil (8109) e na comissão do Vila Nova (7699). As duas referências de contrato de Lisca em `general.dat` eram −1. O núcleo permite a dispensa internacional de um titular com clube quando o clube é reconhecido e ambas as referências de contrato estão confirmadamente vazias. A sequência nativa pode chamar a remoção de contrato, por isso os titulares vinculados a um contrato permanecem fora das opções.
+
+A cópia da dispensa foi aberta no CM e regravada em 23/02. Havia uma linha para o Brasil em `man_conf.dat`, com o byte 1 em 1, e Lisca mantinha o cargo doméstico de código 8 e a vaga no byte 431 de `club.dat` do Vila Nova. O núcleo reconheceu essa linha e preparou Leandro (58830) como candidato no próprio dia do processamento, usando a vaga existente. Após Botafogo–Cruzeiro, o jogo emitiu a oferta e Leandro aceitou. A regravação `game/liscaqa-appointed.sav` confirmou uma única linha do Brasil na fila, Leandro no Brasil e no Cruzeiro (1902), e Lisca no Vila Nova com a mesma vaga, função e ausência de referências de contrato. O SHA-256 do `Cruzeiro.sav` original permaneceu `f0930b497771322af58372dae6764ad7eda03ccf7b9d84c4959b92cea53fe317`.
+
+A carreira avançou até 04/03/2028 e foi regravada como `game/liscaqa-advanced.sav`. A releitura confirmou Lisca na mesma vaga do Vila Nova, Leandro como titular de Brasil e Cruzeiro e uma única linha do Brasil na fila, vinculada à oferta aceita.
+
+### Ensaio com uma única exportação
+
+No CM 3.9.68, a cópia experimental `nationalsuccession-combined-probe.sav` continha a dispensa de Zagallo na fila de saídas e uma vaga para o Brasil com o treinador do Arsenal como candidato. Ao avançar de 14 a 15/07/2001, o CM anunciou a dispensa, emitiu a proposta e manteve o treinador no Arsenal. A regravação `nationalsuccession-combined-probe-day.sav` continha duas linhas de vaga para o Brasil em `man_conf.dat`: uma apontava para Zagallo (15079) em `+10` e a outra para o destinatário humano da oferta (15950). A fila de saídas estava vazia. Esse ensaio confirma que preparar as duas linhas no mesmo arquivo duplica a vaga no processamento do jogo. O botão continua a preparar a proposta depois de reler a vaga criada pelo CM.
+
+No Cruzeiro, a comparação entre 12 e 23/02/2028 confirmou que o jogo limpa o vínculo internacional em `staff.dat+36` e a referência recíproca em `nat_club.dat+207`, atualiza a data internacional de Lisca e mantém o cargo no Vila Nova. A regravação acrescenta um evento de saída (tipo `0x96`, motivo 2) do Brasil em `staff history.tmp`, além de atualizar a tabela de confiança em `man_conf.dat`. A cópia experimental `game/lisca-one-probe.sav` continha apenas uma linha de vaga para o Brasil com Leandro como candidato, sem dispensa pendente. O Restructures 26/27 V1.1 abriu a cópia e avançou até 13/02/2028. Esse ensaio ainda não reproduz a gravação do histórico de saída. O aceite, a regravação e a conferência posterior dos vínculos e da fila ficaram pendentes para a variante de uma exportação.
+
+O teste seguinte reconstruiu o evento e os ponteiros de saída de Lisca em `game/lisca-one-history.sav`. O CM abriu a cópia, avançou até a noite de 13/02/2028 e emitiu a oferta. Após o aceite, a regravação preservou o evento e os vínculos dos dois clubes. A exportação do núcleo a partir do `Cruzeiro.sav` original, `game/lisca-one-editor.sav`, repetiu o teste com o evento produzido pelo editor. A releitura da regravação `game/lisca-one-editor-accepted.sav` confirmou Lisca na mesma vaga de código 8 do Vila Nova, Leandro como treinador do Cruzeiro e do Brasil, o evento de saída vinculado ao histórico de Lisca, uma linha para o Brasil em `man_conf.dat` com Leandro em `+10` e nenhuma dispensa pendente do Brasil. O SHA-256 da origem permaneceu igual.
+
+No WebView do Tauri, abri o `Cruzeiro.sav` pela lista de recentes em um perfil isolado. A busca `bra` mostrou Brasil e Lisca. O botão levou à revisão com a substituição e a proposta preparadas. Desfazer removeu a alteração pendente.
+
+## Proposta para a seleção principal
+
+No CM 3.9.68, uma cópia da carreira do Arsenal recebeu o treinador inglês 15950 como candidato à vaga de Portugal. Para reproduzir a oferta no começo da carreira, a preparação da amostra adiantou a data da vaga e recuou a data de início do treinador no clube. O CM gerou e aceitou a proposta pela interface. Os saves de 15/07/2001 ficaram em `game/.editor-validation/vanilla/`.
+
+| Momento | Cópia local | SHA-256 |
+| --- | --- | --- |
+| Antes de aceitar | `nationalqa-veteran-before.sav` | `34d3805a95092998f948226a71f99fc0461dd49197b94c5a838b943931df0e28` |
+| Depois de aceitar | `nationalqa-veteran-after.sav` | `3658ca03c9f886156450bc824ba544378ad3b56d2bc31ad235ec615049513fa7` |
+| Depois do amistoso | `nationalqa-veteran-after-match.sav` | `f3477e565a2eb54134fdaeef3e07097d3bd8c3e0ad68a04c8c72ae3bc51d0104` |
+
+No Tauri, abri `nationalqa-editor-input.sav`, busquei Portugal em **Assumir seleção**, conferi a proposta para 15/07/2001 na revisão e exportei `nationalqa-editor-input-editado.sav`. A comparação integral encontrou dois bytes alterados no campo de candidato de `man_conf.dat`. A exportação tem o mesmo SHA-256 da amostra que o jogo abriu para emitir a proposta (`56e9f8d346c4f2b73594214a978635cd82b64c36f9fcfb3105597c09bbb066bd`). O ensaio do núcleo também desfez a proposta e voltou a prepará-la.
+
+O menu do treinador mostrou Arsenal e Portugal após o aceite. O jogo permitiu escalar Nuno, retirá-lo da seleção principal e convocá-lo novamente. A simulação em férias disputou o amistoso de 01/09/2001, Portugal 2–2 Croácia. O CM gravou a carreira em 08/09/2001. A releitura confirmou o treinador 15950 em `club.dat` no Arsenal e em `nat_club.dat` em Portugal, com os vínculos recíprocos em `staff.dat`. A validação em outros patches e o controle manual da partida internacional seguem pendentes.
+
+## Filtros da comissão técnica
+
+No WebView do Tauri com `Cruzeiro.sav`, alternei o filtro de cargo entre todos, treinador principal e fisioterapeuta em larguras emuladas de 1120 e 760 px. A barra de filtros ficou junto ao título, e a tabela manteve a posição ao atualizar os resultados. Na largura de 1120 px, o ajuste recuperou 150 px de altura para a tabela.
+
+## Caminho de navegação
+
+No WebView do Tauri com `Cruzeiro.sav`, conferi em inglês a trilha Clubes → Cruzeiro Esporte Clube → Elenco → Alex Correia. Em largura emulada de 680 px, abri o menu de etapas anteriores, voltei ao elenco com foco no jogador e usei o menu para retornar diretamente à busca filtrada de clubes, com foco no Cruzeiro. A partir de Jogadores, conferi a origem da ficha, cancelei a saída com um rascunho e, em outro ensaio, preparei uma alteração de CA ao voltar. Abri o campo pela revisão e conferi o retorno à mesma linha com foco. Ficou pendente o uso do menu compacto por teclado na janela nativa.
+
+## Tela inicial e edição rápida
+
+No WebView do Tauri no Windows, abri `Cruzeiro.sav` pela lista de recentes em um perfil de teste isolado. Conferi o nome e a data da carreira, as 12 ações, a seleção de moral pelo teclado e a troca para os formulários de caixa e rival. Preparei a condição física mínima de 100% e cheguei à revisão. A 1024 × 768, o painel permaneceu ao lado da grade. A 760 × 720, passou para baixo sem rolagem horizontal na área principal. Conferi os títulos das categorias em português e inglês. O ensaio terminou na revisão, antes da exportação.
+
+## Busca avançada de jogadores
+
+O teste sintético combinou posição, lado, idade, nacionalidade secundária, CA, PA e vínculo, incluindo limites exatos e ordenação antes da paginação com habilidades preparadas. No Tauri do Windows, abri `Cruzeiro.sav` pela lista de recentes em um perfil de teste isolado. A combinação de Médio Defensivo com idade máxima de 21 anos reduziu a lista de 17.530 para 1.058 jogadores. Ao voltar da ficha, o editor manteve a seleção, o painel aberto e os dois critérios. Limpar os filtros restaurou a contagem inicial. Conferi os rótulos em português e inglês. Ficou pendente o ensaio manual de cada critério com saves de outros patches.
+
+Na janela de 1120 × 780 com `Cruzeiro.sav`, a lista de Jogadores passou de 1.207 px de rolagem externa para zero após limitar os rótulos acessíveis à área da tabela. Com os filtros abertos e fechados, a tabela rolou 120 px sem mover o rodapé da janela.
+
+No Tauri com `Cruzeiro.sav`, o ensaio automatizado de eventos de entrada cobriu os seis campos de faixa. Conferiu os limites de 0–99 para idade e 1–200 para CA e PA, o bloqueio de dígitos acima do máximo e de colagens inválidas, a substituição de texto selecionado e a limpeza dos campos.
+
+No mesmo save, a coluna Idade mostrou 21 para Aaron Essel. A busca pela idade exata de 21 anos retornou o jogador e a de 22 anos o excluiu.
+
+No Tauri com `Cruzeiro.sav`, o diálogo abriu com foco dentro do formulário. Aplicar a faixa de idade atualizou a lista e a contagem no botão. Limpar e cancelar preservou o filtro aplicado. Limpar e aplicar restaurou a lista completa. A janela compacta ficou pendente de verificação manual.
+
+No Tauri com o mesmo save, a combinação de salário semanal de pelo menos £1, reputação internacional de pelo menos 2.000 e aceleração de pelo menos 15 retornou 1.748 jogadores. O ensaio conferiu o foco ao trocar de aba por seta, a seleção da aba de uma faixa inválida e a restauração dos três critérios ao reabrir. O teste sintético conferiu também o valor de rescisão e a distinção entre cláusulas acionadas e ainda não acionadas.
+
+O filtro **Arremessos laterais (estimativa)** retornou 39 jogadores com nota exatamente 20 em `Cruzeiro.sav` no Tauri. Os testes sintéticos conferiram as duas escalas de CA no limite de aptidão de goleiro e a inclusão de um jogador após preparar um novo valor de CA.
+
+A análise do `CMScout.exe` clássico confirmou a conversão de arremessos. As rotinas originais de cálculo e a implementação do editor coincidiram em 14 registros sintéticos, cobrindo as sete funções e a ausência de posição elegível. No Tauri com `Cruzeiro.sav`, **Nota do CM Scout** de pelo menos 70% retornou 640 jogadores e **Arremessos laterais (CM Scout)** igual a 20 retornou 39.
+
+A coluna **CM Scout** em `Cruzeiro.sav` ordenou as duas primeiras páginas em ordem decrescente a partir de 89,07%. Inverter o sentido na segunda página voltou à primeira, com 25,40% no topo. O teste do núcleo conferiu a ordem entre páginas após preparar uma mudança de CA.
+
+A coluna **Idade** em `Cruzeiro.sav` exibiu os jogadores de 15 anos primeiro e manteve a ordem crescente entre as duas primeiras páginas. Inverter a lista voltou à primeira página, com 59 anos no topo. Um registro sintético sem nascimento ficou no último lugar em ambos os sentidos.
+
+## Exportação com agendamentos fora de ordem
+
+A regressão sintética inverte dois agendamentos, cancela um deles e reabre a cópia para conferir que o outro permanece e que a origem está intacta. O `Cruzeiro.sav` local aberto durante a verificação mostrava Matty Young sem transferência futura. Ficaram pendentes a reprodução com o save da captura, o avanço da carreira no jogo e a releitura após regravar.
+
 ## Release pública 4.0.0
 
 O GitHub Actions assinou e publicou o instalador Windows x64 do commit `0a81d20ae57ebcec60591d57c2203ab07c9c7e27`. Os três arquivos públicos coincidiram com o artefato de distribuição. O instalador teve 4.378.888 bytes e SHA-256 `f8cca378c253a74576de75a42a0d94554c8e82699a985c5e298199083ebcb819`. O 7-Zip confirmou a integridade, e o verificador Minisign aceitou a assinatura de produção e a versão autenticada 4.0.0. O manifesto público da versão mais recente apontou para o mesmo instalador e assinatura. [Release](https://github.com/leandrolsouza/cm0102-save-editor/releases/tag/v4.0.0) · [Execução de publicação](https://github.com/leandrolsouza/cm0102-save-editor/actions/runs/48157361111)
@@ -2175,3 +2261,15 @@ Preencha o arquivo `validacao.md` na pasta `resultado/` da sessão. No Windows S
 No host, a verificação de controle aceitou os pacotes locais das betas .12 e .13 e uma cópia da exportação de referência. Acrescentar um byte à cópia do instalador anterior fez o comando recusar o SHA-256 divergente. Outra sessão, preparada com o pacote x64 da beta.13, confirmou a recusa quando faltou a cópia devolvida do original e quando o SHA-256 da exportação divergiu. Com os dois arquivos de referência, a verificação passou. A instalação, a atualização e a desinstalação em um Windows convidado continuam pendentes.
 
 A preparação com caminhos explícitos foi conferida com os instaladores locais das betas .12 e .13. As cópias e o manifesto corresponderam aos hashes dos arquivos selecionados. A preparação recusou um instalador de versão diferente, um executável sem versão e um caminho anterior sem a versão de origem.
+
+### Transformações na ficha do jogador
+
+Na janela do Tauri, o save Cruzeiro abriu e permitiu conferir o bloqueio de Wonderkid para Kaio Jorge, preparar Estrela mundial com reputação e desfazer a operação em Revisar alterações. A ficha de Lamine Yamal exibiu a prévia de Wonderkid e indicou que o jogador já atendia aos critérios. O teste sintético cobre a preparação e o desfazer dos dois perfis e a passagem do limite de 21 para 22 anos. A abertura de uma cópia exportada no jogo, o avanço da carreira e a releitura após regravação pelo jogo ficaram pendentes.
+## Conversão de euros no Restructures 26/27
+
+Em 9 de dezembro de 2026, o leitor detectou EUR (índice 7), multiplicador 2,5 e taxa-base de 1,19933 na instalação local do Restructures 26/27 V1.1. O teste da conversão da interface reproduziu o saldo do Cruzeiro das capturas de 05/02/2028, com £80.867.150 e €96.986.399 em unidades inteiras. Digitar €96.986.399 retornou as 32.346.860 libras internas. O teste também confirmou a seleção manual de EUR e a taxa de 1,55 sem a configuração do patch. Esses testes cobrem detecção e conversão. A exportação, o avanço e a regravação pelo jogo estão pendentes para este cenário. A instância isolada do Tauri abriu a tela inicial, mas o controle de janela não conseguiu ativá-la no Windows. A abertura do save pelo seletor nativo também ficou pendente.
+## Meta da verba de transferências pelo saldo
+
+No save local do Cruzeiro com saldo de £9.427.431 internos, a prévia do núcleo propôs ajuste de £1.827.444 e estimou £9.427.431 de verba. A consulta deixou a revisão vazia. Preparar o ajuste, exportar e reler confirmou a mesma estimativa e o saldo original. A cópia de SHA-256 `8fe71ea1f446fe8bf20146064c7ad86e15bb5884ff6fe4954bddb88f66861e72` mudou três bytes do campo em `man_conf.dat`, a partir do deslocamento 138.890 no bloco. A origem manteve SHA-256 `506efff79e87d077526d0a068863e0b8b5f87c4f63f9d0bccebff757fe30579f`.
+
+Os testes sintéticos cobriram meta atingível, saldo zero, redução no CM oficial com ajuste máximo e piso acima do saldo. A instância Tauri abriu a tela inicial, mas o controle de janela não conseguiu acionar a abertura do save. O clique no botão pela janela e a abertura, avanço e regravação da cópia no jogo seguem pendentes.

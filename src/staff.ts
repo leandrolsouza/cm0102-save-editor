@@ -231,6 +231,7 @@ export function mountStaffProfile(
   place: (changes: ClubChange[]) => void,
   section: StaffSection | undefined,
   onSectionChange: (section: StaffSection) => void,
+  breadcrumb: string,
   listPosition?: ProfileListPosition,
 ) {
   const wage = `staff_wage_${person.id}`;
@@ -244,9 +245,9 @@ export function mountStaffProfile(
   const initialSection = section ?? (attributes.length ? "attributes" : "contract");
   root.innerHTML = `<section class="profile-sheet" aria-labelledby="staff-profile-heading">
     <header class="profile-header">
+      ${breadcrumb}
       <div class="profile-heading">
         <div>
-          <button type="button" class="back" data-action="back-staff">‹ <span data-i18n="back"></span></button>
           <h1 id="staff-profile-heading" tabindex="-1">${escape(person.name)}</h1>
           <p id="staff-overview" class="subtitle"></p>
           ${pending ? '<p id="staff-pending-placement" class="pending"></p>' : ""}

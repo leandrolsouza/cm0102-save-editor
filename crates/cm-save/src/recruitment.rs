@@ -1,10 +1,10 @@
-use super::{Abilities, Date, FIELDS, Player, PlayerPosition, Session};
+use super::{Abilities, FIELDS, Player, PlayerPosition, Session, valid_ability};
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
 };
 
-const YOUTH_MAX_AGE: i16 = 21;
+pub(super) const YOUTH_MAX_AGE: i16 = 21;
 const SHORTLIST_SIZE: usize = 10;
 
 #[derive(Clone, Copy)]
@@ -256,7 +256,7 @@ impl Session {
             let Some(ca) = valid_ability(ca).filter(|&ca| ca <= squad_ability + 12) else {
                 continue;
             };
-            let age = self.recruitment_age(player);
+            let age = self.player_age(player);
             let prospect = prospect_potential(age, ca, valid_ability(pa), squad_ability);
             if ca < free_floor && prospect.is_none() {
                 continue;
@@ -431,18 +431,6 @@ impl Session {
     fn recruitment_abilities(&self, player: &Player) -> Abilities {
         self.pending(player).unwrap_or(player.abilities)
     }
-
-    fn recruitment_age(&self, player: &Player) -> Option<i16> {
-        let birth = self
-            .identity_edits
-            .get(&player.id)
-            .map_or(player.birth, |identity| identity.birth);
-        Date::decode(birth[..8].try_into().unwrap())?.age_at(self.current_date?)
-    }
-}
-
-fn valid_ability(value: i16) -> Option<i16> {
-    (1..=200).contains(&value).then_some(value)
 }
 
 fn assign_players(

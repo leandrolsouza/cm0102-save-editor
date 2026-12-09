@@ -1,6 +1,7 @@
 use cm_save::{
     Abilities, Error, Index, InjuryRecovery, InternationalRecord, LoanOptions, NewLoanRequest,
-    NewSuspension, PlayerOrder, PreferenceIds, ProfileEdit, QuickSquadAction, QuickSquadField,
+    NewSuspension, PlayerAffiliation, PlayerContractFilters, PlayerFilters, PlayerOrder,
+    PlayerStatRange, PreferenceIds, ProfileEdit, QuickSquadAction, QuickSquadField,
     RecruitmentSelection, ScheduledTransferRequest, Session, SquadState, StaffOrder, StaffSearch,
     TransferConditions, TransferExchangeRequest, TransferKind, TransferRequest,
 };
@@ -50,6 +51,8 @@ impl Drop for FixtureDir {
             "exchange-cancelled.sav",
             "signings-source.sav",
             "signings.sav",
+            "unordered-signings.sav",
+            "reordered-signings.sav",
             "international-source.sav",
             "international-copy.sav",
             "foreign-loan.sav",
@@ -4539,6 +4542,48 @@ fn exports_a_transfer_with_a_release_and_current_contract_edit() {
         );
         assert!(signings.can_cancel_scheduled_transfer(player));
     }
+    // The synthetic save contains two dated offers: July 15 and November 1, 2001.
+    let mut unordered_bytes = fs::read(&signings_copy).unwrap();
+    let transfer = Index::open(&signings_copy)
+        .unwrap()
+        .block("transfer.dat")
+        .unwrap();
+    let start = transfer.offset as usize;
+    let july = [195, 0, 209, 7, 0, 0, 0, 0];
+    let november = [48, 1, 209, 7, 0, 0, 0, 0];
+    let queue = start
+        + unordered_bytes[start..start + transfer.size as usize]
+            .windows(28)
+            .position(|rows| {
+                rows[..4] == 2_u32.to_le_bytes() && rows[4..12] == july && rows[16..24] == november
+            })
+            .unwrap()
+        + 4;
+    unordered_bytes[queue..queue + 24].rotate_left(12);
+    let unordered_source = dir.0.join("unordered-signings.sav");
+    fs::write(&unordered_source, &unordered_bytes).unwrap();
+    let mut unordered = Session::open(&unordered_source).unwrap();
+    let abilities = unordered.player(0).unwrap().abilities;
+    unordered
+        .stage_player_profile_with_transfer(
+            0,
+            profile(abilities, None, None, None, ["João", "", ""]),
+            ScheduledTransferRequest::Cancel,
+        )
+        .unwrap();
+    let reordered_copy = dir.0.join("reordered-signings.sav");
+    unordered.export(&reordered_copy).unwrap();
+    let reopened = Session::open(&reordered_copy).unwrap();
+    assert!(
+        reopened
+            .future_transfer(reopened.player(0).unwrap())
+            .is_none()
+    );
+    let retained = reopened
+        .future_transfer(reopened.player(1).unwrap())
+        .unwrap();
+    assert_eq!(retained.date, "2001-07-15");
+    assert_eq!(fs::read(&unordered_source).unwrap(), unordered_bytes);
     assert_eq!(fs::read(&signing_source).unwrap(), signing_bytes);
     assert_eq!(fs::read(&source).unwrap(), bytes);
     for result in [edited, cancelled] {
@@ -6239,6 +6284,331 @@ fn orders_filtered_players_before_pagination_using_prepared_abilities() {
     assert_eq!(
         page(&save, PlayerOrder::PotentialDescending, None, 0),
         (2, 322)
+    );
+}
+
+#[test]
+fn player_transformations_stage_and_undo_as_one_edit() {
+    use cm_save::PlayerTransformation::{Wonderkid, WorldClass};
+
+    let dir = FixtureDir::new();
+    let path = dir.0.join("test.sav");
+    let mut bytes = fixture();
+    let index = Index::read(Cursor::new(&bytes), bytes.len() as u64).unwrap();
+    let staff = index.block("staff.dat").unwrap().offset as usize;
+    let player = index.block("player.dat").unwrap().offset as usize;
+    put32(&mut bytes, staff + 16, (1980 << 16) | 194);
+    put32(&mut bytes, staff + 110 + 16, (1979 << 16) | 194);
+    bytes[player + 21] = 20;
+    bytes[player + 39] = (-100_i8) as u8;
+    let mut general = [0; 3952];
+    put_text(&mut general, 2004, b"3.9.68");
+    put32(&mut general, 3944, (2001 << 16) | 194);
+    let mut blocks: Vec<_> = [
+        "club.dat",
+        "staff.dat",
+        "player.dat",
+        "first_names.dat",
+        "second_names.dat",
+        "common_names.dat",
+    ]
+    .into_iter()
+    .map(|name| {
+        let block = index.block(name).unwrap();
+        let start = block.offset as usize;
+        (name, &bytes[start..start + block.size as usize])
+    })
+    .collect();
+    blocks.push(("general.dat", &general));
+    fs::write(&path, container(&blocks)).unwrap();
+    let mut save = Session::open(&path).unwrap();
+    save.stage(121, Abilities { ca: 150, pa: 175 }).unwrap();
+    save.stage(322, Abilities { ca: 155, pa: 160 }).unwrap();
+    assert_eq!(save.player_age(save.player(121).unwrap()), Some(21));
+    assert_eq!(save.player_age(save.player(322).unwrap()), Some(22));
+    assert!(
+        save.preview_player_transformation(322, Wonderkid, false)
+            .is_err()
+    );
+    let young = save
+        .preview_player_transformation(121, Wonderkid, false)
+        .unwrap();
+    let summary = young.transformation.unwrap();
+    assert_eq!(summary.ca, (150, 150));
+    assert_eq!(summary.pa, (175, 185));
+    assert_eq!(summary.role, "striker");
+    assert!(
+        summary
+            .attributes
+            .iter()
+            .any(|&(key, before, after)| key == "finishing" && after > before)
+    );
+    assert!(save.stage_quick_selection(young.id, Some(&[121])).is_err());
+    save.stage_quick_squad(young.id).unwrap();
+    assert_eq!(save.player_age(save.player(121).unwrap()), Some(21));
+    assert_eq!(save.pending(save.player(121).unwrap()).unwrap().pa, 185);
+    save.undo_quick_squad(young.id).unwrap();
+    assert_eq!(
+        save.pending(save.player(121).unwrap()),
+        Some(Abilities { ca: 150, pa: 175 })
+    );
+
+    let star = save
+        .preview_player_transformation(322, WorldClass, true)
+        .unwrap();
+    let summary = star.transformation.unwrap();
+    assert_eq!(summary.ca, (155, 175));
+    assert_eq!(summary.pa, (160, 185));
+    assert!(
+        summary
+            .attributes
+            .iter()
+            .any(|&(key, _, after)| key == "world_reputation" && after == 8000)
+    );
+    save.stage_quick_squad(star.id).unwrap();
+    let player = save.player(322).unwrap();
+    assert_eq!(save.player_age(player), Some(22));
+    assert_eq!(
+        (save.player_scout_rating(player) * 100.0).round() as i32,
+        summary.scout.1
+    );
+    save.undo_quick_squad(star.id).unwrap();
+    assert_eq!(
+        save.pending(save.player(322).unwrap()),
+        Some(Abilities { ca: 155, pa: 160 })
+    );
+    assert_eq!(
+        save.pending(save.player(121).unwrap()),
+        Some(Abilities { ca: 150, pa: 175 })
+    );
+    assert!(save.quick_squad_batches(322).next().is_none());
+}
+
+#[test]
+fn advanced_player_filters_combine_effective_values_before_pagination() {
+    let dir = FixtureDir::new();
+    let path = dir.0.join("test.sav");
+    let mut bytes = fixture();
+    let index = Index::read(Cursor::new(&bytes), bytes.len() as u64).unwrap();
+    let staff = index.block("staff.dat").unwrap().offset as usize;
+    let players = index.block("player.dat").unwrap().offset as usize;
+    let club = index.block("club.dat").unwrap().offset as usize;
+    bytes[club + 128..club + 130].copy_from_slice(&6_000_u16.to_le_bytes());
+    put32(&mut bytes, staff + 110, 1);
+    for (staff, birth_year) in [(staff, 1980), (staff + 110, 1981)] {
+        put32(&mut bytes, staff + 16, (birth_year << 16) | 194);
+        put32(&mut bytes, staff + 26, 2);
+        put32(&mut bytes, staff + 30, 7);
+        put32(&mut bytes, staff + 57, 88);
+    }
+    for player in [players, players + 70] {
+        bytes[player + 17] = 20;
+        bytes[player + 24] = 20;
+        bytes[player + 27] = 18;
+        bytes[player + 13..player + 15].copy_from_slice(&5_000_u16.to_le_bytes());
+    }
+    let mut contracts = [0; 8 + 2 * 80];
+    put32(&mut contracts, 4, 2);
+    for (id, wage, clause) in [(0, 500, 2), (1, 800, 1)] {
+        let row = &mut contracts[8 + id * 80..][..80];
+        put32(row, 0, id as i32);
+        put32(row, 4, 88);
+        put32(row, 12, wage);
+        put32(row, 33, 12_000);
+        row[28] = clause;
+        row[53] = 2;
+        row[78] = 5;
+        row[79] = 0x30;
+    }
+    let mut general = [0; 3952];
+    put_text(&mut general, 2004, b"3.9.68");
+    put32(&mut general, 3944, (2001 << 16) | 194);
+    let mut blocks: Vec<_> = [
+        "club.dat",
+        "staff.dat",
+        "player.dat",
+        "first_names.dat",
+        "second_names.dat",
+        "common_names.dat",
+    ]
+    .into_iter()
+    .map(|name| {
+        let block = index.block(name).unwrap();
+        let start = block.offset as usize;
+        (name, &bytes[start..start + block.size as usize])
+    })
+    .collect();
+    blocks.push(("general.dat", &general));
+    blocks.push(("contract.dat", &contracts));
+    fs::write(&path, container(&blocks)).unwrap();
+    let mut save = Session::open(&path).unwrap();
+    let filters = PlayerFilters {
+        role: Some("defender"),
+        side: Some("left"),
+        nationality: Some(7),
+        age: (Some(20), Some(21)),
+        ca: (Some(144), None),
+        pa: (None, Some(200)),
+        affiliation: Some(PlayerAffiliation::AtClub),
+        ..PlayerFilters::default()
+    };
+    let find = |save: &Session, query, start| {
+        let page = save.filter_players(
+            query,
+            Some(88),
+            Some(PlayerOrder::PotentialDescending),
+            filters,
+            start,
+            1,
+        );
+        (page.total, page.items.first().map(|p| p.id))
+    };
+    assert_eq!(find(&save, "", 0), (1, Some(121)));
+    assert_eq!(find(&save, "joao", 0), (1, Some(121)));
+    let age_page = |order, start| {
+        let page = save.filter_players(
+            "",
+            Some(88),
+            Some(order),
+            PlayerFilters {
+                age: filters.age,
+                ..PlayerFilters::default()
+            },
+            start,
+            1,
+        );
+        (page.total, page.items[0].id)
+    };
+    assert_eq!(age_page(PlayerOrder::AgeAscending, 0), (2, 322));
+    assert_eq!(age_page(PlayerOrder::AgeAscending, 1), (2, 121));
+    assert_eq!(age_page(PlayerOrder::AgeDescending, 0), (2, 121));
+    let mut missing_birth = fs::read(&path).unwrap();
+    let missing_index =
+        Index::read(Cursor::new(&missing_birth), missing_birth.len() as u64).unwrap();
+    let missing_staff = missing_index.block("staff.dat").unwrap().offset as usize;
+    missing_birth[missing_staff + 110 + 16..missing_staff + 110 + 26].fill(0);
+    let missing_path = dir.0.join("copy.sav");
+    fs::write(&missing_path, missing_birth).unwrap();
+    let missing_save = Session::open(&missing_path).unwrap();
+    assert_eq!(
+        missing_save.player_age(missing_save.player(322).unwrap()),
+        None
+    );
+    for order in [PlayerOrder::AgeAscending, PlayerOrder::AgeDescending] {
+        let page =
+            missing_save.filter_players("", Some(88), Some(order), PlayerFilters::default(), 1, 1);
+        assert_eq!(page.items[0].id, 322);
+    }
+    let scout_page = |save: &Session, order, start| {
+        let page = save.find_players("", Some(88), None, Some(order), start, 1);
+        (page.total, page.items[0].id)
+    };
+    assert_eq!(
+        scout_page(&save, PlayerOrder::ScoutRatingDescending, 0),
+        (2, 121)
+    );
+    let throw_ins = [PlayerStatRange {
+        key: "scout_throw_ins",
+        bounds: (Some(18), Some(18)),
+    }];
+    let throw_filter = PlayerFilters {
+        stat_ranges: &throw_ins,
+        ..PlayerFilters::default()
+    };
+    assert_eq!(
+        save.filter_players("", None, None, throw_filter, 0, 1)
+            .total,
+        0
+    );
+    save.stage(322, Abilities { ca: 175, pa: 195 }).unwrap();
+    assert_eq!(
+        scout_page(&save, PlayerOrder::ScoutRatingDescending, 0),
+        (2, 322)
+    );
+    assert_eq!(
+        scout_page(&save, PlayerOrder::ScoutRatingDescending, 1),
+        (2, 121)
+    );
+    assert_eq!(
+        scout_page(&save, PlayerOrder::ScoutRatingAscending, 0),
+        (2, 121)
+    );
+    let page = save.filter_players("", None, None, throw_filter, 0, 1);
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].id, 322);
+    assert_eq!(find(&save, "", 0), (2, Some(322)));
+    assert_eq!(find(&save, "", 1), (2, Some(121)));
+    let stat_ranges = [
+        PlayerStatRange {
+            key: "acceleration",
+            bounds: (Some(18), Some(18)),
+        },
+        PlayerStatRange {
+            key: "world_reputation",
+            bounds: (Some(5_000), None),
+        },
+        PlayerStatRange {
+            key: "club_reputation",
+            bounds: (None, Some(6_000)),
+        },
+    ];
+    let contract = PlayerContractFilters {
+        kind: Some("fixed"),
+        hours: Some("full"),
+        squad_status: Some(3),
+        transfer_status: Some(1),
+        clauses: [3, 0, 0, 0],
+        release_fee: (Some(12_000), Some(12_000)),
+        wage: (None, Some(500)),
+        ..PlayerContractFilters::default()
+    };
+    let query = PlayerFilters {
+        contract,
+        stat_ranges: &stat_ranges,
+        ..filters
+    };
+    let page = save.filter_players(
+        "",
+        None,
+        Some(PlayerOrder::PotentialDescending),
+        query,
+        0,
+        1,
+    );
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].id, 121);
+    let untriggered = PlayerContractFilters {
+        clauses: [2, 0, 0, 0],
+        wage: (None, None),
+        ..contract
+    };
+    let page = save.filter_players(
+        "",
+        None,
+        None,
+        PlayerFilters {
+            contract: untriggered,
+            ..query
+        },
+        0,
+        1,
+    );
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].id, 322);
+    assert_eq!(
+        save.filter_players(
+            "",
+            None,
+            None,
+            PlayerFilters {
+                side: Some("right"),
+                ..filters
+            },
+            0,
+            1
+        )
+        .total,
+        0
     );
 }
 

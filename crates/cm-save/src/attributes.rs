@@ -122,6 +122,16 @@ impl Field {
         relative_rating(raw, ca, reduced)
     }
 
+    pub(crate) fn scout_display(self, raw: i32, ca: i16, goalkeeper: i32) -> i32 {
+        let reduced = match self.kind {
+            Kind::Intrinsic(Scale::General) => false,
+            Kind::Intrinsic(Scale::Outfield) => goalkeeper >= 15,
+            Kind::Intrinsic(Scale::Goalkeeper | Scale::OneOnOnes) => goalkeeper < 15,
+            _ => return raw,
+        };
+        relative_rating(raw, ca, reduced)
+    }
+
     pub(crate) fn value(
         self,
         raw: i32,
@@ -145,7 +155,7 @@ impl Field {
         }
     }
 
-    fn limits(self) -> (i32, i32) {
+    pub(crate) fn limits(self) -> (i32, i32) {
         match self.kind {
             Kind::Reputation => (0, 10_000),
             Kind::Position => (0, 20),

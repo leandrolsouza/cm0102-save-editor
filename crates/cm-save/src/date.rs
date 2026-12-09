@@ -8,6 +8,14 @@ pub(crate) struct Date {
 }
 
 impl Date {
+    pub(crate) fn from_calendar_ordinal(ordinal_and_year: [u8; 4]) -> Option<Self> {
+        let year = i16::from_le_bytes([ordinal_and_year[2], ordinal_and_year[3]]);
+        let mut bytes = [0; 8];
+        bytes[..4].copy_from_slice(&ordinal_and_year);
+        bytes[4..].copy_from_slice(&i32::from(is_leap(year)).to_le_bytes());
+        Self::decode(bytes)
+    }
+
     pub(crate) fn year(self) -> i16 {
         self.year
     }

@@ -7,7 +7,7 @@ use crate::{Block, Index, Page, Result, i32_at, invalid, u32_at};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    io::{BufReader, Read, Seek, SeekFrom},
+    io::{self, BufReader, Read, Seek, SeekFrom, Write},
 };
 
 pub(super) const BOARD_ROW_SIZE: usize = 73;
@@ -16,6 +16,18 @@ const MANAGER_JOB: u8 = 5;
 const NATIONAL_JOB: usize = 36;
 const START_OFFSET: usize = 62;
 const END_OFFSET: usize = 70;
+const HISTORY_EVENT_SIZE: usize = 57;
+const HISTORY_NEXT: usize = 53;
+
+fn matches_national_team(name: &str, query: &str) -> bool {
+    let name = fold_search(name);
+    name.contains(query)
+        || match name.as_str() {
+            "brazil" => "brasil".contains(query),
+            "brasil" => "brazil".contains(query),
+            _ => false,
+        }
+}
 
 struct Manager {
     club: i32,
@@ -29,6 +41,12 @@ pub(in crate::session) struct ManagerMarket {
     managers: BTreeMap<i32, Manager>,
     pub(super) swap: Option<ManagerSwap>,
     vacancies: BTreeMap<i32, Option<ManagerVacancy>>,
+    national_vacancies: BTreeMap<i32, Option<ManagerVacancy>>,
+    contract_free_national_managers: BTreeSet<i32>,
+    pub(super) national_appointment: Option<NationalAppointment>,
+    departure_queue: MarketList,
+    vacancy_queue: MarketList,
+    staff_history: Option<StaffHistory>,
     pub(super) appointments: BTreeMap<i32, ManagerAppointment>,
 }
 
@@ -94,6 +112,124 @@ struct ManagerVacancy {
     scheduled: Date,
 }
 
+pub(super) struct NationalAppointment {
+    pub(super) club: i32,
+    pub(super) team: String,
+    pub(super) action: NationalAction,
+}
+
+pub(super) enum NationalAction {
+    Offer {
+        scheduled: Date,
+        patch: Patch,
+    },
+    Departure {
+        team: i32,
+        incumbent: String,
+    },
+    Replacement {
+        incumbent: String,
+        vacancy: [u8; 38],
+        event: [u8; HISTORY_EVENT_SIZE],
+        patches: Vec<Patch>,
+    },
+}
+
+#[derive(Clone, Copy)]
+struct MarketList {
+    block: Block,
+    entry: u64,
+    count_at: u64,
+    count: u32,
+}
+
+#[derive(Clone, Copy)]
+struct StaffHistory {
+    block: Block,
+    entry: u64,
+    staff_pairs: u64,
+    staff_count: u64,
+}
+
+impl StaffHistory {
+    fn read(index: &Index, staff_count: u64, club_count: u64) -> Option<Self> {
+        let block = index.block("staff history.tmp").ok()?;
+        let records = index.block("staff records.dat").ok()?;
+        let pairs = staff_count.checked_add(club_count)?.checked_mul(8)?;
+        let prefix = records.size.checked_sub(pairs.checked_add(4)?)?;
+        // In this format the two arrays follow the 210-byte staff statistics.
+        if !prefix.is_multiple_of(210) || prefix == 0 {
+            return None;
+        }
+        Some(Self {
+            block,
+            entry: index.entry_offset("staff history.tmp"),
+            staff_pairs: records.offset + prefix,
+            staff_count,
+        })
+    }
+
+    fn stage(
+        self,
+        source: &mut BufReader<File>,
+        staff: i32,
+        team: i32,
+        today: Date,
+    ) -> Result<Option<([u8; HISTORY_EVENT_SIZE], [Patch; 2])>> {
+        let Some(staff) = u64::try_from(staff)
+            .ok()
+            .filter(|&id| id < self.staff_count)
+        else {
+            return Ok(None);
+        };
+        let pair_offset = self.staff_pairs + staff * 8;
+        let mut pair = [0; 8];
+        source.seek(SeekFrom::Start(pair_offset))?;
+        source.read_exact(&mut pair)?;
+        let (head, tail) = (i32_at(&pair, 0), i32_at(&pair, 4));
+        let mut cursor = head;
+        let mut prior = None;
+        let mut row = [0; HISTORY_EVENT_SIZE];
+        while let Ok(offset) = u64::try_from(cursor) {
+            if offset + HISTORY_EVENT_SIZE as u64 > self.block.size
+                || prior.is_some_and(|prior| offset < prior + HISTORY_EVENT_SIZE as u64)
+            {
+                return Ok(None);
+            }
+            source.seek(SeekFrom::Start(self.block.offset + offset))?;
+            source.read_exact(&mut row)?;
+            prior = Some(offset);
+            cursor = i32_at(&row, HISTORY_NEXT);
+        }
+        if cursor != -1 || prior != u64::try_from(tail).ok() || (prior.is_none() && tail != -1) {
+            return Ok(None);
+        }
+        let Ok(new_offset) = i32::try_from(self.block.size) else {
+            return Ok(None);
+        };
+        let next = prior.map_or(pair_offset, |offset| {
+            self.block.offset + offset + HISTORY_NEXT as u64
+        });
+        let mut event = [0; HISTORY_EVENT_SIZE];
+        event[..8].copy_from_slice(&today.encode());
+        event[8..12].copy_from_slice(&team.to_le_bytes());
+        event[12] = 0x96;
+        event[13] = 2;
+        event[HISTORY_NEXT..].fill(255);
+        Ok(Some((
+            event,
+            [
+                Patch::bytes(next, (-1_i32).to_le_bytes(), new_offset.to_le_bytes()),
+                Patch::bytes(
+                    pair_offset + 4,
+                    tail.to_le_bytes(),
+                    new_offset.to_le_bytes(),
+                ),
+            ],
+        )))
+    }
+}
+
 pub(super) struct ManagerAppointment {
     pub(super) staff: i32,
     pub(super) scheduled: Date,
@@ -143,6 +279,10 @@ impl ManagerMarket {
         let mut remaining = board.size - lists_start;
         let mut references = MarketReferences::default();
         let mut vacancies = BTreeMap::new();
+        let mut national_vacancies = BTreeMap::new();
+        let domestic_count = clubs.size / CLUB_SIZE as u64;
+        let mut departure_queue = None;
+        let mut vacancy_queue = None;
         for width in MANAGEMENT_LIST_SIZES {
             if remaining < 4 {
                 return Ok(None);
@@ -154,6 +294,19 @@ impl ManagerMarket {
             if records > max_id || size > remaining {
                 return Ok(None);
             }
+            if width == 6 || width == 38 {
+                let list = MarketList {
+                    block: board,
+                    entry: index.entry_offset("man_conf.dat"),
+                    count_at: input.stream_position()? - 4,
+                    count: records as u32,
+                };
+                if width == 6 {
+                    departure_queue = Some(list);
+                } else {
+                    vacancy_queue = Some(list);
+                }
+            }
             let mut row = [0; MANAGEMENT_LIST_SIZES[0]];
             for _ in 0..records {
                 let offset = input.stream_position()?;
@@ -163,6 +316,31 @@ impl ManagerMarket {
                     let club = i32_at(&row, 14);
                     let candidate = i32_at(&row, 6);
                     let scheduled = Date::decode(row[22..30].try_into().unwrap());
+                    if u64::try_from(club).is_ok_and(|id| (domestic_count..count).contains(&id)) {
+                        let previous = i32_at(&row, 10);
+                        let known = row[0] == 1
+                            && row[1] <= 1
+                            && (previous == -1
+                                || u64::try_from(previous)
+                                    .is_ok_and(|id| id < staff_count.saturating_sub(16)))
+                            && [i32_at(&row, 2), candidate]
+                                .into_iter()
+                                .all(|id| u64::try_from(id).is_ok_and(|id| id < staff_count));
+                        // The market compares the ordinal and year, then
+                        // processes the vacancy after that day has passed.
+                        let vacancy = Date::from_calendar_ordinal(row[22..26].try_into().unwrap())
+                            .and_then(Date::next_day)
+                            .filter(|_| known)
+                            .map(|scheduled| ManagerVacancy {
+                                offset,
+                                candidate,
+                                scheduled,
+                            });
+                        national_vacancies
+                            .entry(club)
+                            .and_modify(|slot| *slot = None)
+                            .or_insert(vacancy);
+                    }
                     let ordinary = row[..2] == [0; 2]
                         && i32_at(&row, 2) == -1
                         && i32_at(&row, 10) == -1
@@ -191,6 +369,12 @@ impl ManagerMarket {
             managers: BTreeMap::new(),
             swap: None,
             vacancies,
+            national_vacancies,
+            contract_free_national_managers: BTreeSet::new(),
+            national_appointment: None,
+            departure_queue: departure_queue.unwrap(),
+            vacancy_queue: vacancy_queue.unwrap(),
+            staff_history: StaffHistory::read(index, staff_count, count),
             appointments: BTreeMap::new(),
         }))
     }
@@ -212,6 +396,9 @@ impl ManagerMarket {
     ) {
         let id = i32_at(row, 0);
         let club = i32_at(row, STAFF_CLUB_OFFSET);
+        if i32_at(row, NATIONAL_JOB) >= 0 && row[40] == MANAGER_JOB && links == Some([-1, -1]) {
+            self.contract_free_national_managers.insert(id);
+        }
         if row[STAFF_JOB] != MANAGER_JOB
             || links != Some([-1, -1])
             || club < 0
@@ -264,7 +451,365 @@ impl ManagerMarket {
     }
 }
 
+fn append_market_row(
+    source: &mut BufReader<File>,
+    output: &mut File,
+    length: u64,
+    edits: &mut Vec<Patch>,
+    list: MarketList,
+    row: &[u8],
+) -> Result<u64> {
+    let unavailable = || invalid("Proposta de seleção indisponível.");
+    let count_at = list
+        .count_at
+        .checked_sub(list.block.offset)
+        .ok_or_else(unavailable)?;
+    let count = list.count.checked_add(1).ok_or_else(unavailable)?;
+    let insertion = count_at + 4 + u64::from(list.count) * row.len() as u64;
+    let after = append_block_row(
+        source,
+        output,
+        length,
+        edits,
+        (list.block, list.entry),
+        insertion,
+        row,
+    )?;
+    edits.push(Patch::number(length + count_at, list.count, count));
+    Ok(after)
+}
+
+fn append_block_row(
+    source: &mut BufReader<File>,
+    output: &mut File,
+    length: u64,
+    edits: &mut Vec<Patch>,
+    indexed_block: (Block, u64),
+    insertion: u64,
+    row: &[u8],
+) -> Result<u64> {
+    let (block, entry) = indexed_block;
+    let unavailable = || invalid("Proposta de seleção indisponível.");
+    let offset = u32::try_from(length).map_err(|_| unavailable())?;
+    let added = row.len() as u64;
+    let size = u32::try_from(block.size + added).map_err(|_| unavailable())?;
+    let rest = block.size.checked_sub(insertion).ok_or_else(unavailable)?;
+    source.seek(SeekFrom::Start(block.offset))?;
+    output.seek(SeekFrom::Start(length))?;
+    if io::copy(&mut source.by_ref().take(insertion), output)? != insertion {
+        return Err(unavailable());
+    }
+    output.write_all(row)?;
+    if io::copy(&mut source.by_ref().take(rest), output)? != rest {
+        return Err(unavailable());
+    }
+    let mut actual = vec![0; row.len()];
+    output.seek(SeekFrom::Start(length + insertion))?;
+    output.read_exact(&mut actual)?;
+    if actual != row {
+        return Err(unavailable());
+    }
+    for edit in edits.iter_mut() {
+        if let Some(relative) = edit
+            .offset
+            .checked_sub(block.offset)
+            .filter(|&pos| pos < block.size)
+        {
+            edit.offset = length + relative + if relative >= insertion { added } else { 0 };
+        }
+    }
+    edits.extend([
+        Patch::number(entry, block.offset as u32, offset),
+        Patch::number(entry + 4, block.size as u32, size),
+    ]);
+    Ok(length + u64::from(size))
+}
+
 impl Session {
+    fn national_offer_context(&mut self) -> Result<Option<(i32, i32, Date, Date)>> {
+        let Some(today) = self.current_date else {
+            return Ok(None);
+        };
+        let (club, staff) = {
+            let mut clubs = self.managed_clubs();
+            let Some(club) = clubs.next() else {
+                return Ok(None);
+            };
+            if !club.indexed || clubs.next().is_some() {
+                return Ok(None);
+            }
+            (club.id, club.manager)
+        };
+        let Some(market) = &self.club_profiles.managers else {
+            return Ok(None);
+        };
+        if market.national_appointment.is_some()
+            || market.references.blocks_swap(staff, club)
+            || self
+                .national_teams
+                .as_ref()
+                .is_none_or(|teams| teams.has_manager(staff))
+        {
+            return Ok(None);
+        }
+        let unavailable = || invalid("Proposta de seleção indisponível.");
+        if self
+            .person(staff)
+            .is_none_or(|person| person.job != MANAGER_JOB)
+        {
+            return Ok(None);
+        }
+        let (_, row) = self.read_staff_role_record(club, staff, MANAGER_JOB, unavailable)?;
+        let Some(start) = Date::decode(row[START_OFFSET..END_OFFSET].try_into().unwrap()) else {
+            return Ok(None);
+        };
+        Ok(
+            (start <= today && i32_at(&row, NATIONAL_JOB) == -1 && row[40] == 0 && row[95] != 0)
+                .then_some((club, staff, today, start)),
+        )
+    }
+
+    fn national_offer_options(
+        &self,
+        today: Date,
+        start: Date,
+    ) -> impl Iterator<Item = (i32, &str, &ManagerVacancy)> {
+        self.club_profiles.managers.iter().flat_map(move |market| {
+            market
+                .national_vacancies
+                .iter()
+                .filter_map(move |(&id, vacancy)| {
+                    let vacancy = vacancy.as_ref()?;
+                    let team = self.national_teams.as_ref()?.vacant_senior_team(id)?;
+                    (vacancy.scheduled >= today
+                        && vacancy.scheduled.days_since(start) >= 90
+                        && !market.references.departures.contains(&id))
+                    .then_some((id, team, vacancy))
+                })
+        })
+    }
+
+    fn national_departure_options(&self) -> impl Iterator<Item = (i32, &str, i32, &str)> {
+        let market = self.club_profiles.managers.as_ref();
+        self.national_teams.iter().flat_map(move |teams| {
+            teams
+                .senior_managers()
+                .filter_map(move |(id, name, staff, country)| {
+                    let market = market?;
+                    let person = self.person(staff)?;
+                    (!market.national_vacancies.contains_key(&id)
+                        && self.countries.iter().any(|nation| {
+                            nation.id == country && nation.national_management_rating > 150
+                        })
+                        && !market.references.blocks_swap(staff, id)
+                        && !u64::try_from(staff)
+                            .is_ok_and(|id| self.human_staff_range.contains(&id))
+                        && (person.club.is_none()
+                            || market.contract_free_national_managers.contains(&staff))
+                        && person.record_player.is_none())
+                    .then_some((id, name, staff, person.name.as_str()))
+                })
+        })
+    }
+
+    pub fn find_national_manager_offers(
+        &mut self,
+        query: &str,
+        start: usize,
+        limit: usize,
+    ) -> Result<Page<ClubOption>> {
+        let mut matches = Vec::new();
+        if let Some((_, _, today, began)) = self.national_offer_context()? {
+            let query = fold_search(query);
+            matches.extend(
+                self.national_offer_options(today, began)
+                    .filter(|(_, name, _)| matches_national_team(name, &query))
+                    .map(|(id, name, vacancy)| ClubOption {
+                        id,
+                        label: name.to_owned(),
+                        detail: Some(vacancy.scheduled.iso()),
+                    }),
+            );
+            if today.days_since(began) >= 90 {
+                matches.extend(
+                    self.national_departure_options()
+                        .filter(|(_, name, _, _)| matches_national_team(name, &query))
+                        .map(|(id, name, _, incumbent)| ClubOption {
+                            id,
+                            label: name.to_owned(),
+                            detail: Some(incumbent.to_owned()),
+                        }),
+                );
+            }
+            matches.sort_by_cached_key(|option| (fold_search(&option.label), option.id));
+        }
+        Ok(Page {
+            total: matches.len(),
+            items: matches.into_iter().skip(start).take(limit).collect(),
+        })
+    }
+
+    pub fn stage_national_manager_offer(&mut self, id: i32) -> Result<()> {
+        let unavailable = || invalid("Proposta de seleção indisponível.");
+        let (club, staff, today, start) = self.national_offer_context()?.ok_or_else(unavailable)?;
+        let (team, action) = if let Some((_, team, vacancy)) = self
+            .national_offer_options(today, start)
+            .find(|(team, _, _)| *team == id)
+        {
+            (
+                team.to_owned(),
+                NationalAction::Offer {
+                    scheduled: vacancy.scheduled,
+                    patch: Patch::bytes(
+                        vacancy.offset + 6,
+                        vacancy.candidate.to_le_bytes(),
+                        staff.to_le_bytes(),
+                    ),
+                },
+            )
+        } else {
+            if today.days_since(start) < 90 {
+                return Err(unavailable());
+            }
+            let (_, team, outgoing, incumbent) = self
+                .national_departure_options()
+                .find(|(team, _, _, _)| *team == id)
+                .ok_or_else(unavailable)?;
+            let (team, incumbent) = (team.to_owned(), incumbent.to_owned());
+            let block = self.club_profiles.staff_block.ok_or_else(unavailable)?;
+            let relative = u64::try_from(outgoing)
+                .ok()
+                .and_then(|id| id.checked_mul(STAFF_SIZE as u64))
+                .filter(|offset| {
+                    offset
+                        .checked_add(STAFF_SIZE as u64)
+                        .is_some_and(|end| end <= block.size)
+                })
+                .ok_or_else(unavailable)?;
+            let mut row = [0; STAFF_SIZE];
+            self.source.seek(SeekFrom::Start(block.offset + relative))?;
+            self.source.read_exact(&mut row)?;
+            let incumbent_club = i32_at(&row, STAFF_CLUB_OFFSET);
+            if i32_at(&row, 0) != outgoing
+                || i32_at(&row, NATIONAL_JOB) != id
+                || (incumbent_club != -1
+                    && (self.club(incumbent_club).is_none()
+                        || !self.club_profiles.managers.as_ref().is_some_and(|market| {
+                            market.contract_free_national_managers.contains(&outgoing)
+                        })))
+                || row[40] != MANAGER_JOB
+            {
+                return Err(unavailable());
+            }
+            let market = self.club_profiles.managers.as_ref().unwrap();
+            let replacement = self.club_profiles.uses_installation_club_names()
+                && market.contract_free_national_managers.contains(&outgoing);
+            let history = market.staff_history.filter(|_| replacement);
+            let team_slot = self
+                .national_teams
+                .as_ref()
+                .and_then(|teams| teams.manager_slot(id, outgoing));
+            let action = if let (Some(history), Some(team_slot)) = (history, team_slot)
+                && let Some((event, history_patches)) =
+                    history.stage(&mut self.source, outgoing, id, today)?
+            {
+                let mut vacancy = [0; 38];
+                // The human branch consumes this row and computes a new AI shortlist.
+                vacancy[..2].copy_from_slice(&[1, 1]);
+                vacancy[2..6].copy_from_slice(&outgoing.to_le_bytes());
+                vacancy[6..10].copy_from_slice(&staff.to_le_bytes());
+                vacancy[10..14].copy_from_slice(&outgoing.to_le_bytes());
+                vacancy[14..18].copy_from_slice(&id.to_le_bytes());
+                vacancy[22..30].copy_from_slice(&today.encode());
+                vacancy[30..38].copy_from_slice(&today.encode());
+                let mut patches = Vec::from(history_patches);
+                patches.extend([
+                    Patch::bytes(
+                        block.offset + relative + NATIONAL_JOB as u64,
+                        id.to_le_bytes(),
+                        (-1_i32).to_le_bytes(),
+                    ),
+                    Patch::bytes(
+                        block.offset + relative + 41,
+                        row[41..49].try_into().unwrap(),
+                        today.encode(),
+                    ),
+                    Patch::bytes(team_slot, outgoing.to_le_bytes(), (-1_i32).to_le_bytes()),
+                ]);
+                NationalAction::Replacement {
+                    incumbent,
+                    vacancy,
+                    event,
+                    patches,
+                }
+            } else {
+                NationalAction::Departure {
+                    team: id,
+                    incumbent,
+                }
+            };
+            (team, action)
+        };
+        self.club_profiles
+            .managers
+            .as_mut()
+            .unwrap()
+            .national_appointment = Some(NationalAppointment { club, team, action });
+        Ok(())
+    }
+
+    pub(in crate::session) fn export_national_manager_change(
+        &mut self,
+        output: &mut File,
+        length: u64,
+        edits: &mut Vec<Patch>,
+    ) -> Result<u64> {
+        let Some(market) = &self.club_profiles.managers else {
+            return Ok(length);
+        };
+        let Some(appointment) = &market.national_appointment else {
+            return Ok(length);
+        };
+        match &appointment.action {
+            NationalAction::Offer { .. } => Ok(length),
+            NationalAction::Departure { team, .. } => {
+                // The game's daily market closes the incumbent's job and opens the vacancy.
+                let mut row = [1, 0, 0, 0, 0, 0];
+                row[2..].copy_from_slice(&team.to_le_bytes());
+                append_market_row(
+                    &mut self.source,
+                    output,
+                    length,
+                    edits,
+                    market.departure_queue,
+                    &row,
+                )
+            }
+            NationalAction::Replacement { vacancy, event, .. } => {
+                let history = market
+                    .staff_history
+                    .ok_or_else(|| invalid("Proposta de seleção indisponível."))?;
+                let length = append_market_row(
+                    &mut self.source,
+                    output,
+                    length,
+                    edits,
+                    market.vacancy_queue,
+                    vacancy,
+                )?;
+                append_block_row(
+                    &mut self.source,
+                    output,
+                    length,
+                    edits,
+                    (history.block, history.entry),
+                    history.block.size,
+                    event,
+                )
+            }
+        }
+    }
+
     pub(super) fn saved_manager_terms(
         &mut self,
         id: i32,
@@ -542,7 +1087,15 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use super::MarketReferences;
+    use super::{MarketReferences, matches_national_team};
+
+    #[test]
+    fn finds_brazil_using_either_localized_name() {
+        assert!(matches_national_team("Brazil", "brasil"));
+        assert!(matches_national_team("Brasil", "braz"));
+        assert!(matches_national_team("Portugal", "port"));
+        assert!(!matches_national_team("Portugal", "brasil"));
+    }
 
     #[test]
     fn manager_market_distinguishes_staff_clubs_and_vacancy_scores() {

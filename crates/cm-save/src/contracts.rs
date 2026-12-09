@@ -558,11 +558,15 @@ pub(crate) struct ContractRecord {
 }
 
 impl ContractRecord {
+    pub(crate) fn release_clause_flags(raw: &[u8; TERMS_SIZE]) -> [u8; 4] {
+        raw[16..20].try_into().unwrap()
+    }
+
     pub fn terms(raw: [u8; TERMS_SIZE]) -> ContractTerms {
         ContractTerms {
             wage: i32_at(&raw, 0),
             bonuses: [4, 8, 12].map(|offset| i32_at(&raw, offset)),
-            clauses: [16, 17, 18, 19].map(|offset| raw[offset] != 0),
+            clauses: Self::release_clause_flags(&raw).map(|flag| flag != 0),
             release_fee: i32_at(&raw, 21),
             starts_on: Date::decode(raw[25..33].try_into().unwrap()).map(Date::iso),
             ends_on: Date::decode(raw[33..41].try_into().unwrap()).map(Date::iso),

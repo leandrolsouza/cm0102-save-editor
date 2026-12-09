@@ -1,5 +1,14 @@
 # Release Notes
 
+## 4.1.0
+
+- Take charge of a senior national team from Home while keeping your club job. Stage an offer for a recognised vacancy or replace an eligible AI manager. Supported Restructures saves can record the departure and prepare the offer in one export, preserving the outgoing manager's club job and avoiding duplicate vacancies. Accept the offer in the game's news. [Validation](docs/release-validation.md#substituição-do-treinador-da-seleção)
+- Search Players with advanced filters for position, side, age, nationality, club affiliation, ability, contract terms, transfer status, finances, reputation and attributes. Sort by age or classic CM Scout rating, and filter by the scout rating and its throw-in conversion. [Validation](docs/release-validation.md#busca-avançada-de-jogadores)
+- Preview and stage World-class star and Wonderkid transformations from a player's profile, then undo the whole transformation from Review. Wonderkid is available through age 21 and preserves current ability and date of birth.
+- Edit or cancel supported agreed transfers from the player's contract profile. Export changes when scheduled transfers are stored out of date order.
+- Use the compatible game installation's euro exchange rate. In club finances, use a positive cash balance as the transfer budget target and preview the required adjustment and any limits.
+- Use the redesigned Home with managed-club shortcuts, grouped quick edits and a dedicated panel for the selected action. Follow contextual breadcrumbs across club, squad, player and staff screens. Staff filters stay visible while the results scroll.
+
 ## 4.0.1
 
 - Add Leandro Souza's LinkedIn profile to the README and the app's About dialog.
