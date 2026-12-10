@@ -6,7 +6,7 @@ A Windows x64 save editor for Championship Manager 01/02. Version 4.1 adds senio
 
 Developed by Leandro Souza. [LinkedIn](https://www.linkedin.com/in/leandrolsouza/)
 
-![Home in version 4.1.0 showing Cruzeiro's club shortcuts, grouped Quick edits and the selected action](docs/screenshots/save-overview.png)
+![Home in version 4.1.0 showing Cruzeiro's club shortcuts, grouped Quick edits and the selected action](docs/screenshots/home-v4.1.0.png)
 
 ## Getting started
 
