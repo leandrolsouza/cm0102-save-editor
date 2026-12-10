@@ -84,6 +84,7 @@ pub(crate) struct NationalTeams {
     teams: HashMap<i32, Team>,
     members: HashMap<i32, Option<i32>>,
     editing: Option<Editing>,
+    indexed: bool,
 }
 
 struct Editing {
@@ -122,6 +123,32 @@ pub(crate) struct CallUpPlan {
 }
 
 impl NationalTeams {
+    pub(crate) fn senior_managers(&self) -> impl Iterator<Item = (i32, &str, i32, i32)> {
+        self.teams.iter().filter_map(|(&id, team)| {
+            (self.indexed
+                && team.youth_label.is_none()
+                && !team.name.is_empty()
+                && team.manager >= 0)
+                .then_some((id, team.name.as_str(), team.manager, team.country))
+        })
+    }
+
+    pub(crate) fn vacant_senior_team(&self, id: i32) -> Option<&str> {
+        let team = self.teams.get(&id)?;
+        (self.indexed && team.manager == -1 && team.youth_label.is_none() && !team.name.is_empty())
+            .then_some(team.name.as_str())
+    }
+
+    pub(crate) fn has_manager(&self, staff: i32) -> bool {
+        self.teams.values().any(|team| team.manager == staff)
+    }
+
+    pub(crate) fn manager_slot(&self, id: i32, staff: i32) -> Option<u64> {
+        let team = self.teams.get(&id)?;
+        (self.indexed && team.youth_label.is_none() && team.manager == staff)
+            .then_some(team.offset + 207)
+    }
+
     pub fn read(
         input: &mut BufReader<File>,
         index: &Index,
@@ -142,6 +169,7 @@ impl NationalTeams {
             teams: HashMap::new(),
             members: HashMap::new(),
             editing: None,
+            indexed: false,
         };
         let mut valid = true;
         let mut indexed = true;
@@ -186,6 +214,7 @@ impl NationalTeams {
             }
             Ok(())
         })?;
+        result.indexed = indexed;
         if valid && indexed {
             result.editing = Editing::read(input, index, count, club_count + 2 * count, today)?;
         }
@@ -728,7 +757,10 @@ mod tests {
             ]),
             members: HashMap::from([(8, Some(20)), (9, Some(21)), (10, None)]),
             editing: None,
+            indexed: true,
         };
+        assert_eq!(teams.vacant_senior_team(20), Some("Brasil"));
+        assert_eq!(teams.vacant_senior_team(21), None);
         assert!(matches!(
             teams.call_up(8, 20, 5),
             Some(CallUp::Selected {
@@ -813,6 +845,7 @@ mod tests {
                     }),
             ),
             members: HashMap::new(),
+            indexed: true,
             editing: Some(Editing {
                 squads: vec![
                     [

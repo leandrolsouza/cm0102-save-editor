@@ -1,5 +1,8 @@
 // Diagnósticos do núcleo e da ponte Tauri. Os nomes e números capturados são parâmetros.
 export const diagnosticMessages: Readonly<Record<string, string>> = {
+  "Este jogador não pode ser transformado.": "This player cannot be transformed.",
+  "Wonderkid exige idade conhecida de até 21 anos na carreira.": "Wonderkid requires a known career age of 21 or younger.",
+  "Desfaça a edição rápida anterior dos campos afetados antes de transformar este jogador.": "Undo the earlier quick edit to the affected fields before transforming this player.",
   "Escolha uma formação de análise.": "Choose a formation to analyse.",
   "Selecione um clube do save.": "Select a club from the save.",
   "O aporte cancelaria o saldo preparado. Desfaça essa edição ou escolha outro valor.": "The credit would cancel the staged balance. Undo that edit or choose another amount.",
@@ -112,6 +115,7 @@ export const diagnosticMessages: Readonly<Record<string, string>> = {
   "A nota não pode ser gravada na escala deste registro.": "This record's scale cannot represent the rating.",
   "O cargo preferido está indisponível.": "The preferred role is unavailable.",
   "Nomeação de treinador indisponível.": "The manager appointment is unavailable.",
+  "Proposta de seleção indisponível.": "The national team offer is unavailable.",
   "Dispensa da comissão indisponível.": "The staff release is unavailable.",
   "Contrato da comissão indisponível.": "The staff contract is unavailable.",
   "Contrato indisponível para exportação.": "The contract is unavailable for export.",

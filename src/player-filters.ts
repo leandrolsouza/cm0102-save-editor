@@ -1,0 +1,245 @@
+import { directoryCountry } from "./directory-countries";
+import { locale, t } from "./i18n";
+import { attributeGroupLabel, attributeLabel } from "./attribute-labels";
+import { copy, resolveCopy } from "./profile-copy";
+import { playerSquadStatuses, playerTransferStatuses } from "./squad";
+import { playerRoleLabel, playerRoles, playerSideLabel, playerSides, type PlayerRole, type PlayerSide } from "./player-position";
+
+const affiliations = ["at_club", "without_club", "on_loan"] as const;
+const affiliationLabels = { at_club: "playersAtClub", without_club: "playersWithoutClub", on_loan: "playersOnLoan" } as const;
+const ranges = [
+  { key: "age", label: "playerAge", min: 0, max: 99 },
+  { key: "ca", label: "ca", min: 1, max: 200 },
+  { key: "pa", label: "pa", min: 1, max: 200 },
+] as const;
+
+export type PlayerFilters = {
+  role?: PlayerRole;
+  side?: PlayerSide;
+  nationality?: number;
+  affiliation?: typeof affiliations[number];
+} & Partial<Record<`${typeof ranges[number]["key"]}${"Min" | "Max"}`, number>> & Partial<FilterValues>;
+export type SearchField = [key: string, group: string, min: number, max: number];
+type FilterValues = Record<string, string | number>;
+type SearchRange = [number | null, number | null];
+
+const tabs = ["general", "contract", "reputation", "attributes"] as const;
+const clauseKeys = ["nonPromotionReleaseClause", "minimumFeeReleaseClause", "lowAppearanceReleaseClause", "relegationReleaseClause"] as const;
+const contractRanges = [
+  { key: "wage", label: "weeklyWage", max: 41_297_762 },
+  { key: "releaseFee", label: "releaseFee", max: 2_147_483_647 },
+  { key: "askingPrice", label: "clubAskingPrice", max: 2_147_483_647 },
+] as const;
+
+export function playerFiltersPayload(filters: PlayerFilters) {
+  const statRanges: Record<string, SearchRange> = {};
+  for (const key of Object.keys(filters)) {
+    const match = /^stat:([a-z_]+)(Min|Max)$/.exec(key);
+    if (match) {
+      const bounds = statRanges[match[1]] ??= [null, null];
+      bounds[match[2] === "Min" ? 0 : 1] = Number(filters[key]);
+    }
+  }
+  return { ...filters, statRanges, clauses: clauseKeys.map((key) => Number(filters[key] ?? 0)) };
+}
+
+export type NationalityOption = { id: number; label: string };
+
+function filterSelect<T extends string | number>(
+  name: string, label: string, value: T | undefined, options: T[],
+  optionLabel: (option: T) => string, escape: (value: string) => string,
+): string {
+  return `<label>${label}
+    <select name="${name}" ${options.length ? "" : "disabled"}>
+      <option value="">${t("all")}</option>
+      ${options.map((option) => `<option value="${option}"${value === option ? " selected" : ""}>${escape(optionLabel(option))}</option>`).join("")}
+    </select></label>`;
+}
+
+function rangeMarkup(key: string, label: string, min: number, max: number): string {
+  return `<fieldset class="player-filter-bounds" data-min="${min}" data-max="${max}">
+    <legend>${label}</legend>
+    <div class="player-filter-range">
+      <label>${t("filterMinimum")}<input type="text" inputmode="numeric" name="${key}Min" placeholder="${min}–${max}"></label>
+      <label>${t("filterMaximum")}<input type="text" inputmode="numeric" name="${key}Max" placeholder="${min}–${max}"></label>
+    </div>
+  </fieldset>`;
+}
+
+export function playerFiltersMarkup(
+  filters: PlayerFilters, nationalities: NationalityOption[], fields: SearchField[], escape: (value: string) => string,
+): string {
+  const countries = nationalities.map(({ id, label }) => [id, directoryCountry(label, locale).label] as const)
+    .sort((a, b) => a[1].localeCompare(b[1], locale));
+  const countryLabels = new Map(countries);
+  const tabLabels = { general: t("playerFiltersGeneral"), contract: copy("contract"), reputation: copy("attributeGroup_reputation"), attributes: copy("attributes") };
+  const select = (name: string, label: string, choices: Record<string, string>) =>
+    filterSelect(name, label, undefined, Object.keys(choices), (id) => resolveCopy(choices[id]), escape);
+  const groups = new Map<string, SearchField[]>();
+  for (const field of fields) {
+    const group = field[1];
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group)!.push(field);
+  }
+  const statLabels: Record<string, string> = {
+    club_reputation: t("playerClubReputation"), scout_throw_ins: t("playerThrowInsScout"),
+    scout_rating: t("playerScoutRating"),
+  };
+  const statRanges = (entries: SearchField[]) => entries.map(([key, , min, max]) =>
+    rangeMarkup(`stat:${key}`, statLabels[key] ?? attributeLabel(key), min, max)).join("");
+  return `
+    <dialog class="player-filters-dialog" id="player-filters-dialog" aria-labelledby="player-filters-heading">
+      <form id="player-filters-form" autocomplete="off" novalidate>
+        <header class="player-filters-header">
+          <h2 id="player-filters-heading">${t("advancedPlayerFilters")}</h2>
+          <div class="player-filter-tabs" role="tablist" aria-labelledby="player-filters-heading">
+            ${tabs.map((tab, index) => `<button class="button" type="button" role="tab" id="player-filter-tab-${tab}"
+              aria-controls="player-filter-panel-${tab}" aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}">${tabLabels[tab]}</button>`).join("")}
+          </div>
+        </header>
+        <div class="player-filters-content">
+          <section class="player-filter-panel" role="tabpanel" id="player-filter-panel-general" aria-labelledby="player-filter-tab-general">
+          <div class="player-filter-grid">
+            ${filterSelect("role", t("playerFilterPosition"), filters.role, playerRoles, playerRoleLabel, escape)}
+            ${filterSelect("side", t("playerSide"), filters.side, playerSides, playerSideLabel, escape)}
+            ${filterSelect("nationality", t("playerNationality"), filters.nationality, [...countryLabels.keys()], (id) => countryLabels.get(id) ?? "", escape)}
+            ${filterSelect("affiliation", t("playerAffiliation"), filters.affiliation, [...affiliations], (value) => t(affiliationLabels[value]), escape)}
+          </div>
+          <div class="player-filter-grid">
+            ${ranges.map(({ key, label, min, max }) => rangeMarkup(key, t(label), min, max)).join("")}
+            ${statRanges(groups.get("Geral") ?? [])}
+          </div>
+          </section>
+          <section class="player-filter-panel" role="tabpanel" id="player-filter-panel-contract" aria-labelledby="player-filter-tab-contract" hidden>
+            <div class="player-filter-grid">
+              ${select("contractKind", t("playerContractDuration"), { none: t("playerNoContract"), fixed: copy("fixedTerm"), rolling: copy("rolling"), trial: copy("trial") })}
+              ${select("contractHours", copy("workingHours"), { full: copy("fullTime"), part: copy("partTime") })}
+              ${select("agreement", t("playerTransferAgreement"), { arranged: copy("agreedTransfer"), pre_contract: copy("agreedPreContract"), unarranged: t("playerNoTransferAgreement") })}
+              ${select("transferStatus", t("playerTransferStatus"), playerTransferStatuses)}
+              ${select("squadStatus", copy("squadStatus"), playerSquadStatuses)}
+            </div>
+            <fieldset class="player-filter-clauses">
+              <legend>${t("playerReleaseClauses")}</legend>
+              <div class="player-filter-grid">${clauseKeys.map((key) => select(key, copy(key), {
+                1: t("playerClausePresent"), 2: t("playerClauseNotTriggered"), 3: t("playerClauseTriggered"),
+              })).join("")}</div>
+            </fieldset>
+            <div class="player-filter-grid">
+              ${contractRanges.map(({ key, label, max }) => rangeMarkup(key, copy(label), 0, max)).join("")}
+            </div>
+          </section>
+          <section class="player-filter-panel" role="tabpanel" id="player-filter-panel-reputation" aria-labelledby="player-filter-tab-reputation" hidden>
+            <div class="player-filter-grid">${statRanges(groups.get("Reputação") ?? [])}</div>
+          </section>
+          <section class="player-filter-panel" role="tabpanel" id="player-filter-panel-attributes" aria-labelledby="player-filter-tab-attributes" hidden>
+            ${[...groups].filter(([group]) => group !== "Reputação" && group !== "Geral").map(([group, entries]) => `
+              <section class="player-filter-attribute-group">
+                <h3>${attributeGroupLabel(group)}</h3>
+                <div class="player-filter-grid">${statRanges(entries)}</div>
+              </section>`).join("")}
+          </section>
+        </div>
+        <div class="actions player-filters-actions">
+          <button class="button" type="button" id="clear-player-filters">${t("clearPlayerFilters")}</button>
+          <button class="button" type="button" id="cancel-player-filters">${t("cancel")}</button>
+          <button class="button primary" type="submit">${t("applyPlayerFilters")}</button>
+        </div>
+      </form>
+    </dialog>`;
+}
+
+export function mountPlayerFilters(
+  section: HTMLElement, initialFilters: PlayerFilters, apply: (filters: PlayerFilters) => void,
+): void {
+  const dialog = section.querySelector<HTMLDialogElement>("#player-filters-dialog")!;
+  const openButton = section.querySelector<HTMLButtonElement>("#open-player-filters")!;
+  const form = section.querySelector<HTMLFormElement>("#player-filters-form")!;
+  const count = section.querySelector<HTMLElement>("#player-filter-count")!;
+  const controls = form.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select");
+  const content = form.querySelector<HTMLElement>(".player-filters-content")!;
+  const buttons = [...form.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const panels = [...form.querySelectorAll<HTMLElement>('[role="tabpanel"]')];
+  const activate = (index: number) => {
+    buttons.forEach((button, i) => {
+      button.setAttribute("aria-selected", String(i === index));
+      button.tabIndex = i === index ? 0 : -1;
+      panels[i].hidden = i !== index;
+    });
+    content.scrollTop = 0;
+  };
+  buttons.forEach((button, index) => {
+    button.addEventListener("click", () => activate(index));
+    button.addEventListener("keydown", (event) => {
+      const destinations: Record<string, number> = { ArrowLeft: (index + buttons.length - 1) % buttons.length,
+        ArrowRight: (index + 1) % buttons.length, Home: 0, End: buttons.length - 1 };
+      const next = destinations[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      activate(next);
+      buttons[next].focus();
+    });
+  });
+  let applied = initialFilters;
+  const populate = (filters: PlayerFilters) => {
+    for (const control of controls) {
+      control.value = String(filters[control.name] ?? "");
+      control.setCustomValidity("");
+    }
+  };
+  const update = (filters: PlayerFilters) => {
+    const active = new Set(Object.keys(filters).map((key) => key.replace(/(?:Min|Max)$/, ""))).size;
+    count.textContent = active ? `(${active})` : "";
+  };
+  const rangeInputs = [...form.querySelectorAll<HTMLElement>(".player-filter-bounds")].map((group) => {
+    const inputs = [...group.querySelectorAll<HTMLInputElement>("input")];
+    const min = Number(group.dataset.min);
+    const max = Number(group.dataset.max);
+    for (const input of inputs) {
+      const valid = (value: string) => value === "" || (
+        /^\d+$/.test(value) && value.length <= String(max).length && Number(value) >= min && Number(value) <= max
+      );
+      input.addEventListener("beforeinput", (event) => {
+        const inserted = event.data ?? event.dataTransfer?.getData("text/plain");
+        if (!inserted || !event.inputType.startsWith("insert")) return;
+        const start = input.selectionStart ?? 0;
+        const end = input.selectionEnd ?? start;
+        const next = input.value.slice(0, start) + inserted + input.value.slice(end);
+        if (!valid(next)) event.preventDefault();
+      });
+      input.addEventListener("input", () => {
+        if (!valid(input.value)) input.value = "";
+        inputs[1].setCustomValidity("");
+      });
+    }
+    return inputs;
+  });
+  openButton.addEventListener("click", () => {
+    populate(applied);
+    dialog.showModal();
+  });
+  section.querySelector("#cancel-player-filters")!.addEventListener("click", () => dialog.close());
+  update(initialFilters);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const filters: PlayerFilters = {};
+    for (const control of controls) {
+      if (control.value) {
+        const numeric = control instanceof HTMLInputElement || ["nationality", "squadStatus", "transferStatus"].includes(control.name);
+        filters[control.name] = numeric ? Number(control.value) : control.value;
+      }
+    }
+    for (const [min, max] of rangeInputs) {
+      if (min.value && max.value && Number(min.value) > Number(max.value)) {
+        activate(panels.findIndex((panel) => panel.contains(max)));
+        max.setCustomValidity(t("playerFilterInvalidRange"));
+        max.reportValidity();
+        return;
+      }
+    }
+    applied = filters;
+    update(filters);
+    dialog.close();
+    apply(filters);
+  });
+  section.querySelector("#clear-player-filters")!.addEventListener("click", () => populate({}));
+}

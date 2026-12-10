@@ -10,7 +10,7 @@ import { locale, t } from "./i18n";
 import { playerPositionFitBadge, type PlayerPositionFit } from "./player-position";
 import { resolveCopy } from "./profile-copy";
 import { staffAttributeLabel } from "./staff";
-import type { SearchOption } from "./search-combo";
+import { mountSearchCombo, searchCombo, type SearchOption } from "./search-combo";
 
 export type OverviewClub = { id: number; name: string };
 const quickActions = {
@@ -22,6 +22,12 @@ const quickActions = {
   destroy_rival: "quickDestroyRival",
 } as const;
 type QuickAction = keyof typeof quickActions;
+const quickActionGroups = [
+  ["quickGroupRecovery", ["fitness", "morale", "recover", "heal", "suspensions"]],
+  ["quickGroupPerformance", ["abilities", "attributes", "staff"]],
+  ["quickGroupContracts", ["renew_contracts", "renew_staff_contracts"]],
+  ["clubFinanceShortcut", ["cash"]],
+] as const;
 const attributePresets = {
   goalkeeper: "quickGoalkeeper",
   full_back: "quickFullBack",
@@ -48,7 +54,7 @@ const staffPresets = {
 } as const;
 type StaffPreset = keyof typeof staffPresets;
 type QuickStageTarget = "squad" | "staff" | "staff_renewal";
-export type QuickSquadBatch = { id: number; action: QuickAction; field: string; club: string };
+export type QuickSquadBatch = { id: number; action: QuickAction | "world_class" | "wonderkid"; field: string; club: string };
 
 type QuickPlan = {
   id: number;
@@ -153,10 +159,13 @@ function quickInputs(state: OverviewState, escape: OverviewOptions["escape"]): s
 
 type OverviewOptions = {
   managedClubs: OverviewClub[];
+  careerDate: string;
   escape: (text: string) => string;
   openClub: (club: OverviewClub, section: "identity" | "finance") => void;
   openRoster: (club: OverviewClub) => void;
   run: (action: () => Promise<void>) => void;
+  loadNationalOffers: (query: string, start: number) => Promise<{ items: SearchOption<number>[]; total: number }>;
+  prepareNationalOffer: (id: number) => Promise<void>;
   prepare: (id: number, players: number[] | null, target: QuickStageTarget) => Promise<void>;
   prepareRival: (id: number, selected: number[], cash: boolean, slots: Record<number, number>) => Promise<void>;
   loadRivals: (query: string, start: number) => Promise<{ items: SearchOption<OverviewClub>[]; total: number }>;
@@ -175,14 +184,24 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
   const selectable = state.field === "abilities" || state.field === "attributes" || staffPicker || renewal;
   const preset = state.field === "attributes" ? state.preset : undefined;
   const previewRequired = Boolean(preset) || staff || renewal || rival;
+  const actionButton = (field: QuickAction) => {
+    const actionIcon = field === "destroy_rival" ? "club" : field === "staff" ? "roster"
+      : field === "renew_contracts" || field === "renew_staff_contracts" ? "calendar" : field;
+    return `<button type="button" class="button" data-quick-field="${field}"
+      aria-pressed="${state.field === field}">${icon(actionIcon)}<span>${quickSquadLabel(field)}</span></button>`;
+  };
   root.innerHTML = `
     <section class="save-overview" aria-labelledby="overview-heading">
       <h1 id="overview-heading" class="sr-only">${t("overviewNav")}</h1>
       <section class="panel overview-club" aria-labelledby="overview-club-heading">
-        <h2 id="overview-club-heading">${club ? escape(club.name) : t("club")}</h2>
+        <div class="overview-club-identity">
+          <h2 id="overview-club-heading">${club ? escape(club.name) : t("club")}</h2>
+          ${club && options.careerDate ? `<p class="muted overview-career-date">${icon("calendar")}${escape(t("careerDate", { date: options.careerDate }))}</p>` : ""}
+        </div>
         ${club ? `
           <div class="overview-actions">
             <button id="overview-open-club" class="button" type="button">${icon("club")}${t("myClub")}</button>
+            <button id="overview-national-offer" class="button" type="button">${icon("club")}${t("nationalManagerOffer")}</button>
             <button id="overview-roster" class="button" type="button">${icon("roster")}${t("roster")}</button>
             <button id="overview-finance" class="button" type="button">${icon("finance")}${t("clubFinanceShortcut")}</button>
           </div>` : managedClubs.length ? `<ul class="overview-managed-clubs">${managedClubs.map(({ name }) => `<li>${escape(name)}</li>`).join("")}</ul>`
@@ -194,27 +213,36 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
           <form id="overview-quick-form" autocomplete="off">
             <fieldset class="overview-quick-fields">
               <legend class="sr-only">${t("quickSquad")}</legend>
-              <div class="overview-operations">
-                ${(Object.keys(quickActions) as QuickAction[]).map((field) => `<button type="button" class="button" data-quick-field="${field}" aria-pressed="${state.field === field}">${icon(field === "destroy_rival" ? "club" : field === "staff" ? "roster" : field === "renew_contracts" || field === "renew_staff_contracts" ? "calendar" : field)}${quickSquadLabel(field)}</button>`).join("")}
+              <div class="overview-quick-layout">
+                <div class="overview-operations">
+                  ${quickActionGroups.map(([label, actions]) => `<section class="overview-operation-group" aria-labelledby="${label}">
+                    <h3 id="${label}">${t(label)}</h3>
+                    ${actions.map(actionButton).join("")}
+                  </section>`).join("")}
+                  <div class="overview-rival-action">${actionButton("destroy_rival")}</div>
+                </div>
+                <section class="overview-quick-settings" aria-labelledby="overview-action-heading">
+                  <h3 id="overview-action-heading">${quickSquadLabel(state.field)}</h3>
+                  <div class="overview-quick-inputs">
+                    ${state.field !== "cash" && !staffPicker && !rival ? `<div><label for="overview-squad">${t("team")}</label>
+                      <select id="overview-squad">
+                        <option value=""${state.squad === null ? " selected" : ""}>${t("all")}</option>
+                        <option value="1"${state.squad === 1 ? " selected" : ""}>${t("firstTeam")}</option>
+                        <option value="2"${state.squad === 2 ? " selected" : ""}>${t("reserves")}</option>
+                      </select>
+                    </div>` : ""}
+                    ${rival ? rivalInputs() : quickInputs(state, escape)}
+                    ${selectable && !previewRequired ? `<button class="button" id="quick-choose-players" type="button" aria-haspopup="dialog" aria-describedby="quick-selection-status">${icon("roster")}${t("quickChoosePlayers")}</button>` : ""}
+                  </div>
+                  ${selectable ? '<p class="muted overview-quick-hint" id="quick-selection-status" role="status" hidden></p>' : ""}
+                  ${state.field === "abilities" ? `<p class="muted overview-quick-hint" id="quick-ability-hint">${t("quickAbilityHelp")}</p>` : ""}
+                  ${state.field === "cash" ? `<p class="muted overview-quick-hint" id="quick-cash-hint">${t("quickCashHelp")}</p>` : ""}
+                  <p id="overview-quick-error" role="alert" class="overview-quick-error" hidden></p>
+                  <button class="button primary overview-quick-submit" type="submit"${previewRequired ? ' aria-haspopup="dialog"' : ""}>${icon("check")}${t(previewRequired ? "quickPreviewAttributes" : "stageChanges")}</button>
+                </section>
               </div>
-              <div class="overview-quick-inputs">
-                ${state.field !== "cash" && !staffPicker && !rival ? `<div><label for="overview-squad">${t("team")}</label>
-                  <select id="overview-squad">
-                    <option value=""${state.squad === null ? " selected" : ""}>${t("all")}</option>
-                    <option value="1"${state.squad === 1 ? " selected" : ""}>${t("firstTeam")}</option>
-                    <option value="2"${state.squad === 2 ? " selected" : ""}>${t("reserves")}</option>
-                  </select>
-                </div>` : ""}
-                ${rival ? rivalInputs() : quickInputs(state, escape)}
-                ${selectable && !previewRequired ? `<button class="button" id="quick-choose-players" type="button" aria-haspopup="dialog" aria-describedby="quick-selection-status">${icon("roster")}${t("quickChoosePlayers")}</button>` : ""}
-                <button class="button primary" type="submit"${previewRequired ? ' aria-haspopup="dialog"' : ""}>${icon("check")}${t(previewRequired ? "quickPreviewAttributes" : "stageChanges")}</button>
-              </div>
-              ${selectable ? '<p class="muted overview-quick-hint" id="quick-selection-status" role="status" hidden></p>' : ""}
-              ${state.field === "abilities" ? `<p class="muted overview-quick-hint" id="quick-ability-hint">${t("quickAbilityHelp")}</p>` : ""}
-              ${state.field === "cash" ? `<p class="muted overview-quick-hint" id="quick-cash-hint">${t("quickCashHelp")}</p>` : ""}
             </fieldset>
           </form>
-          <p id="overview-quick-error" role="alert" class="overview-quick-error" hidden></p>
           ${rival ? rivalPreview() : ""}
           ${selectable ? `<dialog id="quick-player-dialog" class="quick-player-dialog${previewRequired ? " quick-preset-dialog" : ""}" aria-labelledby="quick-player-heading">
             <header class="quick-picker-header">
@@ -250,6 +278,45 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
 
   if (!club) return;
   root.querySelector("#overview-open-club")!.addEventListener("click", () => options.openClub(club, "identity"));
+  const nationalDialog = document.createElement("dialog");
+  nationalDialog.className = "national-offer-dialog";
+  nationalDialog.setAttribute("aria-labelledby", "national-offer-heading");
+  nationalDialog.innerHTML = `<form autocomplete="off">
+    <h2 id="national-offer-heading">${t("nationalManagerOffer")}</h2>
+    <p id="national-offer-hint" class="muted">${t("nationalManagerOfferHint")}</p>
+    <label for="national-offer-team">${t("nationalManagerOfferTeam")}</label>
+    ${searchCombo("national-offer-team", { name: "team", choice: "", describedBy: "national-offer-hint" })}
+    <p class="error" role="alert" data-national-error hidden></p>
+    <div class="overview-actions">
+      <button class="button" type="button" data-national-cancel>${t("cancel")}</button>
+      <button class="button primary" type="submit">${t("nationalManagerOfferPrepare")}</button>
+    </div>
+  </form>`;
+  root.append(nationalDialog);
+  const nationalInput = nationalDialog.querySelector<HTMLInputElement>("#national-offer-team")!;
+  const nationalForm = nationalDialog.querySelector<HTMLFormElement>("form")!;
+  const nationalSubmit = nationalDialog.querySelector<HTMLButtonElement>('[type="submit"]')!;
+  const nationalError = nationalDialog.querySelector<HTMLElement>("[data-national-error]")!;
+  mountSearchCombo(nationalInput, { load: options.loadNationalOffers, minLength: 0, pageSize: 15 });
+  root.querySelector("#overview-national-offer")!.addEventListener("click", () => nationalDialog.showModal());
+  nationalDialog.querySelector("[data-national-cancel]")!.addEventListener("click", () => nationalDialog.close());
+  nationalForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const team = new FormData(nationalForm).get("team");
+    if (typeof team !== "string" || !team || nationalSubmit.disabled) return;
+    nationalError.hidden = true;
+    nationalSubmit.disabled = true;
+    options.run(async () => {
+      try {
+        await options.prepareNationalOffer(Number(team));
+      } catch (reason) {
+        nationalError.textContent = editorError(reason);
+        nationalError.hidden = false;
+      } finally {
+        nationalSubmit.disabled = false;
+      }
+    });
+  });
   root.querySelector("#overview-roster")!.addEventListener("click", () => options.openRoster(club));
   root.querySelector("#overview-finance")!.addEventListener("click", () => options.openClub(club, "finance"));
 

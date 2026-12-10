@@ -8,7 +8,7 @@ import { mountSearchCombo, searchCombo } from "./search-combo";
 import { mountClubHonours, type PodiumEdit } from "./club-honours";
 import { mountClubClauses } from "./club-clauses";
 import { fieldHelp, fieldHelpLabel } from "./field-help";
-import { moneyFormData, moneyMarkup, mountMoneyInputs } from "./money-display";
+import { moneyFormData, moneyInPounds, moneyMarkup, mountMoneyInputs, setMoneyInputPounds } from "./money-display";
 import { profileActionRow, syncProfileEditStatus } from "./profile-actions";
 
 export const clubSections = {
@@ -74,13 +74,21 @@ const referenceOptions: Partial<Record<Field["control"], string>> = {
 const contextualClubFields = new Set(["stadium_ownership", "match_day", "capacity", "alternate_capacity", "training", "last_position", "last_division"]);
 const financeSummaryFields = new Set(["financial_status", "wages", "saved_transfer_budget_estimate", "prepared_transfer_budget_estimate", "chairman"]);
 const financeOverviewFields = new Set(["balance", "transfer_budget_adjustment"]);
+const budgetProjectionFields = new Set([
+  "investment_credit", "transfer_income", "transfer_expenses", "stadium", "capacity",
+  "stadium_ownership", "professional_status", "reputation", "attendance", "training", "public_listing",
+]);
+
+function affectsBudgetProjection(key: string): boolean {
+  return budgetProjectionFields.has(key) || key.startsWith("installment_");
+}
 
 export function mountClubProfile(
   root: HTMLElement,
   profile: ClubProfile,
   changes: () => readonly ClubChange[],
   section: ClubSection,
-  backLabel: "staff" | "reviewShort" | "clubs" | "overviewNav" | "recruitment" | "recruitmentDepth",
+  breadcrumb: string,
   escape: (text: string) => string,
   work: (action: () => Promise<void>) => Promise<void>,
   submit: (fields: Fields, section: ClubSection, period: FinancePeriod) => Promise<void>,
@@ -200,7 +208,10 @@ export function mountClubProfile(
     const reciprocal = field.rival_reciprocal == null ? "" : `<div data-rival-reciprocal="${key}">
       <button type="button" class="button">${field.rival_reciprocal ? copy("removeReciprocalLink") : copy("addLinkAtTheOtherClub")}</button>
     </div>`;
-    return `<div class="club-field">${heading}<div class="field-body">${control}${note}${reciprocal}</div></div>`;
+    const budgetGoal = key === "transfer_budget_adjustment" && profile.fields.some(({ key }) => key === "balance")
+      ? `<button class="button" type="button" data-budget-goal>${copy("useBalanceAsBudgetGoal")}</button>
+        <div class="club-budget-goal" data-budget-goal-preview role="status"></div>` : "";
+    return `<div class="club-field">${heading}<div class="field-body">${control}${note}${reciprocal}${budgetGoal}</div></div>`;
   }
 
   function recordFields(title: string, fields: Field[], instructions = ""): string {
@@ -265,7 +276,7 @@ export function mountClubProfile(
 
   root.innerHTML = `<section class="profile-sheet" aria-labelledby="club-heading">
     <header class="profile-header">
-      <button class="back" type="button" data-action="back-club">‹ <span data-i18n="${backLabel}"></span></button>
+      ${breadcrumb}
       <div class="profile-heading"><h1 id="club-heading" tabindex="-1">${escape(profile.name)}</h1></div>
       <nav class="actions profile-nav" data-i18n-label="clubNavigation">
         ${Object.entries(clubSections).map(([key, label]) =>
@@ -638,6 +649,64 @@ export function mountClubProfile(
   }
   function dirty(): boolean {
     return Object.keys(readChanges()).length > 0;
+  }
+  const goalButton = form.querySelector<HTMLButtonElement>("[data-budget-goal]");
+  const goalPreview = form.querySelector<HTMLElement>("[data-budget-goal-preview]");
+  const budgetAdjustment = form.querySelector<HTMLInputElement>("#transfer_budget_adjustment");
+  const balanceInput = form.querySelector<HTMLInputElement>("#balance");
+  const savedBalance = profile.fields.find(({ key }) => key === "balance")?.value;
+  if (goalButton && goalPreview && budgetAdjustment) {
+    function currentBalance(): string | null {
+      return balanceInput ? moneyInPounds(balanceInput) : savedBalance ?? null;
+    }
+    function hasOtherBudgetDrafts(): boolean {
+      return Object.keys(readChanges()).some(affectsBudgetProjection);
+    }
+    const showGoalPreview = (message: string, warning = false) => {
+      goalPreview.textContent = message;
+      goalPreview.classList.toggle("club-budget-goal-warning", warning);
+    };
+    const clearGoalOnEdit = (event: Event) => {
+      const field = event.target;
+      if (field instanceof Element && (field === balanceInput || field === budgetAdjustment || affectsBudgetProjection(field.id))) {
+        showGoalPreview("");
+      }
+    };
+    form.addEventListener("input", clearGoalOnEdit);
+    form.addEventListener("change", clearGoalOnEdit);
+    goalButton.addEventListener("click", () => {
+      const balance = currentBalance();
+      if (!balance || (balanceInput && !balanceInput.validity.valid)) {
+        showGoalPreview(copy("budgetGoalNeedsValidBalance"), true);
+        return;
+      }
+      if (BigInt(balance) <= 0n) {
+        showGoalPreview(copy("budgetGoalNeedsPositiveBalance"), true);
+        return;
+      }
+      if (hasOtherBudgetDrafts()) {
+        showGoalPreview(copy("budgetGoalStageOtherInputs"), true);
+        return;
+      }
+      void work(async () => {
+        const originalAdjustment = moneyInPounds(budgetAdjustment);
+        const goal = await invoke<[number, string] | null>("preview_club_transfer_budget_goal", { id: profile.id, balance });
+        if (!form.isConnected || currentBalance() !== balance || hasOtherBudgetDrafts() ||
+            moneyInPounds(budgetAdjustment) !== originalAdjustment) return;
+        if (!goal) {
+          showGoalPreview(copy("budgetGoalUnavailable"), true);
+          return;
+        }
+        const [adjustment, estimate] = goal;
+        setMoneyInputPounds(budgetAdjustment, String(adjustment));
+        const summary = copy("budgetGoalPreview", displayMoney(balance), displayMoney(adjustment), displayMoney(estimate));
+        const difference = BigInt(estimate) - BigInt(balance);
+        const warning = difference < 0n ? copy("budgetGoalBelowTarget")
+          : difference > 0n ? copy("budgetGoalAboveTarget") : "";
+        showGoalPreview(warning ? `${summary} ${warning}` : summary, !!warning);
+        syncButton();
+      });
+    });
   }
   function prepareSwap(field: string, selection: number, submit: (id: number) => Promise<void>): void {
     if (dirty()) {

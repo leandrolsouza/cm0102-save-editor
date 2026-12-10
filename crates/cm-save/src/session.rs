@@ -56,6 +56,8 @@ mod club_profile;
 mod player_interest;
 #[path = "player_position.rs"]
 mod player_position;
+#[path = "player_search.rs"]
+mod player_search;
 #[path = "quick_squad.rs"]
 mod quick_squad;
 #[path = "recruitment.rs"]
@@ -71,9 +73,12 @@ pub use club_profile::{
     StaffRenewalPreview, StaffSearch,
 };
 pub use player_position::PlayerPosition;
+pub use player_search::{
+    PlayerContractFilters, PlayerSearchField, PlayerStatRange, player_search_fields,
+};
 pub use quick_squad::{
-    QuickAttributePreset, QuickPresetFit, QuickSquadAction, QuickSquadField, QuickSquadPreview,
-    QuickSquadRow, QuickSuggestionSide,
+    PlayerTransformation, QuickAttributePreset, QuickPresetFit, QuickSquadAction, QuickSquadField,
+    QuickSquadPreview, QuickSquadRow, QuickSuggestionSide, TransformationSummary,
 };
 pub use recruitment::{RecruitmentCandidate, RecruitmentDepth, RecruitmentSelection};
 
@@ -120,6 +125,7 @@ pub struct Club {
     offset: u64,
     nation: i32,
     division: i32,
+    reputation: u16,
     secondary_competition: i32,
     stadiums: [i32; 2],
     rivals: [i32; 3],
@@ -134,6 +140,26 @@ pub struct Abilities {
     pub pa: i16,
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct PlayerFilters<'a> {
+    pub role: Option<&'a str>,
+    pub side: Option<&'a str>,
+    pub nationality: Option<i32>,
+    pub age: (Option<i16>, Option<i16>),
+    pub ca: (Option<i16>, Option<i16>),
+    pub pa: (Option<i16>, Option<i16>),
+    pub affiliation: Option<PlayerAffiliation>,
+    pub contract: PlayerContractFilters<'a>,
+    pub stat_ranges: &'a [PlayerStatRange<'a>],
+}
+
+#[derive(Clone, Copy)]
+pub enum PlayerAffiliation {
+    AtClub,
+    WithoutClub,
+    OnLoan,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum PlayerOrder {
     NameDescending,
@@ -143,6 +169,10 @@ pub enum PlayerOrder {
     CurrentDescending,
     PotentialAscending,
     PotentialDescending,
+    ScoutRatingAscending,
+    ScoutRatingDescending,
+    AgeAscending,
+    AgeDescending,
 }
 
 impl Abilities {
@@ -294,6 +324,7 @@ struct Country {
     continent: i32,
     national_stadium: i32,
     active_league: bool,
+    national_management_rating: i32,
     label: String,
     search: String,
     archive_year: Option<u16>,
@@ -488,6 +519,7 @@ impl Session {
                 offset,
                 nation: i32_at(row, CLUB_NATION_OFFSET),
                 division: i32_at(row, CLUB_DIVISION_OFFSET),
+                reputation: club_profile::saved_club_reputation(row),
                 secondary_competition: i32_at(row, SECONDARY_COMPETITION_OFFSET),
                 stadiums: club_profile::stadium_links(row),
                 rivals: club_profile::rival_links(row),
@@ -1136,17 +1168,92 @@ impl Session {
         start: usize,
         limit: usize,
     ) -> Page<&Player> {
+        self.find_players_matching(query, order, start, limit, |player| {
+            club_id.is_none_or(|id| self.prepared_player_club(player) == Some(id))
+                && squad.is_none_or(|team| self.club_team(player) == team)
+        })
+    }
+
+    pub fn filter_players(
+        &self,
+        query: &str,
+        club_id: Option<i32>,
+        order: Option<PlayerOrder>,
+        filters: PlayerFilters<'_>,
+        start: usize,
+        limit: usize,
+    ) -> Page<&Player> {
+        let stat_ranges = player_search::resolve_stat_ranges(filters.stat_ranges);
+        self.find_players_matching(query, order, start, limit, |player| {
+            let new_loan = self.new_loan_edits.get(&player.id);
+            let club = self.player_directory_club(player);
+            let abilities = self.pending(player).unwrap_or(player.abilities);
+            club_id.is_none_or(|id| club == Some(id))
+                && filters
+                    .affiliation
+                    .is_none_or(|affiliation| match affiliation {
+                        PlayerAffiliation::AtClub => club.is_some(),
+                        PlayerAffiliation::WithoutClub => {
+                            self.release_edits.contains_key(&player.id)
+                                || (player.without_club
+                                    && player.no_loan_link
+                                    && new_loan.is_none())
+                        }
+                        PlayerAffiliation::OnLoan => {
+                            new_loan.is_some() || player.contracts.loan.is_some()
+                        }
+                    })
+                && (filters.role.is_none() && filters.side.is_none()
+                    || self
+                        .player_position(player)
+                        .matches_filters(filters.role, filters.side))
+                && filters.nationality.is_none_or(|id| {
+                    self.identity_edits
+                        .get(&player.id)
+                        .map_or(player.nations, |identity| identity.nations)
+                        .contains(&id)
+                })
+                && matches_player_range(filters.age, || self.player_age(player))
+                && matches_player_range(filters.ca, || valid_ability(abilities.ca))
+                && matches_player_range(filters.pa, || valid_ability(abilities.pa))
+                && self.matches_player_contract(player, filters.contract)
+                && stat_ranges.as_ref().is_some_and(|ranges| {
+                    ranges.is_empty()
+                        || self.matches_player_stats(player, club, abilities.ca, ranges)
+                })
+        })
+    }
+
+    pub fn player_directory_club(&self, player: &Player) -> Option<i32> {
+        if self.release_edits.contains_key(&player.id) {
+            return None;
+        }
+        self.new_loan_edits
+            .get(&player.id)
+            .map(|loan| loan.destination)
+            .or_else(|| self.prepared_player_club(player))
+    }
+
+    fn find_players_matching(
+        &self,
+        query: &str,
+        order: Option<PlayerOrder>,
+        start: usize,
+        limit: usize,
+        matches_filters: impl Fn(&Player) -> bool,
+    ) -> Page<&Player> {
         let query = fold_search(query);
-        let matches = self.players.iter().filter(|p| {
-            matches_query(&p.search, &query)
-                && club_id.is_none_or(|id| self.prepared_player_club(p) == Some(id))
-                && squad.is_none_or(|team| self.club_team(p) == team)
-        });
+        let matches = self
+            .players
+            .iter()
+            .filter(|p| matches_query(&p.search, &query) && matches_filters(p));
         let Some(order) = order else {
             return page(matches, start, limit);
         };
         let mut players: Vec<_> = matches.collect();
         let abilities = |player: &&Player| self.pending(player).unwrap_or(player.abilities);
+        // IEEE-754 bits preserve order for the finite non-negative percentages.
+        let scout_key = |player: &&Player| self.player_scout_rating(player).to_bits();
         match order {
             PlayerOrder::NameDescending => {
                 players.sort_by_cached_key(|p| Reverse(fold_search(&p.name)))
@@ -1165,6 +1272,18 @@ impl Session {
             PlayerOrder::PotentialDescending => {
                 players.sort_by_cached_key(|p| Reverse(abilities(p).pa))
             }
+            PlayerOrder::ScoutRatingAscending => players.sort_by_cached_key(scout_key),
+            PlayerOrder::ScoutRatingDescending => {
+                players.sort_by_cached_key(|p| Reverse(scout_key(p)))
+            }
+            PlayerOrder::AgeAscending => players.sort_by_cached_key(|player| {
+                let age = self.player_age(player);
+                (age.is_none(), age)
+            }),
+            PlayerOrder::AgeDescending => players.sort_by_cached_key(|player| {
+                let age = self.player_age(player);
+                (age.is_none(), Reverse(age))
+            }),
         }
         Page {
             total: players.len(),
@@ -1309,6 +1428,25 @@ impl Session {
             start,
             limit,
         )
+    }
+
+    pub fn player_nationalities(&self) -> Vec<ClubOption> {
+        self.countries
+            .iter()
+            .map(|country| ClubOption {
+                id: country.id,
+                label: country.label.clone(),
+                detail: None,
+            })
+            .collect()
+    }
+
+    pub fn player_age(&self, player: &Player) -> Option<i16> {
+        let birth = self
+            .identity_edits
+            .get(&player.id)
+            .map_or(player.birth, |identity| identity.birth);
+        Date::decode(birth[..8].try_into().unwrap())?.age_at(self.current_date?)
     }
 
     pub fn academy_arrival(&self, player: &Player) -> Option<String> {
@@ -4694,6 +4832,7 @@ impl Session {
             ]);
             length = expanded.offset + expanded.size;
         }
+        length = self.export_national_manager_change(&mut output, length, &mut edits)?;
         edits.sort_unstable_by_key(|edit| edit.offset);
         let mut buffer = vec![
             0;
@@ -5021,6 +5160,7 @@ fn read_countries(
                 continent: i32_at(row, 113),
                 national_stadium: i32_at(row, 128),
                 active_league: row[284] != 0,
+                national_management_rating: i32_at(row, 136),
                 label,
                 search,
                 archive_year: archive_cutoff(row)
@@ -5165,6 +5305,20 @@ fn name_at(names: &[String], index: i32) -> &str {
         .get(index as usize)
         .map(|name| name.trim())
         .unwrap_or_default()
+}
+
+fn matches_player_range<T: Ord>(
+    (min, max): (Option<T>, Option<T>),
+    value: impl FnOnce() -> Option<T>,
+) -> bool {
+    (min.is_none() && max.is_none())
+        || value().is_some_and(|value| {
+            min.is_none_or(|min| value >= min) && max.is_none_or(|max| value <= max)
+        })
+}
+
+fn valid_ability(value: i16) -> Option<i16> {
+    (1..=200).contains(&value).then_some(value)
 }
 
 fn fold_search(value: &str) -> String {

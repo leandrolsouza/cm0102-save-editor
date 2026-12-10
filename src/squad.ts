@@ -40,7 +40,7 @@ const recoveryFields = [
   { key: "full_days", label: copy("daysUntilFullRecovery"), shortLabel: copy("recoveryDays") },
 ] as const;
 
-const roles = {
+export const playerSquadStatuses = {
   1: copy("indispensable"),
   2: copy("importantFirstTeamPlayer"),
   3: copy("rotation"),
@@ -49,15 +49,15 @@ const roles = {
   6: copy("promisingYoungster"),
   7: copy("notNeeded"),
 };
-const transfer = { 0: copy("unavailable"), 1: copy("transferListed"), 2: copy("availableForLoan") };
+export const playerTransferStatuses = { 0: copy("unavailable"), 1: copy("transferListed"), 2: copy("availableForLoan") };
 const fields: { key: keyof Omit<SquadState, "injury">; label: string; scale?: number; options?: Record<number, string> }[] = [
   { key: "club_team", label: copy("clubSquad"), options: { 1: copy("firstTeam"), 2: copy("reserves"), 3: copy("linkedTeam") } },
   { key: "morale", label: copy("morale") },
   { key: "fitness", label: copy("baseCondition"), scale: 100 },
   { key: "match_fitness", label: copy("matchFitness"), scale: 100 },
   { key: "shirt_number", label: copy("shirtNumber") },
-  { key: "squad_status", label: copy("squadStatus"), options: roles },
-  { key: "transfer_status", label: copy("availability"), options: transfer },
+  { key: "squad_status", label: copy("squadStatus"), options: playerSquadStatuses },
+  { key: "transfer_status", label: copy("availability"), options: playerTransferStatuses },
   { key: "asking_price", label: copy("clubAskingPrice") },
 ];
 function format(field: (typeof fields)[number], value: number | null): string {

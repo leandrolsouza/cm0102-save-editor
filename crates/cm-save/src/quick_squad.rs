@@ -1,6 +1,10 @@
 use super::*;
 use crate::InjuryRecovery;
 
+#[path = "player_transformation.rs"]
+mod player_transformation;
+pub use player_transformation::{PlayerTransformation, TransformationSummary};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuickSquadField {
     Fitness,
@@ -153,6 +157,10 @@ pub enum QuickSquadAction {
         goalkeeping: bool,
     },
     AttributePreset(QuickAttributePreset),
+    TransformPlayer {
+        preset: PlayerTransformation,
+        reputation: bool,
+    },
     RenewContracts {
         years: u8,
     },
@@ -172,6 +180,7 @@ impl QuickSquadAction {
             Self::Cash(_) => "cash",
             Self::Abilities { .. } => "abilities",
             Self::Attributes { .. } | Self::AttributePreset(_) => "attributes",
+            Self::TransformPlayer { preset, .. } => preset.key(),
             Self::RenewContracts { .. } => "renew_contracts",
             Self::DestroyRival { .. } => "destroy_rival",
         }
@@ -218,12 +227,29 @@ pub struct QuickSquadPreview {
     pub unchanged: usize,
     pub already_staged: usize,
     pub injury_slots: usize,
+    pub transformation: Option<TransformationSummary>,
+}
+
+impl QuickSquadPreview {
+    fn empty(id: u32) -> Self {
+        Self {
+            id,
+            rows: Vec::new(),
+            balance: None,
+            skipped: 0,
+            unchanged: 0,
+            already_staged: 0,
+            injury_slots: 0,
+            transformation: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
 struct Request {
     club: i32,
     squad: Option<u8>,
+    player: Option<i32>,
     action: QuickSquadAction,
 }
 
@@ -575,7 +601,10 @@ impl Session {
                     }
                 }
             }
-            Action::Cash(_) | Action::RenewContracts { .. } | Action::DestroyRival { .. } => {
+            Action::Cash(_)
+            | Action::RenewContracts { .. }
+            | Action::DestroyRival { .. }
+            | Action::TransformPlayer { .. } => {
                 unreachable!()
             }
             Action::AttributePreset(preset) => {
@@ -791,6 +820,12 @@ impl Session {
 
     fn quick_squad_plan(&mut self, id: u32, request: Request) -> Result<QuickSquadPreview> {
         use QuickSquadAction::*;
+        let mut preview = QuickSquadPreview::empty(id);
+        if let TransformPlayer { preset, reputation } = request.action {
+            let player = self.player(request.player.ok_or_else(stale_preview)?)?;
+            self.plan_player_transformation(player, preset, reputation, &mut preview)?;
+            return Ok(preview);
+        }
         if self.club(request.club).is_none()
             || request
                 .squad
@@ -820,15 +855,6 @@ impl Session {
         if !valid {
             return Err(invalid("Informe um mínimo válido para a edição rápida."));
         }
-        let mut preview = QuickSquadPreview {
-            id,
-            rows: Vec::new(),
-            balance: None,
-            skipped: 0,
-            unchanged: 0,
-            already_staged: 0,
-            injury_slots: 0,
-        };
         if let Cash(credit) = request.action {
             preview.balance = Some(self.plan_quick_balance(request.club, credit)?);
             return Ok(preview);
@@ -869,17 +895,21 @@ impl Session {
         squad: Option<u8>,
         action: QuickSquadAction,
     ) -> Result<QuickSquadPreview> {
+        self.preview_quick_request(Request {
+            club,
+            squad,
+            player: None,
+            action,
+        })
+    }
+
+    fn preview_quick_request(&mut self, request: Request) -> Result<QuickSquadPreview> {
         self.quick_squad.preview = None;
         let id = self
             .quick_squad
             .next_id
             .checked_add(1)
             .ok_or_else(stale_preview)?;
-        let request = Request {
-            club,
-            squad,
-            action,
-        };
         let preview = self.quick_squad_plan(id, request)?;
         self.quick_squad.next_id = id;
         self.quick_squad.preview = Some((request, preview.clone()));
@@ -900,6 +930,8 @@ impl Session {
             return Err(stale_preview());
         }
         if matches!(request.action, QuickSquadAction::DestroyRival { .. })
+            || (matches!(request.action, QuickSquadAction::TransformPlayer { .. })
+                && players.is_some())
             || (matches!(request.action, QuickSquadAction::RenewContracts { .. })
                 && players.is_none())
         {
@@ -1053,17 +1085,14 @@ impl Session {
     pub fn quick_squad_batches(
         &self,
         player: i32,
-    ) -> impl Iterator<Item = (u32, QuickSquadAction, QuickSquadField, &Club)> {
+    ) -> impl Iterator<Item = (u32, QuickSquadAction, QuickSquadField, Option<&Club>)> {
         self.quick_squad
             .batches
             .iter()
             .flat_map(move |(&id, (request, rows))| {
                 rows.iter()
                     .filter(move |row| row.player_id == player)
-                    .filter_map(move |row| {
-                        self.club(request.club)
-                            .map(|club| (id, request.action, row.field, club))
-                    })
+                    .map(move |row| (id, request.action, row.field, self.club(request.club)))
             })
     }
 
@@ -1091,12 +1120,20 @@ impl Session {
     }
 
     pub(super) fn undo_quick_squad_player(&mut self, player: i32, key: &str) -> Result<bool> {
-        let row = self.quick_squad.batches.values().find_map(|(_, rows)| {
-            rows.iter()
-                .find(|row| row.player_id == player && row.field.review_key() == key)
-                .cloned()
-        });
-        if let Some(row) = row {
+        let row = self
+            .quick_squad
+            .batches
+            .iter()
+            .find_map(|(&id, (request, rows))| {
+                rows.iter()
+                    .find(|row| row.player_id == player && row.field.review_key() == key)
+                    .map(|row| (id, request.action, row.clone()))
+            });
+        if let Some((id, action, row)) = row {
+            if matches!(action, QuickSquadAction::TransformPlayer { .. }) {
+                self.undo_quick_squad(id)?;
+                return Ok(true);
+            }
             let field = row.field;
             self.apply_quick_rows(&[row], true)?;
             self.quick_squad

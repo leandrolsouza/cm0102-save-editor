@@ -9,6 +9,7 @@ const CURRENCY_OFFSET: usize = 12;
 pub struct GameCurrency {
     pub index: u8,
     pub multiplier: f64,
+    pub euro_rate: Option<f64>,
 }
 
 pub fn game_currency(save: Option<&Path>, installation: Option<&Path>) -> Option<GameCurrency> {
@@ -23,11 +24,39 @@ fn read_preference(folder: &Path) -> Option<GameCurrency> {
     let mut header = [0; CURRENCY_OFFSET + 1];
     config.read_exact(&mut header).ok()?;
     let index = currency_index(&header, config.metadata().ok()?.len())?;
-    let multiplier = File::open(folder.join("cm0102.exe"))
-        .ok()
-        .and_then(patch_multiplier)
-        .unwrap_or(1.0);
-    Some(GameCurrency { index, multiplier })
+    let mut exe = File::open(folder.join("cm0102.exe")).ok();
+    let multiplier = exe.as_mut().and_then(patch_multiplier).unwrap_or(1.0);
+    let euro_rate = exe
+        .filter(|exe| loads_nick_dll(exe))
+        .and_then(|_| File::open(folder.join("NickDLL.dll")).ok())
+        .and_then(nick_dll_euro_rate);
+    Some(GameCurrency {
+        index,
+        multiplier,
+        euro_rate,
+    })
+}
+
+fn loads_nick_dll(mut exe: impl Read + Seek) -> bool {
+    let mut loader = [0; 28];
+    exe.seek(SeekFrom::Start(0x6dd194)).is_ok()
+        && exe.read_exact(&mut loader).is_ok()
+        && loader
+            == *b"\x00\xff\x15\xb4\x70\x96\x00\x68\x48\x14\x97\x00\xe9\x78\xf8\xb5\xffNickDLL.dll"
+}
+
+fn nick_dll_euro_rate(mut dll: impl Read + Seek) -> Option<f64> {
+    // The DLL writes the two words of the double into the EUR selector.
+    let mut writes = [0; 32];
+    dll.seek(SeekFrom::Start(0xb1d0f)).ok()?;
+    dll.read_exact(&mut writes).ok()?;
+    (writes
+        == [
+            0x68, 0x74, 0x30, 0xf3, 0x3f, 0x68, 0x39, 0xff, 0x43, 0x00, 0xdd, 0x1d, 0x48, 0xb0,
+            0x30, 0x10, 0xe8, 0x9c, 0xc9, 0x0a, 0x00, 0x68, 0x71, 0xc9, 0x71, 0xa7, 0x68, 0x29,
+            0xff, 0x43, 0x00, 0xe8,
+        ])
+    .then_some(1.19933)
 }
 
 fn currency_index(header: &[u8], size: u64) -> Option<u8> {

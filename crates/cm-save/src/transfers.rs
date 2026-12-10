@@ -1056,15 +1056,6 @@ impl ReleaseQueue {
             .checked_add(count)
             .filter(|&n| n <= i32::MAX as u32)
             .ok_or_else(|| invalid("O catálogo de propostas atingiu o limite do jogo."))?;
-        if self
-            .future_rows
-            .windows(2)
-            .any(|rows| rows[0].0 > rows[1].0)
-        {
-            return Err(invalid(
-                "A lista de transferências deste save está fora da ordem esperada.",
-            ));
-        }
         output.write_all(&capacity.to_le_bytes())?;
         let removed = existing
             .iter()
@@ -1144,10 +1135,13 @@ impl ReleaseQueue {
         }));
         dates.sort_unstable();
         let mut dates = dates.into_iter().peekable();
-        for (date, row) in &self.future_rows {
-            if replaced.contains(&u32_at(row, 8)) {
-                continue;
-            }
+        let mut retained_rows: Vec<_> = self
+            .future_rows
+            .iter()
+            .filter(|(_, row)| !replaced.contains(&u32_at(row, 8)))
+            .collect();
+        retained_rows.sort_by_key(|(date, _)| *date);
+        for (date, row) in retained_rows {
             while dates.peek().is_some_and(|(next, _)| next < date) {
                 let (next, slot) = dates.next().unwrap();
                 output.write_all(&dated_offer(next, slot))?;

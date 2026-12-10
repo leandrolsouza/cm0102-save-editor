@@ -38,7 +38,7 @@ use std::{
 
 #[path = "club_managers.rs"]
 pub(super) mod managers;
-use managers::{BOARD_ROW_SIZE, ManagerMarket};
+use managers::{BOARD_ROW_SIZE, ManagerMarket, NationalAction};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -781,6 +781,10 @@ pub(super) fn stadium_links(row: &[u8; CLUB_SIZE]) -> [i32; 2] {
     [MAIN_STADIUM.offset, RESERVE_STADIUM.offset].map(|offset| i32_at(row, offset))
 }
 
+pub(super) fn saved_club_reputation(row: &[u8; CLUB_SIZE]) -> u16 {
+    u16::from_le_bytes(row[REPUTATION.offset..][..2].try_into().unwrap())
+}
+
 const RIVALS: [Field; 3] = [
     Field::new("rival_1", "Rival 1", IDENTITY, 179, Kind::Rival),
     Field::new("rival_2", "Rival 2", IDENTITY, 183, Kind::Rival),
@@ -790,6 +794,14 @@ const RIVALS: [Field; 3] = [
 pub(super) fn rival_links(row: &[u8; CLUB_SIZE]) -> [i32; 3] {
     RIVALS.map(|field| i32_at(row, field.offset))
 }
+
+const TRANSFER_BUDGET_ADJUSTMENT: Field = Field::new(
+    "transfer_budget_adjustment",
+    "Ajuste da verba de transferências (£)",
+    FINANCE,
+    40,
+    Kind::BoardTransferBudget,
+);
 
 const FIELDS: &[Field] = &[
     Field::new("name", "Nome completo", IDENTITY, 4, Kind::Name(51)),
@@ -894,13 +906,7 @@ const FIELDS: &[Field] = &[
         Kind::SeasonTicketGateShare,
     ),
     BALANCE,
-    Field::new(
-        "transfer_budget_adjustment",
-        "Ajuste da verba de transferências (£)",
-        FINANCE,
-        40,
-        Kind::BoardTransferBudget,
-    ),
+    TRANSFER_BUDGET_ADJUSTMENT,
     RECEIVERSHIP,
     Field::new(
         "public_listing",
@@ -2150,6 +2156,17 @@ fn catalog<const SIZE: usize>(
 }
 
 impl ClubProfiles {
+    pub(super) fn prepared_club_reputation(&self, club: &Club) -> i32 {
+        let value = self
+            .edits
+            .get(&club.id)
+            .and_then(|edits| edits.get(REPUTATION.key))
+            .map_or(club.reputation, |patch| {
+                u16::from_le_bytes(patch.after[..2].try_into().unwrap())
+            });
+        i32::from(value)
+    }
+
     pub(super) fn has_staff_role_exchange(&self, club: i32) -> bool {
         self.staff_roles.contains_key(&club)
             || self.staff_hires.contains_key(&club)
@@ -2528,10 +2545,11 @@ impl ClubProfiles {
             || !self.staff_attributes.is_empty()
             || !self.installments.is_empty()
             || !self.completed_clauses.is_empty()
-            || self
-                .managers
-                .as_ref()
-                .is_some_and(|market| market.swap.is_some() || !market.appointments.is_empty())
+            || self.managers.as_ref().is_some_and(|market| {
+                market.swap.is_some()
+                    || !market.appointments.is_empty()
+                    || market.national_appointment.is_some()
+            })
     }
 
     pub(super) fn discard(&mut self) {
@@ -2557,6 +2575,7 @@ impl ClubProfiles {
         if let Some(market) = &mut self.managers {
             market.swap = None;
             market.appointments.clear();
+            market.national_appointment = None;
         }
     }
 
@@ -2578,6 +2597,16 @@ impl ClubProfiles {
             .chain(self.chairman_swaps.values().flat_map(|swap| &swap.patches))
             .chain(self.staff_terms.values())
             .chain(self.staff_attributes.values().map(|edit| &edit.patch))
+            .chain(
+                self.managers
+                    .iter()
+                    .filter_map(|market| market.national_appointment.as_ref())
+                    .flat_map(|appointment| match &appointment.action {
+                        NationalAction::Offer { patch, .. } => std::slice::from_ref(patch),
+                        NationalAction::Departure { .. } => &[],
+                        NationalAction::Replacement { patches, .. } => patches.as_slice(),
+                    }),
+            )
             .chain(
                 self.managers
                     .iter()
@@ -2958,6 +2987,12 @@ struct TransferBudget {
     manager_reputation: Option<i16>,
 }
 
+struct TransferBudgetInputs {
+    saved: TransferBudget,
+    prepared: Option<TransferBudget>,
+    has_changes: bool,
+}
+
 fn budget_country_code(code: [u8; 3], label: &str) -> [u8; 3] {
     match (&code, label) {
         (b"ARG", "Argélia") => *b"ALG",
@@ -2973,7 +3008,7 @@ fn budget_country_code(code: [u8; 3], label: &str) -> [u8; 3] {
     }
 }
 
-fn project_transfer_budget(input: TransferBudget) -> Option<i64> {
+fn budget_before_adjustment(input: &TransferBudget) -> Option<i64> {
     if input.weeks < 0
         || input.training > 20
         || input.reputation < 0
@@ -3075,26 +3110,90 @@ fn project_transfer_budget(input: TransferBudget) -> Option<i64> {
             budget = threshold + (budget - threshold) / 10;
         }
     }
-    budget = budget.checked_add(i64::from(input.adjustment))?;
-    let floor = (200 * i64::from(input.reputation) - 1_000_000) * division / 17;
-    if input.reputation > 5_000 && budget < floor {
+    Some(budget)
+}
+
+fn transfer_budget_floor(input: &TransferBudget) -> Option<i64> {
+    (input.reputation > 5_000).then(|| {
+        (200 * i64::from(input.reputation) - 1_000_000) * i64::from(input.division_reputation) / 17
+    })
+}
+
+fn finish_transfer_budget(input: &TransferBudget, mut budget: i64) -> i64 {
+    if let Some(floor) = transfer_budget_floor(input).filter(|&floor| budget < floor) {
         budget = floor.max(50_000);
     }
     budget = budget.max(0);
     if !input.official {
-        return Some(budget);
+        return budget;
     }
-    let threshold = match country {
+    let threshold = match input.country.as_ref() {
         Some(b"ARG" | b"DEN" | b"USA" | b"FIN" | b"IRL" | b"NIR" | b"NOR" | b"WAL" | b"SWE") => {
             let half = budget / 2;
-            return Some(half.min(2_500_000) + (half - 2_500_000).max(0) / 10);
+            return half.min(2_500_000) + (half - 2_500_000).max(0) / 10;
         }
         Some(b"BRA") => 2_500_000,
         Some(b"BEL" | b"POR") => 15_000_000,
         Some(b"GER" | b"SCO" | b"FRA" | b"HOL" | b"NED") => 17_500_000,
-        _ => return Some(budget),
+        _ => return budget,
     };
-    Some(budget.min(threshold) + (budget - threshold).max(0) / 4)
+    budget.min(threshold) + (budget - threshold).max(0) / 4
+}
+
+fn project_transfer_budget(input: TransferBudget) -> Option<i64> {
+    let adjusted = budget_before_adjustment(&input)?.checked_add(i64::from(input.adjustment))?;
+    Some(finish_transfer_budget(&input, adjusted))
+}
+
+fn adjustment_for_balance(input: &TransferBudget) -> Option<(i32, i64)> {
+    let target = input.balance;
+    if target <= 0 {
+        return None;
+    }
+    let base = budget_before_adjustment(input)?;
+    let bound = i64::from(BALANCE_LIMIT);
+    let budget = |adjustment| Some(finish_transfer_budget(input, base.checked_add(adjustment)?));
+    let current = i64::from(input.adjustment).clamp(-bound, bound);
+    if budget(current)? == target {
+        return Some((current as i32, target));
+    }
+
+    // Below the floor the result is constant. Above it the result is nondecreasing.
+    let floor_start = transfer_budget_floor(input).map_or(-bound, |floor| {
+        floor.saturating_sub(base).clamp(-bound, bound + 1)
+    });
+    let under_floor = current.min(floor_start - 1);
+    let mut candidates = Vec::with_capacity(3);
+    if under_floor >= -bound {
+        candidates.push((under_floor, budget(under_floor)?));
+    }
+    if floor_start <= bound {
+        let mut low = floor_start;
+        let mut high = bound;
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if budget(middle)? < target {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        let estimate = budget(low)?;
+        candidates.push((low, estimate));
+        if estimate > target && low > floor_start {
+            candidates.push((low - 1, budget(low - 1)?));
+        }
+    }
+    candidates
+        .into_iter()
+        .min_by_key(|&(adjustment, amount)| {
+            (
+                amount > target,
+                amount.abs_diff(target),
+                adjustment.abs_diff(current),
+            )
+        })
+        .map(|(adjustment, amount)| (adjustment as i32, amount))
 }
 
 impl Session {
@@ -3359,12 +3458,81 @@ impl Session {
         effective_weeks: Option<i32>,
         installment_reserve_delta: i64,
     ) -> Result<[Option<i64>; 2]> {
+        if i32_at(&row.club, 87) == -1 {
+            let Some((_, finance)) = &row.finance else {
+                return Ok([None, None]);
+            };
+            if self.club_profiles.save_version.is_none() || !row.finance_status_known {
+                return Ok([None, None]);
+            }
+            let balance = i64::from_le_bytes(finance[..8].try_into().unwrap());
+            let prepared = self
+                .club_profiles
+                .edits
+                .get(&id)
+                .and_then(|edits| edits.get(BALANCE.key))
+                .map(|patch| i64::from_le_bytes(patch.after.as_ref().try_into().unwrap()));
+            return Ok([
+                (balance >= 0).then_some(balance),
+                prepared.filter(|&balance| balance >= 0),
+            ]);
+        }
+        Ok(self
+            .transfer_budget_inputs(id, row, effective_weeks, installment_reserve_delta)?
+            .map_or([None, None], |inputs| {
+                [
+                    project_transfer_budget(inputs.saved),
+                    inputs.prepared.and_then(project_transfer_budget),
+                ]
+            }))
+    }
+
+    pub fn club_transfer_budget_goal(
+        &mut self,
+        id: i32,
+        balance: i64,
+    ) -> Result<Option<(i32, i64)>> {
+        let row = self.club_profile_row(id)?;
+        let club = self.profile_club(id)?;
+        if !self
+            .club_profiles
+            .editable(club, &row, &TRANSFER_BUDGET_ADJUSTMENT)
+        {
+            return Ok(None);
+        }
+        let weeks = self.club_budget_weeks(id, &row, club.nation)?;
+        let installments = self.transfer_installments(id).unwrap_or_default();
+        let delta = self.installment_reserve_delta(id, installments);
+        let Some(inputs) = self.transfer_budget_inputs(id, &row, weeks, delta)? else {
+            return Ok(None);
+        };
+        let Some(mut input) = (if inputs.has_changes {
+            inputs.prepared
+        } else {
+            Some(inputs.saved)
+        }) else {
+            return Ok(None);
+        };
+        if balance != input.balance && balance > i64::from(BALANCE_LIMIT) {
+            return Ok(None);
+        }
+        input.balance = balance;
+        Ok(adjustment_for_balance(&input))
+    }
+
+    fn transfer_budget_inputs(
+        &mut self,
+        id: i32,
+        row: &ClubRecord,
+        effective_weeks: Option<i32>,
+        installment_reserve_delta: i64,
+    ) -> Result<Option<TransferBudgetInputs>> {
         let (Some(version), Some((_, finance))) = (self.club_profiles.save_version, &row.finance)
         else {
-            return Ok([None, None]);
+            return Ok(None);
         };
         if !row.finance_status_known {
-            return Ok([None, None]);
+            return Ok(None);
         }
         let club = &row.club;
         let money = |offset| i64::from_le_bytes(finance[offset..offset + 8].try_into().unwrap());
@@ -3374,7 +3542,7 @@ impl Session {
             .and_then(|edits| edits.get(BALANCE.key))
             .map(|patch| i64::from_le_bytes(patch.after.as_ref().try_into().unwrap()));
         let prepared_adjustment = edits
-            .and_then(|edits| edits.get("transfer_budget_adjustment"))
+            .and_then(|edits| edits.get(TRANSFER_BUDGET_ADJUSTMENT.key))
             .map(|patch| i32_at(&patch.after, 0));
         let prepared_money = |key| {
             edits
@@ -3384,18 +3552,12 @@ impl Session {
         let prepared_expenses = prepared_money("transfer_expenses");
         let prepared_income = prepared_money("transfer_income");
         let division = i32_at(club, 87);
-        if division == -1 {
-            return Ok([
-                (balance >= 0).then_some(balance),
-                prepared_balance.filter(|&balance| balance >= 0),
-            ]);
-        }
         let Some((_, board)) = &row.board else {
-            return Ok([None, None]);
+            return Ok(None);
         };
         let Some(&division_reputation) = self.club_profiles.division_reputations.get(&division)
         else {
-            return Ok([None, None]);
+            return Ok(None);
         };
         let prepared_division = self
             .club(id)
@@ -3413,12 +3575,12 @@ impl Session {
             effective_weeks
         };
         let Some(weeks) = saved_weeks else {
-            return Ok([None, None]);
+            return Ok(None);
         };
         let manager = i32_at(club, MANAGER_SLOT);
         let manager_reputation = self.saved_manager_reputation(manager)?;
         if manager != -1 && manager_reputation.is_none() {
-            return Ok([None, None]);
+            return Ok(None);
         }
         let stadium = i32_at(club, 105);
         let capacity = if stadium == -1 {
@@ -3426,7 +3588,7 @@ impl Session {
         } else if let Some(values) = self.club_profiles.stadium_data.get(&stadium) {
             Some(values[0])
         } else {
-            return Ok([None, None]);
+            return Ok(None);
         };
         let net_spending = |expenses: i64, income: i64| {
             expenses
@@ -3434,7 +3596,7 @@ impl Session {
                 .and_then(|value| i32::try_from(value.max(0)).ok())
         };
         let Some(spending) = net_spending(money(272), money(280)) else {
-            return Ok([None, None]);
+            return Ok(None);
         };
         let saved = TransferBudget {
             official: matches!(version, ClubSaveVersion::Official),
@@ -3489,7 +3651,7 @@ impl Session {
             .club_profiles
             .ground_values(prepared_stadium)
             .map(|values| values[0]);
-        let prepared = if (prepared_balance.is_some()
+        let has_changes = prepared_balance.is_some()
             || prepared_adjustment.is_some()
             || chairman_changed
             || incoming_manager.is_some()
@@ -3498,7 +3660,8 @@ impl Session {
             || prepared_income.is_some()
             || installment_reserve_delta != 0
             || club_inputs_changed
-            || capacity != prepared_capacity)
+            || capacity != prepared_capacity;
+        let prepared = if has_changes
             && (incoming_manager.is_none() || effective_manager_reputation.is_some())
             && (prepared_stadium == -1 || prepared_capacity.is_some())
         {
@@ -3514,7 +3677,7 @@ impl Session {
                     prepared_expenses.unwrap_or_else(|| money(272)),
                     prepared_income.unwrap_or_else(|| money(280)),
                 )?;
-                project_transfer_budget(TransferBudget {
+                Some(TransferBudget {
                     balance: prepared_balance.unwrap_or(saved.balance),
                     adjustment: prepared_adjustment.unwrap_or(saved.adjustment),
                     weeks,
@@ -3535,7 +3698,11 @@ impl Session {
         } else {
             None
         };
-        Ok([project_transfer_budget(saved), prepared])
+        Ok(Some(TransferBudgetInputs {
+            saved,
+            prepared,
+            has_changes,
+        }))
     }
 
     fn transfer_budget_weeks(&mut self, chairman: i32, nation: i32) -> Result<Option<i32>> {
@@ -7658,6 +7825,22 @@ impl Session {
             }
             return Ok(());
         }
+        if matches!(
+            key,
+            "national_manager_offer"
+                | "national_manager_departure"
+                | "national_manager_replacement"
+        ) {
+            if let Some(market) = &mut self.club_profiles.managers
+                && market
+                    .national_appointment
+                    .as_ref()
+                    .is_some_and(|edit| edit.club == id)
+            {
+                market.national_appointment = None;
+            }
+            return Ok(());
+        }
         if key == "staff_release" {
             self.club_profiles.staff_releases.remove(&id);
             return Ok(());
@@ -8040,6 +8223,42 @@ impl Session {
             });
         }
         if let Some(market) = &self.club_profiles.managers {
+            if let Some(edit) = &market.national_appointment
+                && let Some(club) = self.club(edit.club)
+            {
+                let (field, before, after) = match &edit.action {
+                    NationalAction::Offer { scheduled, .. } => {
+                        ("national_manager_offer", "—".into(), scheduled.iso())
+                    }
+                    NationalAction::Departure { incumbent, .. } => (
+                        "national_manager_departure",
+                        incumbent.clone(),
+                        "Dispensa programada".into(),
+                    ),
+                    NationalAction::Replacement { incumbent, .. } => (
+                        "national_manager_replacement",
+                        incumbent.clone(),
+                        "Proposta preparada".into(),
+                    ),
+                };
+                changes.push(ClubChange {
+                    id: club.id,
+                    name: club.name.clone(),
+                    field: field.into(),
+                    label: edit.team.clone().into(),
+                    section: "squad",
+                    before,
+                    after,
+                    ground_id: None,
+                    ground_name: None,
+                    ground_clubs: Vec::new(),
+                    honour_id: None,
+                    honour_competition: None,
+                    staff_renewal_batch: None,
+                    rival_batch: None,
+                    honour_clubs: Vec::new(),
+                });
+            }
             for (&id, appointment) in &market.appointments {
                 let (Some(club), Some(person)) = (self.club(id), self.person(appointment.staff))
                 else {
@@ -8307,6 +8526,59 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn targets_the_balance_within_the_adjustment_range_and_game_rules() {
+        let mut input = super::TransferBudget {
+            official: false,
+            country: Some(*b"BRA"),
+            balance: 500_000_000,
+            adjustment: 0,
+            weeks: 0,
+            wages: 0,
+            installments: 0,
+            spending: 0,
+            capacity: None,
+            owns_stadium: false,
+            professional: true,
+            continental: false,
+            listed: false,
+            training: 0,
+            attendance: 0,
+            reputation: 0,
+            division_reputation: 0,
+            manager_reputation: None,
+        };
+        assert_eq!(
+            super::adjustment_for_balance(&input),
+            Some((9_000_000, 500_000_000))
+        );
+        input.official = true;
+        assert_eq!(
+            super::adjustment_for_balance(&input),
+            Some((super::BALANCE_LIMIT, 374_625_000))
+        );
+
+        input.official = false;
+        input.balance = 10_000;
+        input.reputation = 5_001;
+        // With division reputation zero, negative raw amounts jump to the 50,000 floor.
+        assert_eq!(super::adjustment_for_balance(&input), Some((0, 10_000)));
+        input.adjustment = -15_000;
+        assert_eq!(super::adjustment_for_balance(&input), Some((0, 10_000)));
+        input.division_reputation = 1_700;
+        let (adjustment, estimate) = super::adjustment_for_balance(&input).unwrap();
+        assert_eq!(estimate, 20_000);
+        assert_eq!(
+            super::project_transfer_budget(super::TransferBudget {
+                adjustment,
+                ..input
+            }),
+            Some(estimate)
+        );
+        input.balance = 0;
+        assert_eq!(super::adjustment_for_balance(&input), None);
+    }
+
     #[test]
     fn applies_each_official_country_budget_limit_at_its_boundary() {
         let cases = [
@@ -8789,6 +9061,7 @@ mod tests {
             offset: 0,
             nation: 61,
             division: 7,
+            reputation: 0,
             secondary_competition: -1,
             stadiums: [-1; 2],
             rivals: [-1; 3],

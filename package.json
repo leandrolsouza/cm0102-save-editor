@@ -1,12 +1,12 @@
 {
   "name": "cm0102-save-editor",
-  "version": "4.0.1",
+  "version": "4.1.0",
   "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
-    "check": "tsc --noEmit && node tools/check-diagnostics.mjs",
+    "check": "tsc --noEmit && node --experimental-strip-types tools/check-diagnostics.mjs",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri"
   },

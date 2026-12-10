@@ -301,6 +301,9 @@ export function clubFieldLabel(label: string): string {
 
 export function clubReviewLabel(key: string, label: string): string {
   if (key === "staff_manager_appointment") return `${boundText("Nomeação de treinador", "Manager appointment")} · ${label}`;
+  if (key === "national_manager_offer") return `${boundText("Proposta de seleção", "National team offer")} · ${label}`;
+  if (key === "national_manager_departure") return `${boundText("Dispensa na seleção", "National team departure")} · ${label}`;
+  if (key === "national_manager_replacement") return `${boundText("Substituição na seleção", "National team replacement")} · ${label}`;
   if (key === "staff_release") return `${boundText("Dispensa", "Release")} · ${label}`;
   if (key.startsWith("completed_clause_") && label.startsWith("Cláusula de ")) {
     return copy("clauseForPlayer", label.slice("Cláusula de ".length));
@@ -415,6 +418,9 @@ export function clubFieldValue(key: string, value: string, control?: string, raw
 }
 
 export function clubReviewValue(key: string, value: string, label: string): string {
+  if (key === "national_manager_offer" && value !== "—") return displayDate(value);
+  if (key === "national_manager_departure" && value === "Dispensa programada") return boundText(value, "Departure scheduled");
+  if (key === "national_manager_replacement" && value === "Proposta preparada") return boundText(value, "Offer staged");
   if (key === "staff_release" && value === "Sem clube") return boundText(value, "Unattached");
   if (key === "staff_manager_appointment" && value !== "—") {
     const [scheduled, wage, end] = value.split(" · ");

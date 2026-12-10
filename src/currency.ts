@@ -8,7 +8,7 @@ export const gameCurrencies = [
 ] as const;
 
 export type CurrencyCode = (typeof gameCurrencies)[number][0];
-export type GameCurrency = { index: number; multiplier: number };
+export type GameCurrency = { index: number; multiplier: number; euro_rate: number | null };
 export type CurrencyChoice = CurrencyCode | "auto";
 
 export function isCurrencyChoice(value: string | null): value is CurrencyChoice {
@@ -23,15 +23,20 @@ export type MoneyAmount = { numerator: bigint; denominator: bigint };
 const poundsUnit: CurrencyUnit = { code: "GBP", rate: denominator };
 export let displayCurrency = poundsUnit;
 
+function baseRate(code: CurrencyCode, settings: GameCurrency | null): number {
+  return (code === "EUR" ? settings?.euro_rate : null) ?? rates.get(code) ?? 1;
+}
+
 export function gameAmountInPounds(amount: number, settings: GameCurrency | null): number {
-  const rate = (gameCurrencies[settings?.index ?? 0]?.[1] ?? 1) * (settings?.multiplier ?? 1);
+  const code = gameCurrencies[settings?.index ?? 0]?.[0] ?? "GBP";
+  const rate = baseRate(code, settings) * (settings?.multiplier ?? 1);
   return rate > 0 && Number.isFinite(rate) ? Math.floor(amount / rate) : amount;
 }
 
 export function configureCurrency(choice: CurrencyChoice, settings: GameCurrency | null): CurrencyCode {
   const code = choice === "auto" ? gameCurrencies[settings?.index ?? 0]?.[0] ?? "GBP" : choice;
   const multiplier = settings?.multiplier ?? 1;
-  const rate = BigInt(Math.round((rates.get(code) ?? 1) * scale)) * BigInt(Math.round(multiplier * scale));
+  const rate = BigInt(Math.round(baseRate(code, settings) * scale)) * BigInt(Math.round(multiplier * scale));
   displayCurrency = { code, rate };
   return code;
 }
