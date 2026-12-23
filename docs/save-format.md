@@ -1364,6 +1364,45 @@ Os perfis reaproveitam os campos de CA, PA, atributos e reputação de `player.d
 
 O limite de 21 anos do Wonderkid é o mesmo da busca de jovens em Contratações, calculado na data da carreira. O núcleo recalcula a prévia ao preparar a edição. A revisão permite desfazer o lote e restaurar os valores que estavam preparados antes da transformação.
 
+#### Lendas do CM
+
+Os cinco primeiros perfis, Ibrahim Said, Dionisis Chiotis e Sébastien Frey usam a carreira local `qabelac.sav` do CM 3.9.68 em 07/07/2001. Os IDs de pessoa e jogador coincidem com os índices dos registros em cada carreira. A coluna de finalização mostra a nota da carreira e a projeção no auge.
+
+| Jogador | staff.dat | player.dat | CA | PA | Finalização |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Maxim Tsigalko | 6197 | 5248 | 70 | 142 | 20 → 20 |
+| Tó Madeira | 227 | 213 | 85 | 149 | 16 → 20 |
+| Cherno Samba | 1246 | 1197 | 40 | 141 | 10 → 17 |
+| Javier Saviola | 11415 | 10109 | 173 | 195 | 17 → 19 |
+| Pablo Aimar | 11194 | 9894 | 173 | 195 | 14 → 16 |
+| Mark Kerr | 2970 | 2749 | 123 | 165 | 7 → 9 |
+| Kennedy Bakircioglu | 15243 | 13274 | 140 | 158 | 13 → 14 |
+| Kim Källström | 9063 | 8267 | 149 | 171 | 12 → 13 |
+| Taribo West | 946 | 895 | 150 | 180 | 11 → 13 |
+| Ibrahim Said | 618 | 591 | 125 | 141 | 7 → 7 |
+| Dionisis Chiotis | 8128 | 7017 | 105 | 175 | 3 → 3 |
+| Sébastien Frey | 7508 | 6496 | 153 | 190 | 5 → 5 |
+
+O registro de Sebastien Frey no Parma tem aptidão 20 como goleiro. Jogo de mãos e reflexos (valor interno 0) passam de 16 para 19 e um contra um (-5) de 16 para 18. A carreira de 07/07/2001 mantém CA 153 e PA 190 também em `qascoac.sav`.
+
+Said, do Al-Ahly Sporting Club, tem aptidão 20 como líbero e defesa e 16 como volante. O desarme (33) passa de 19 para 20. Chiotis, do AEK Athens, tem aptidão 20 como goleiro. Jogo de mãos e reflexos (ambos com valor interno 0) passam de 13 para 18. Um contra um (25) passa de 16 para 20.
+
+O grupo Goleiro está disponível para Chiotis e Frey e começa marcado. A posição continua opcional. O núcleo calcula as notas de origem na escala de goleiro mesmo quando o destino mantém uma posição de linha. Nesse caso, converte as notas para a escala do destino. O teste de cópia isolada verifica os três atributos sem mudar a CA ou a posição de um atacante.
+
+Källström e West vêm de `qascoac.sav` do CM 3.9.68 em 07/07/2001. Em `qabelac.sav`, Källström já tinha CA e PA 149. Na amostra escolhida, o jogador do BK Häcken tem aptidão 20 no meio, na meia ofensiva e no centro. Seu passe (valor interno -7) passa de 15 para 17 na simulação. West está sem clube, com aptidão 20 na defesa e no centro e 17 pela esquerda. A marcação (8) passa de 17 para 20 e o desarme (3) de 16 para 19.
+
+Em `qabelac.sav`, Kerr e Kennedy já tinham CA igual ao PA (123 e 142). Para distinguir os dois modos, usamos registros completos de outras carreiras do CM 3.9.68 com o mesmo PA da base local `vanilla/Data`. Kerr, do Falkirk, vem de `qascoac.sav` em 07/07/2001. É médio central, com aptidão 20 no meio e no centro. Kennedy, registrado como Kennedy Bakircioglü no Hammarby IF, vem de `00-wpeu.sav` em 10/01/2002. A referência é médio ofensivo, com aptidão 20 também no meio, à direita e no centro, além de 18 no ataque.
+
+Javier Saviola (F.C. Barcelona) e Pablo Aimar (Valencia C.F.) têm a mesma CA e o mesmo PA na amostra. Os valores internos de finalização e movimentação são -6 e -1 para Saviola e -26 e -17 para Aimar. A prévia identifica Saviola como avançado (ataque 20 e função livre 15) e Aimar como médio ofensivo (meia-atacante 20 e centro 20). O nome e o clube distinguem Pablo de Andrés Aimar, do River Plate, presente na linha seguinte de `staff.dat`.
+
+O registro de António Lopes no Clube Desportivo de Gouveia usa o nome comum Tó Madeira. Cherno Samba foi identificado pelo nome e sobrenome no Millwall. Os valores internos de finalização e movimentação são 34 e -43 para Madeira e 13 e 0 para Samba. Na carreira `qascoac.sav`, os dois tinham PA 176 e 135, respectivamente.
+
+Tsigalko tem aceleração 17 e valores internos de finalização 65 e movimentação 52. Em `qascoac.sav` encontramos CA/PA 70/138 e em `00-manager-market-proof.sav`, 80/100. A instalação local em `vanilla/Data` traz 80 e -1 no registro 49153 da base, antes da criação da carreira.
+
+O modo original reproduz as notas da carreira de referência. O auge é uma simulação do editor que usa o mesmo perfil com CA igual ao PA de cada jogador. Para Tsigalko, a fórmula de exibição leva a movimentação de 18 a 20 e mantém a finalização em 20. A simulação não prevê uma trajetória de treino. Os valores de referência estão associados às chaves dos campos, sem incluir arquivos de jogo. Ocultos incluem personalidade. Posições, pés e reputações são opcionais. Os perfis de linha preservam os bytes dos três atributos específicos de goleiro.
+
+Ao preservar a CA ou uma posição de goleiro, a conversão busca a nota representável mais próxima. Campos desmarcados mantêm os valores internos, mas a CA e a aptidão de goleiro podem alterar as notas exibidas. A prévia mostra esses efeitos. Testes com dados sintéticos verificam os dois modos, a reabertura da exportação e o desfazer antes de exportar. Falta validar o avanço e a regravação no CM.
+
 ## Diagnóstico de elenco e contratações
 
 A aba usa os atributos de posição e lado já lidos de `player.dat` nos bytes 15 a 25, a data de nascimento de `staff.dat+16` e a data da carreira de `general.dat+3944`. A idade é calculada na data da carreira, com ajuste pelo aniversário. A busca de jovens aceita até 21 anos e exclui registros sem idade resolvida.
@@ -1461,6 +1500,110 @@ No caso de Ercan Abdullah (738), a observação direta de `0x847ddd` e `0x848e3e
 Registrei as notas devolvidas à pesquisa em `0x807ec1`. O teste local `compares_saved_interest_against_recorded_game_scores` usa `CM_INTEREST_TRACE_SAVE` e `CM_INTEREST_TRACE_SCORES` para comparar cada ID com a decisão no núcleo. Os 2.582 registros do Arsenal e os 5.950 do Cruzeiro coincidiram com o jogo, incluindo livres e emprestados. As contagens finais de 1.247 e 3.564 também coincidiram com as telas. No Restructures, a competição 326 aparece como `Liga dos Campeões da UEFA`. O ramo em `0x848b23–0x848b43` aplicou reputação-base 15.000 para essa competição. Os vínculos da instalação confirmaram os três casos restantes em equipes B, Jorge Cestero, Luca Reggiani e Bara Sapoko Ndiaye.
 
 O filtro em **Contratações** está disponível para saves do 3.9.68 oficial e do Restructures 26/27 V1.1 com data, idiomas, regras da FIFA e registro de transferências reconhecidos. O Restructures usa os vínculos de clubes da instalação selecionada nas configurações ou descoberta a partir da pasta do save. A ponte escolhe o primeiro clube humano do save. O núcleo aplica o resultado antes de preencher as dez vagas de cada categoria e reutiliza as decisões entre categorias na mesma consulta. [Validação na interface](release-validation.md#filtro-apenas-interessados-em-contratações)
+
+## Experimentos de competições da versão 5.0
+
+Os deslocamentos a seguir são relativos ao início dos blocos descompactados, contados a partir de zero.
+
+- Em fixtures_2002.tmp do CM 3.9.68, a contagem de quatro bytes precede registros de 79 bytes. Ano e dia ordinal com base zero ficam em +40 e +42. A mudança de dois jogos alterou somente os bytes 32436 (32 → 33) e 38361 (36 → 35). A edição fica no mesmo ano e exige que os dois clubes estejam livres na nova data.
+- Em English Premier Division_7.tmp, o desconto de oito pontos do Arsenal alterou somente 29359 (64 → 56) e 29387 (28 → 20). Os campos são inteiros de 16 bits com sinal em +25 e +53 da linha de 59 bytes. A hipótese é que a diferença entre três vezes as vitórias mais empates e a pontuação total também apareça nos jogos fora. A escrita conserva posição e resultados. A projeção aplica os critérios reconhecidos e indica os empates restantes por um intervalo de posições.
+- Nas ligas 64 e 106 do Restructures, a troca entre grupos exige duas vagas ocupadas em grupos distintos da mesma fase antes dos jogos. Os pares 774/337 e 2331/723 mantiveram a divisão dos clubes e os bytes a partir de +20 das partidas. Os calendários alterados foram o de 2027 na Argentina e os de 2026 e 2027 em Portugal. A evidência não permite inferir como alterar o tamanho dos grupos.
+
+### Acesso e rebaixamento nas divisões inglesas
+
+Após o cabeçalho de 84 bytes, o leitor percorre três tabelas com capacidade e contagem. A base do estado da liga varia com essas tabelas. Os deslocamentos abaixo são relativos a essa base. Uma varredura local encontrou as quatro ligas em 452 saves do CM 3.9.68 com blocos em inglês, 254 com blocos em português e 68 do Restructures 26/27 V1.1. São arquivos, incluindo cópias de uma mesma carreira.
+
+| Divisão | +68 acesso direto | +69 participantes dos playoffs | +71 rebaixamento |
+| --- | --- | --- | --- |
+| 7 | 0 | 0 | 3 |
+| 8 | 2 | 4 no oficial, 6 no Restructures | 3 |
+| 9 | 2 | 4 | 4 |
+| 10 | 3 | 4 | 1 no oficial, 2 no Restructures |
+
+O núcleo já usa +68 e +69 no cálculo de interesse. O valor de +71 coincide com as saídas para a divisão inferior observadas em club.dat nas viradas para 2002 e 2027. No save de 2002 com histórico editado, a contagem inversa de 8 para 7 incluiu um quarto clube com colocação anterior 1 repetida. O histórico isolado não basta para validar a escrita.
+
+A operação experimental combina +71 da divisão superior com +68 da inferior nos pares 7/8, 8/9 e 9/10. Exige tabelas e calendários ativos, duas voltas, assinaturas conhecidas e uma vaga a mais de rebaixamento do que de acesso direto. Aceita de uma a quatro vagas diretas como limite do editor. Preserva os participantes previstos para os playoffs e os demais campos. No [ensaio do par 7/8 no CM 3.9.68](release-validation.md#desempate-e-vagas-na-inglaterra), +71 = 4 deslocou a linha para o 17º, mas só três clubes caíram a partir dele. Com +68 = 3 e +69 = 4, o 3º disputou os playoffs e o 7º ficou fora. Os valores voltaram ao padrão na edição seguinte. Os dois bytes não bastam para controlar a transição. Durante a fase regular o núcleo limita a escrita desses cabeçalhos no oficial à restauração de +71 = 3 e +68 = 2.
+
+### Marcas de acesso e playoffs ingleses
+
+No executável GDI oficial 3.9.68 (SHA-256 0E50572C292BDFB9DE8B3E087DD29043A13BCD0985ED198C9011E5A0F694388B), os trechos 0x57328A–0x5732C6 e 0x576B5B–0x576B97 consultam a tabela em +0xB1 com deslocamentos 0x127/0x76 e 0xEC/0xB1. Com linhas de 59 bytes, correspondem a 6º × 3º e 5º × 4º nas ligas 8 e 9. Em 0x57844B–0x57848A, os deslocamentos 0x162/0xB1 e 0x127/0xEC selecionam 7º × 4º e 6º × 5º na liga 10. Os nove mata-matas de rules76.sav, points86.sav e fixturesr386.sav confirmaram esses pares, independentemente do mando e mesmo com três acessos diretos no cabeçalho da liga 8 em rules76.sav.
+
+A [prova conjunta](release-validation.md#três-acessos-adicionais-na-inglaterra) estende a marca +55 aos pares 8/9 (21º e 3º) e 9/10 (20º e 4º). Os cabeçalhos de 7 a 10 são [0,0,0,3], [2,4,0,3], [2,4,0,4] e [3,4,0,1]. Em ligas compartilhadas, uma alteração afeta o topo e a outra a parte inferior da tabela. Cada par exige que o melhor classificado dos playoffs tenha perdido e que o vencedor tenha marca de acesso. A exceção de reparo abaixo continua limitada a 7/8.
+
+No CM 3.9.68 GDI, o trecho entre 0x5753CC e 0x575440 encaminha os pares consecutivos das quatro divisões inglesas à rotina 0x689670. No caminho observado em 0x689710–0x68981C, ela percorre as linhas de 59 bytes da divisão superior em ordem, procurando +55 igual a 3. Para cada uma, procura na divisão inferior a primeira linha com +55 igual a 0 ou 5. A rotina atualiza o vínculo da divisão do clube e consome as duas marcas com 255. A análise se refere a esse caminho e a essa versão.
+
+Na regravação rules76.sav de 05/06/2002, o bloco ativo em português traz 3 nos quatro últimos clubes da primeira divisão. Na segunda, Bradford tem 5, Wolverhampton e Leicester têm 0. O Watford (3º) tem 254 e o Crystal Palace (7º) tem 1. Há três pares possíveis. Isso explica por que o último colocado permaneceu na divisão superior.
+
+Em fixtures_2002.tmp, as divisões 8 a 10 têm duas semifinais de ida (inteiro de 16 bits em +48 igual a 133), duas voltas (134) e uma final (150). Todas têm 160 em +50 e zero em +66. O byte +52 distingue semifinais (0) e final (1). O leitor separa essas partidas dos 552 mandos da fase regular, exige a inversão dos dois confrontos e um finalista de cada par. A ficha do Watford nas cópias rules76.sav, points86.sav e fixturesr386.sav manteve 46 jogos na campanha e exibiu 552 de 552 na fase regular e 5 de 5 nos playoffs.
+
+Após o encerramento, a [prova da quarta vaga](release-validation.md#quarta-vaga-após-os-playoffs-ingleses) confirmou que a marca +55 atua na transição. Na tabela padrão, o par adicional liga o 17º (255 → 3) ao 3º (254 → 0). No caso de quatro marcas de queda com apenas três de acesso, o 17º já está marcado e só muda o 3º, permitindo a saída do 20º. A operação exige as campanhas completas, posições finais repetidas em +57 e +58, marcas compatíveis nas 44 linhas e os cinco placares dos playoffs entre 3º e 6º. A final deve indicar um vencedor entre 4º e 6º, também marcado para subir. Não há alteração do cabeçalho, das posições ou dos confrontos.
+
+### Conferência da classificação com os placares
+
+A conferência usa o calendário da temporada da liga, inclusive quando atravessa dois anos civis. Em cada partida da fase regular, +12 e +16 identificam os clubes e +67 e +68 fornecem os gols de mandante e visitante. Partidas adiadas, ainda sem placar ou de fases de acesso ficam fora da soma. O núcleo compara jogos, vitórias, empates, derrotas e gols feitos e sofridos com cada campanha de mandante (+31) e visitante (+45) na linha de 59 bytes. A soma das duas deve corresponder ao total (+17). Os pontos são conferidos separadamente para permitir o desconto já registrado no total e na campanha como visitante.
+
+A primeira divergência de campanha identificada impede editar descontos, desempates e o par de divisões associado. A consulta ao calendário continua disponível. Essa verificação não corrige os resultados ou as posições salvas.
+
+### Ordem dos critérios de desempate
+
+Os bytes +64 a +67 do estado de liga variam por competição. A hipótese de leitura usa 1 para saldo de gols, 2 para gols marcados e 3 para vitórias. A varredura dos saves locais considerou tabelas de dois turnos com 8 a 30 clubes, posições sequenciais e pontos em ordem decrescente. Deduplicou tabelas por versão, competição, sequência de parâmetros e linhas com ID, pontos, saldo, gols feitos, vitórias, jogos e posição. Comparou pares empatados em pontos com pelo menos um jogo por clube. Uma mesma carreira pode contribuir com várias rodadas.
+
+| Versão | +64 a +67 | Tabelas distintas | Pares empatados | Ordem explicada | Ainda empatados |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Oficial 3.9.68 | 1, 2, 3, 0 | 198 | 3.033 | 2.896 | 137 |
+| Restructures 26/27 V1.1 | 3, 1, 2, 4 | 103 | 1.448 | 1.337 | 111 |
+| Restructures 26/27 V1.1 | 1, 3, 2, 5 | 123 | 859 | 835 | 24 |
+| Restructures 26/27 V1.1 | 1, 2, 4, 0 | 81 | 1.605 | 1.495 | 110 |
+
+Nenhum dos pares resolvidos nessas quatro amostras contradisse a prioridade indicada. Na sequência 3, 1, 2, 4, houve 81 pares em que o clube com saldo inferior ficou na frente. Na sequência 1, 2, 3, 0, houve 385 pares em que o clube com menos vitórias ficou na frente.
+
+Para avaliar a hipótese de confronto direto no código 4, foram isolados empates de exatamente dois times com uma partida disputada entre eles. Nas competições 13, 46 e 47, com 4 em primeiro lugar, houve 15 observações com vencedor e em todas ele apareceu à frente. Em nove delas o vencedor tinha saldo geral inferior. As observações podem repetir o confronto em várias rodadas. Não houve amostra correspondente com dois jogos entre os clubes. Ainda faltam evidências da ordem de comparação após o returno e em empates envolvendo três ou mais times.
+
+A implementação exige classificação e calendário válidos, dois turnos e assinatura 3, 1, 2 em +61 a +63. Permuta apenas o prefixo conhecido em formatos observados. Os códigos 4 e 5 permanecem sem interpretação. O editor mantém as posições gravadas e só projeta o resultado dos critérios que conhece. No CM 3.9.68, trocar +64 a +66 de 1, 2, 3 para 3, 1, 2 alterou a ordem mesmo antes da próxima partida. A [regravação após duas rodadas](release-validation.md#desempate-e-vagas-na-inglaterra) confirmou a prioridade de vitórias sobre saldo e de saldo sobre gols marcados na primeira divisão inglesa.
+
+### Participantes das supercopas em jogo único
+
+Nos blocos de 1.781 bytes das competições 353 e 329, a fase usa dois participantes em +1572, ano em +1574, ID da competição em +1595, dia ordinal em +1602 e duas entradas em +1627. Os IDs de clube ficam em +1703 e +1709. O par de índices de 16 bits em +1715 e +1717 liga essas entradas ao mandante e ao visitante no calendário. No Charity Shield do CM 3.9.68, a ordem 0/1 aponta para Arsenal (514) e Liverpool (2394). No Community Shield do Restructures 26/27 V1.1, a ordem 1/0 aponta para Arsenal (612) e Manchester City (4351). Os bytes entre as entradas são preservados.
+
+No Restructures 26/27 V1.1, o mesmo formato foi observado na Alemanha (91), França (96), Portugal (99), África (205), Argentina (243), Brasil (270) e Uruguai (312). No Trofeo de Campeones (428), dois IDs −1 antes da definição dos vencedores não representam vagas livres. No 3.9.68, a Intercontinental (325) tem cobertura sintética para bloco único. Em 00-euromovesr.sav, os blocos inglês e português apontam para os clubes 1636 e 3274 no dia ordinal 337 de 2001, com ordens 0/1 e 1/0. A ambiguidade impede mudar a data ou os inscritos.
+
+O leitor exige um único bloco, uma final futura sem resultado nem relatório e igualdade de ano, dia e participantes entre a lista e o confronto. A substituição altera o ID na lista e em +12 ou +16 do registro de 79 bytes. Uma remarcação altera +1602 na copa e +42 no confronto. As duas ações são mutuamente exclusivas na mesma final durante a revisão. O limite de 50 candidatos por vaga e a escolha na mesma divisão e país são restrições do editor. Não se inferiu uma regra de classificação a partir dessas listas.
+
+### Vagas da Copa da UEFA de 2001
+
+No CM 3.9.68, o bloco da competição 328 antes do sorteio inicial tem 25.741 bytes. Os 118 registros estatísticos de 118 bytes começam em 92 e o estado começa em 15.472. O leitor exige duas contagens de 118 em 84 e 88, dados estatísticos zerados em +4 a +113 de cada linha, ano 2001 em estado+27, contadores de fase zerados em +29/+30 e data anterior ao dia ordinal 207 de +52. As verificações também exigem o calendário e recusam a edição se houver partida da competição.
+
+A tabela em estado+884 contém 145 entradas de seis bytes. As 83 primeiras têm código 2, as 35 seguintes têm código 1 e as 27 últimas têm ID −1 e código zero. A lista em estado+9399, precedida pelos valores 145 e 35 de dois bytes, repete os 35 IDs de código 1 na mesma ordem. Cada clube deve ter ID 328 em club.dat+475 e o mesmo código da entrada em +479. A varredura local encontrou 308 arquivos com essa distribuição de 118 códigos, 35 referências diretas coincidentes, fase inicial e nenhuma partida da copa na janela verificada. Os arquivos podem ser cópias da mesma carreira.
+
+Em 17 arquivos após o sorteio, a preliminar tinha 82 partidas e 82 clubes. Na amostra de 07/08/2001, Croácia Zagreb (1417), índice 82 com base zero, foi a exceção entre os 83 de código 2. O editor mantém essa posição intacta. Para trocar uma vaga direta por uma preliminar antes do sorteio, inverte os dois IDs em estado+884, substitui o ID direto em estado+9399 e inverte os dois códigos de club.dat+479. Preserva todos os demais bytes e exige o mesmo país nos dois clubes. A função ainda depende de validação do sorteio no jogo.
+
+Nos 450 blocos de 2001 com o mesmo tamanho de estado, 327 ainda tinham as 27 vagas finais vazias. O cruzamento com as tabelas de participantes das competições 330 e 326 do próprio save identificou três clubes da Intertoto e 16 da Liga dos Campeões em 62 arquivos. Em outros 60, os oito lugares restantes também já estavam ocupados por clubes da Liga dos Campeões. A exceção foi vjanelar.sav, de 2002, com a Copa da UEFA de 2001 já concluída. Não se deduz disponibilidade para inscrição manual a partir de um ID −1.
+
+### Copa da UEFA de 2002 antes do sorteio
+
+No 3.9.68, 16 arquivos locais tinham 118 inscrições e 35 vagas diretas no estado de 2002. Os arquivos podem compartilhar a mesma carreira. O estado começa 10.269 bytes antes do fim do bloco. O ano em +27 é 2002, o dia em +52 é 206 e as listas de inscrição e de vagas diretas seguem em +884 e +9399. Nos 11 blocos de 29.565 bytes, os inteiros em 84 e 88 eram 116 e faltavam na tabela estatística os inscritos de índices 0 e 8. Nos cinco blocos de 29.683 bytes, os inteiros eram 118 e 117 e faltava apenas o de índice 0. Todos os inscritos já estavam vinculados em club.dat+475/+479. A ausência na estatística não libera a vaga.
+
+A verificação exige IDs distintos, estatísticas de +4 até +24 zeradas, correspondência exata dos índices ausentes, códigos, ordem dos 35 diretos e 27 posições finais livres para os demais torneios. A troca exclui os índices sem estatísticas e o índice 82 por analogia com 2001. Ainda não houve confirmação do sorteio de 2002. Só se aceita um bloco atual e, opcionalmente, um arquivo de 2001 de 25.741 ou 70.417 bytes identificado pelo ano e pela competição. A existência de jogos da copa bloqueia a troca, exceto resultados anteriores à data da carreira da edição de 2001.
+
+### Distribuição europeia por país
+
+No 3.9.68, o bloco uefa_seeding.tmp de 1.522 bytes começa com uma contagem de 51 países seguida de registros de 18 bytes. O ano em 919 ocupa dois bytes. Cada registro contém o ID de nation.dat em +0. A interpretação de +12, +13 e +14 como vagas de referência para as competições 326, 328 e 330 é uma inferência. As três somas de 2001 foram 72, 117 e 63. Em z30aq.sav, o cruzamento com os inscritos iniciais da Copa da UEFA confirmou igualdade em 44 dos 51 países no byte +13. Em 2002, nas amostras 000-v2copa-provar.sav, v2viradar.sav e vjanelar.sav, as somas foram 72, 118 e 61. O byte +17 coincidiu nos 51 países com a soma dos clubes das três competições por club.dat+475 nessas três amostras. O campo de clube pode mudar durante a temporada, portanto não serve como histórico de inscritos.
+
+Na amostra de 2002, o arquivo do dia ordinal 162 ainda apontava para 2001 e os clubes já não tinham vínculos ativos com as três copas. No dia 172, a tabela já apontava para 2002 e as inscrições já existiam. Essas observações de arquivos distintos delimitam a busca por uma janela de edição, sem estabelecer a data exata da virada.
+
+A comparação exige 51 IDs exclusivos, ano, tamanho, teto observado de quatro vagas por país e soma de 117 em 2001 ou 118 em 2002. Todos os IDs devem corresponder aos países dos 118 clubes da lista inicial. Caso falte a tabela ou alguma dessas validações, o editor omite a previsão e mantém os dados das inscrições verificadas. O editor permite redistribuir somente a cota da Copa da UEFA na janela anterior ao sorteio. O formato de 1.594 bytes e 55 países do Restructures permanece fora dessa leitura.
+
+Segundo [CM 01/02 function map, github.com/maxevans60/cm0102-function-map](https://github.com/maxevans60/cm0102-function-map/blob/main/map/uefa_seeding.cpp.md), a atualização anual (0x9035a0) recalcula as vagas, a rotina 0x903cc0 usa a posição por coeficientes e vagas de fair play, e a distribuição aos clubes (0x904580) considera também resultados de copas. As rotinas 0x905230 e 0x905510 leem e gravam o bloco. Essa distinção explica por que a redistribuição da cota não refaz a inscrição dos clubes e por que não se deve prometer persistência na temporada seguinte. Referência consultada para interpretação, sem incorporar código.
+
+A edição altera o byte de posição 14 + 18 × índice no bloco, usando o índice de cada país na tabela, nunca o número da seleção. A janela exige a mesma validação completa das inscrições e do calendário usada nas trocas de vagas. Cada operação subtrai uma vaga e adiciona outra. Os limites de zero e quatro são os extremos observados e uma restrição do editor. Todas as cotas alteradas são revistas e desfeitas juntas. Não se alteram +12, +14, +17, os demais campos de coeficientes, os clubes ou as entradas da copa. O efeito da leitura pelo CM ainda precisa de prova no jogo.
+
+### Identificação de partidas após regravação
+
+Em fixtures_2002.tmp, avançar de 31/01/2002 a 03/02/2002 e regravar pelo jogo deslocou os registros de Manchester City × Middlesbrough de 410 para 462 e Sheffield Wednesday × Millwall de 485 para 477, com base zero. A chave ano e índice vale apenas na sessão aberta. A revisão resolve a página pela data proposta e posição física da linha. Na comparação entre arquivos, use competição, edição, fase, marcador, data, mandante e visitante com multiplicidade. Para resultados já definidos, compare também os quatro bytes de +67 a +70.
+
+### Lotes de inscrições estaduais para 2028
+
+No Restructures 26/27 V1.1, as inscrições para o próximo Mineiro (262) e Paranaense (266) são lidas de club.dat +96. O editor exige dois conjuntos históricos disjuntos de 12 clubes, campeões confirmados, partidas concluídas e nenhum dos 24 clubes com partida no próximo calendário. Compara a união das inscrições atuais com a união dos participantes históricos, pois um lote exportado pode alterar a composição de cada lado. A edição aceita somente uma redistribuição completa sem repetição e grava apenas os IDs de competição que mudaram. O vínculo ausente (−1) só é recuperável para um dos 24 participantes históricos. Enquanto houver vagas, a troca de um par de clubes fica bloqueada e a revisão do lote exige preencher as duas listas. Não há evidência para exportar listas incompletas ou aumentar a quantidade de inscritos. A validação de uma troca simples no jogo não comprova a persistência de várias trocas simultâneas.
 
 ## Referências técnicas
 

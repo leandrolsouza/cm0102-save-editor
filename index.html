@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#101b2a">
+    <meta name="theme-color" content="#0d1724">
     <title>CM 01/02 Save Editor</title>
     <link rel="stylesheet" href="/src/style.css">
   </head>
@@ -71,6 +71,7 @@
             <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-home"/></svg>
             <span data-i18n="overviewNav">Início</span>
           </button>
+          <span class="nav-heading" data-i18n="databaseNav">Base de dados</span>
           <button type="button" class="nav-button" data-nav="clubs" disabled>
             <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-club"/></svg>
             <span data-i18n="clubs">Clubes</span>
@@ -83,6 +84,7 @@
             <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-roster"/></svg>
             <span data-i18n="staff">Comissão técnica</span>
           </button>
+          <span class="nav-heading" data-i18n="managementNav">Gestão</span>
           <button type="button" class="nav-button" data-nav="recruitment" disabled>
             <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-search"/></svg>
             <span data-i18n="recruitment">Contratações</span>
@@ -90,6 +92,10 @@
           <button type="button" class="nav-button" data-nav="squad-depth" disabled>
             <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-roster"/></svg>
             <span data-i18n="recruitmentDepth">Diagnóstico do elenco</span>
+          </button>
+          <button type="button" class="nav-button" data-nav="competitions" disabled>
+            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-calendar"/></svg>
+            <span data-i18n="competitions">Competições</span>
           </button>
           <button type="button" class="nav-button" data-nav="review" aria-describedby="review-status" disabled>
             <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-review"/></svg>
@@ -105,7 +111,10 @@
         <div id="operation-announcement" class="sr-only" role="alert"></div>
         <div id="operation-status-announcement" class="sr-only" role="status"></div>
         <div id="operation-notice" class="operation-notice" hidden>
+          <svg class="ui-icon notice-check" aria-hidden="true"><use href="#icon-check"/></svg>
+          <svg class="ui-icon notice-error" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4v-.5"/></svg>
           <p id="operation-message" aria-hidden="true"></p>
+          <button id="success-dismiss" type="button" class="status-button" data-i18n-label="dismissNotification" hidden>×</button>
           <div id="operation-actions" class="actions">
             <button id="operation-retry" class="button" type="button" hidden></button>
             <button id="operation-dismiss" class="status-button" type="button" data-i18n="dismissNotification">Dispensar</button>
@@ -139,6 +148,8 @@
     </div>
     <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-heading">
       <h2 id="settings-heading" data-i18n="settings">Configurações</h2>
+      <div class="settings-content">
+      <div class="settings-general">
       <div class="settings-field">
         <label for="locale" data-i18n="language">Idioma</label>
         <select id="locale" autofocus>
@@ -150,6 +161,37 @@
         <label for="display-currency" data-i18n="displayCurrency">Moeda</label>
         <select id="display-currency"></select>
       </div>
+      </div>
+      <section class="appearance-settings" aria-labelledby="appearance-heading">
+        <div class="appearance-heading">
+          <h3 id="appearance-heading" data-i18n="appearance">Aparência</h3>
+          <button class="row-link" id="appearance-reset" type="button" data-i18n="appearanceReset">Restaurar aparência</button>
+        </div>
+        <div class="appearance-options">
+          <div class="settings-field">
+            <label for="theme" data-i18n="theme">Tema</label>
+            <select id="theme">
+              <option value="dark" data-i18n="themeDark">Escuro</option>
+              <option value="light" data-i18n="themeLight">Claro</option>
+            </select>
+          </div>
+          <div class="settings-field">
+            <label for="density" data-i18n="density">Densidade</label>
+            <select id="density">
+              <option value="compact" data-i18n="densityCompact">Compacta</option>
+              <option value="comfortable" data-i18n="densityComfortable">Confortável</option>
+            </select>
+          </div>
+          <div class="settings-field">
+            <label for="font-size" data-i18n="fontSize">Texto</label>
+            <select id="font-size">
+              <option value="14">14 px</option>
+              <option value="15">15 px</option>
+              <option value="16">16 px</option>
+            </select>
+          </div>
+        </div>
+      </section>
       <section class="settings-folder" aria-labelledby="settings-folder-heading">
         <h3 id="settings-folder-heading" data-i18n="currencyInstallation">Pasta do jogo</h3>
         <p id="currency-folder" class="muted"></p>
@@ -159,6 +201,7 @@
         </div>
       </section>
       <p id="settings-status" role="status"></p>
+      </div>
       <form method="dialog" class="actions">
         <button class="button" data-i18n="close">Fechar</button>
       </form>
@@ -184,10 +227,10 @@
         <button id="about-close" class="button" autofocus data-i18n="close">Fechar</button>
       </form>
     </dialog>
-    <dialog id="replace-dialog" aria-labelledby="replace-heading">
+    <dialog id="replace-dialog" aria-labelledby="replace-heading" aria-describedby="replace-description">
       <form method="dialog">
         <h2 id="replace-heading" data-i18n="pendingChanges">Alterações pendentes</h2>
-        <p data-i18n="replacePrompt">Antes de abrir outra carreira, escolha o que fazer com as alterações deste save.</p>
+        <p id="replace-description" data-i18n="replacePrompt">Antes de abrir outra carreira, escolha o que fazer com as alterações deste save.</p>
         <div class="actions">
           <button class="button" value="cancel" autofocus data-i18n="cancel">Cancelar</button>
           <button class="button" value="discard" data-i18n="discard">Descartar</button>
@@ -205,10 +248,10 @@
         </div>
       </form>
     </dialog>
-    <dialog id="draft-dialog" aria-labelledby="draft-heading">
+    <dialog id="draft-dialog" aria-labelledby="draft-heading" aria-describedby="draft-description">
       <form method="dialog">
         <h2 id="draft-heading" data-i18n="draftTitle">Edições por preparar</h2>
-        <p data-i18n="draftPrompt">Esta ficha tem edições que ainda precisam de validação. O que deseja fazer antes de sair?</p>
+        <p id="draft-description" data-i18n="draftPrompt">Esta ficha tem edições que ainda precisam de validação. O que deseja fazer antes de sair?</p>
         <div class="actions">
           <button class="button" value="cancel" autofocus data-i18n="stay">Ficar na ficha</button>
           <button class="button" value="discard" data-i18n="discardDraft">Descartar rascunho</button>

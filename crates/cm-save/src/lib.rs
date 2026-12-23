@@ -25,16 +25,20 @@ pub use index::{Block, Index};
 pub use national::{CallUp, NationalSquad};
 pub use preferences::{PreferenceIds, PreferenceTarget, Preferences};
 pub use session::{
-    Abilities, AttributeCopyDraft, AttributeCopyRow, Change, Club, ClubChange, ClubDirectoryEntry,
-    ClubField, ClubFinancialNews, ClubHonour, ClubOption, ClubPodium, ClubProfile, ClubStaffRow,
-    ClubTransferClause, FutureTransfer, Identity, InternationalRecord, Page, PendingLoan, Player,
-    PlayerAffiliation, PlayerContractFilters, PlayerFilters, PlayerOrder, PlayerPosition,
-    PlayerSearchField, PlayerStatRange, PlayerTransformation, ProfileEdit, QuickAttributePreset,
-    QuickPresetFit, QuickSquadAction, QuickSquadField, QuickSquadPreview, QuickSquadRow,
-    QuickSuggestionSide, RecruitmentCandidate, RecruitmentDepth, RecruitmentSelection, Session,
-    StaffActions, StaffAttribute, StaffAttributeChange, StaffDirectoryEntry,
-    StaffImprovementPreset, StaffImprovementPreview, StaffOrder, StaffProfile, StaffRenewalPreview,
-    StaffSearch, TransformationSummary, player_search_fields,
+    Abilities, AttributeCopyDraft, AttributeCopyRow, AvailabilityIssue, Change, Club, ClubChange,
+    ClubDirectoryEntry, ClubField, ClubFinancialNews, ClubHonour, ClubOption, ClubOverview,
+    ClubPodium, ClubProfile, ClubStaffRow, ClubTransferClause, CompetitionCalendar,
+    CompetitionGame, CompetitionStanding, CupEntryOptions, DepthPlayer, FutureTransfer, Identity,
+    InternalCandidate, InternationalRecord, LeagueImpact, LegendOptions, MovementRule, Page,
+    PendingLoan, PlanPlayer, PlanSection, Player, PlayerAffiliation, PlayerContractFilters,
+    PlayerFilters, PlayerOrder, PlayerPosition, PlayerSearchField, PlayerStatRange,
+    PlayerTransformation, ProfileEdit, QualificationAllocation, QualificationPair,
+    QuickAttributePreset, QuickPresetFit, QuickSquadAction, QuickSquadField, QuickSquadPreview,
+    QuickSquadRow, QuickSuggestionSide, RecruitmentCandidate, RecruitmentDepth,
+    RecruitmentSelection, Session, SquadNeed, SquadPlan, SquadReport, StaffActions, StaffAttribute,
+    StaffAttributeChange, StaffDirectoryEntry, StaffImprovementPreset, StaffImprovementPreview,
+    StaffOrder, StaffProfile, StaffRenewalPreview, StaffSearch, TransformationSummary,
+    player_search_fields,
 };
 pub use squad::{InjuryRecovery, SquadState};
 pub use suspensions::{NewSuspension, Suspension};

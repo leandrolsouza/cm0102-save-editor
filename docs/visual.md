@@ -2,14 +2,26 @@
 
 A interface remete ao Championship Manager 01/02 pelo ritmo de navegação, pela densidade das tabelas e pelos painéis sóbrios. O editor terá identidade própria, com tipografia, cores, ícones e composição originais. Use as capturas para estudar a hierarquia e a disposição das informações. [Capturas do CM 01/02 no MobyGames](https://www.mobygames.com/game/5179/championship-manager-season-0102/screenshots/windows/) · [Arquivo de jogadores do CM0102.co.uk](https://cm0102.co.uk/about/)
 
-## Paleta inicial
+## Aparência
+
+Em **Configurações → Aparência**, aplique o tema, a densidade e o tamanho do texto sem recriar a ficha aberta. Guarde as escolhas localmente. **Restaurar aparência** volta ao tema escuro, densidade compacta e texto de 14 px. Preserve idioma, moeda, pasta do jogo e rascunhos.
+
+Ofereça texto de 14, 15 ou 16 px. Dimensione os metadados e títulos em relação ao tamanho escolhido. A densidade confortável amplia o espaço dos campos e usa linhas de pelo menos 40 px nas tabelas principais. Preserve a rolagem interna do conteúdo das configurações e o botão de fechar em janelas baixas.
+
+No tema claro, use fundo `#F4F7FB`, painéis brancos, texto `#12273C` e destaque `#005581`. Preserve as faixas de nota e os grupos de posição com fundos claros e texto escuro. Mantenha contraste de pelo menos 4,5 para 1 entre o texto comum e o fundo. No modo de cores forçadas, sublinhe a seleção e preserve o contorno do foco pelo teclado.
+
+Guarde o tamanho normal da janela e a posição relativa à área útil do monitor em pixels lógicos. Registre a maximização separadamente. Ao restaurar, limite a janela à área útil disponível e use o monitor principal se o anterior estiver ausente.
+
+## Paleta escura
 
 | Uso | Cor |
 | --- | --- |
-| Fundo da janela | `#101B2A` |
-| Barra lateral e cabeçalho | `#17273A` |
-| Painéis e linhas alternadas | `#1C2D42` / `#22354C` |
-| Bordas e divisórias | `#40546B` |
+| Fundo da janela | `#0D1724` |
+| Barra lateral e cabeçalho | `#142235` |
+| Painéis e linhas alternadas | `#1B2D43` / `#21364E` |
+| Bordas e divisórias | `#344B63` |
+| Fundo de seleção | `#20415A` |
+| Confirmação de sucesso | `#83DDB0` |
 | Texto principal | `#EDF2F7` |
 | Texto secundário | `#B7C5D4` |
 | Seleção e foco | `#9DD9EF` |
@@ -19,6 +31,16 @@ A interface remete ao Championship Manager 01/02 pelo ritmo de navegação, pela
 Use Segoe UI ou a fonte de sistema. Títulos de tela de 20–22 px, controles e texto de 14 px, metadados de 13 px. Use numerais tabulares e alinhamento à direita nas colunas de CA e PA. Prefira bordas de 1 px, cantos de 2 a 4 px e linhas de tabela com 32 px de altura. Use azul-claro para orientar a navegação e âmbar para indicar uma edição pendente, sempre com texto quando o estado tiver impacto no fluxo.
 
 Use ícones SVG de traço na navegação, na barra superior e nos atalhos do Início. A cor acompanha o texto do controle nos estados ativo e desabilitado. Mantenha o rótulo visível junto do ícone. A lupa da busca compacta tem nome acessível e dica ao passar o cursor.
+
+## Hierarquia e estados de edição
+
+Separe **Base de dados** e **Gestão** no menu lateral. Em janelas de até 650 px de altura, oculte apenas os títulos dos grupos e preserve as opções. A revisão tem uma divisória e um contador âmbar preenchido. Quando a revisão estiver vazia, explique como preparar alterações e ofereça o retorno ao Início. Após exportar, priorize a confirmação da cópia.
+
+Nas fichas, use o nome em 24 px ou 20 px em modo compacto. Sublinhe a seção ativa em azul-claro. Use um contorno na categoria de atributos selecionada. Reserve o botão preenchido em azul-claro para a ação principal, mantenha ações auxiliares discretas e identifique descartes em vermelho.
+
+Na ficha de jogador, atualize CA, PA e a diferença PA − CA durante a edição. Calcule a diferença apenas quando ambas as notas estiverem entre 1 e 200. Deixe os valores internos de atributos ocultos por padrão e guarde a preferência localmente. Na busca, permita remover cada critério aplicado, tratando os dois limites de uma faixa como um único filtro. Guarde as colunas escolhidas separadamente para a busca e o elenco, mantendo o nome e as ações disponíveis.
+
+O rascunho usa borda e fundo levemente âmbar. A edição preparada usa uma faixa âmbar na borda interna esquerda. Preserve a indicação textual no rodapé, o foco por teclado e a prioridade visual dos erros. Mostre valores originais quando houver diferenças. Preserve referências que expliquem unidades, valores especiais e conversões, inclusive antes de editar.
 
 ## Seletores de opções fixas
 
@@ -47,6 +69,12 @@ Aceite dígitos e separadores do idioma da interface, com sinal negativo nos cam
 
 ## Comportamento da janela
 
+Na janela mínima de 640 × 480, mantenha a revisão com o contador visível sem rolagem horizontal na barra lateral. Até 650 px de altura, oculte o campo decorativo e limite a altura do cabeçalho das fichas para reservar espaço aos campos. Permita rolar cabeçalhos excepcionalmente altos. Confira nome, navegação entre registros e ações de preparo nos dois idiomas.
+
+Até 950 px de largura ou 650 px de altura, ofereça **Filtros** na comissão e nas contratações. Recolher o grupo preserva os critérios e mostra quantos estão ativos. Mantenha a busca por nome da comissão sempre acessível. Na edição rápida, alinhe campos que compartilham a mesma linha e leve o foco ao formulário quando ele ficar abaixo da seleção e fora da área visível.
+
+Nos campos convertidos, exiba o multiplicador da instalação junto ao código da moeda quando for diferente de 1. Use o mesmo formato de Configurações, como **GBP ×2,5**. Diferencie a quantia apresentada no jogo do valor gravado em libras.
+
 Desative as sugestões de preenchimento do navegador nos formulários e nas buscas. Na janela do Tauri, desative o menu de contexto do navegador e preserve os atalhos de edição dos campos e as sugestões de busca do próprio app.
 
 ## Ajuda contextual dos campos
@@ -56,6 +84,10 @@ Use o componente compartilhado de `src/field-help.ts` para explicações opciona
 A ajuda abre ao passar o mouse ou focar o botão com Tab. Um clique, toque ou Enter mantém a explicação aberta para leitura. Esc ou um clique fora fecha a ajuda. Mantenha visíveis junto ao campo as mensagens de validação e os avisos que orientam uma ação ou indicam um impedimento.
 
 ## Estrutura e telas
+
+Adapte o Início à largura disponível depois da barra lateral. Disponha os grupos de Edição rápida em uma coluna, em duas colunas ou em uma fileira de quatro. Posicione o formulário abaixo dos grupos em janelas compactas e ao lado quando ambos tiverem espaço para os controles. Deixe diretórios, elencos, contratações, diagnóstico e revisão com mais largura para as tabelas. Mantenha a rolagem horizontal dentro das tabelas e preserve os campos compactos nas fichas.
+
+Para um único clube comandado pelo usuário, mostre saldo, verba estimada, folha semanal registrada, tamanho do elenco e CA média. Use um travessão para dados ausentes e destaque saldos negativos em vermelho. Nas edições de jogadores em lote, mostre o total de jogadores e campos afetados antes de preparar o lote. Recalcule os totais ao mudar a seleção.
 
 Nas fichas e no elenco, mostre o caminho de navegação acima do título. Use botões em azul-claro para as etapas anteriores, separadores discretos e texto principal para a tela atual. Em espaços estreitos, recolha as etapas mais antigas em **…** e mantenha o retorno imediato e a tela atual visíveis. Use o fluxo de saída da ficha para proteger rascunhos e restaure o contexto da lista ou da revisão ao retornar.
 
@@ -80,7 +112,7 @@ Use a mesma barra de ações no rodapé das fichas de clubes e jogadores, com **
 
 Na janela do Tauri, o cabeçalho funciona como barra de título. A área livre e a marca permitem arrastar a janela e alternar entre maximizar e restaurar com dois cliques. Os controles de minimizar, maximizar ou restaurar e fechar ficam na extremidade direita, com foco visível e rótulos acessíveis. Com uma carreira aberta, mostre **Abrir outro save** junto a esses controles.
 
-O botão **Configurações** no rodapé abre o modal com **Idioma**, **Moeda** e **Pasta do jogo**. Escreva os nomes dos idiomas na própria língua. A troca atualiza as fichas, os campos da revisão e a tela Sobre e preserva o formulário aberto, a busca e as edições da sessão. Os catálogos da interface validam os parâmetros de interpolação em TypeScript. A ponte Tauri envia chaves de atributos, grupos e tipos de seleção. A apresentação dos clubes traduz o vocabulário conhecido do editor sem reinterpretar os nomes vindos do save.
+O botão **Configurações** no rodapé abre o modal com **Idioma**, **Moeda**, **Aparência** e **Pasta do jogo**. Escreva os nomes dos idiomas na própria língua. A troca atualiza as fichas, os campos da revisão e a tela Sobre e preserva o formulário aberto, a busca e as edições da sessão. Os catálogos da interface validam os parâmetros de interpolação em TypeScript. A ponte Tauri envia chaves de atributos, grupos e tipos de seleção. A apresentação dos clubes traduz o vocabulário conhecido do editor sem reinterpretar os nomes vindos do save.
 
 Em **Moeda**, a opção **Automática** mostra a moeda lida do `game.cfg`. Quando há uma **Pasta do jogo** explícita, mostre seu caminho e ofereça **Detectar pelo save** para voltar a procurar na pasta do save e nas pastas superiores. Se a preferência estiver indisponível, use GBP. Ofereça também a seleção manual da moeda. Nas fichas e na revisão, mostre o valor convertido com o símbolo da moeda e ofereça o valor exato em libras no `?`. Indique a moeda selecionada no rótulo dos campos editáveis. Use os separadores do idioma ativo e aceite até duas casas decimais. Mostre embaixo quanto será gravado em libras inteiras sempre que houver conversão ou arredondamento. Ao trocar de moeda, recalcule a apresentação a partir do valor originalmente digitado.
 
@@ -92,7 +124,7 @@ O modal **Sobre** mostra a versão do aplicativo. O aviso de nova versão no rod
 
 Ao abrir um save, mostre o nome do arquivo, a data da carreira quando disponível e a busca de jogadores e clubes na barra superior. A busca fica disponível em todas as telas do save e, em janelas estreitas, abre pelo botão de lupa. Mostre **Início** e **Revisar alterações** com o contador de pendências na barra lateral. No Início, quando o save identificar um único clube com treinador humano, mostre seu nome em uma faixa com atalhos de ficha, elenco e finanças. Quando identificar vários clubes com treinador humano, liste os nomes e mantenha a edição rápida indisponível.
 
-Na faixa do clube, mostre o nome em destaque, a data da carreira abaixo quando disponível e os atalhos à direita quando houver espaço. Use o estilo secundário em **Abrir outro save**.
+Na faixa do clube, mostre o nome em destaque e os atalhos à direita quando houver espaço. Mantenha a data da carreira na barra superior. Use o estilo secundário em **Abrir outro save**.
 
 Em **Edição rápida**, agrupe as ações em Recuperação, Desempenho, Contratos e Finanças. Mostre **Destruir rival** em uma linha própria ao final. Destaque a seleção em azul-claro e mostre o título da ação, os campos e o botão principal em um painel à direita, que passa para baixo da grade quando faltar espaço. **Preparar alterações** adiciona o lote às pendências e abre a revisão. Quando a edição não gera alterações, mostre o resultado no Início. Em CA e PA e nos atributos, ofereça **Escolher jogadores** em um diálogo com busca e rolagem própria. O padrão inclui todos os jogadores elegíveis da equipe selecionada. Na revisão, mostre os valores anteriores e propostos e ofereça **Desfazer lote** junto aos campos de jogador preparados pela edição rápida.
 
@@ -131,8 +163,12 @@ Vincule a lesão e a inclusão do adversário na lista de clubes rejeitados à m
 - No mesmo painel, mostre a temporada e o andamento do calendário verificado. Em saves compatíveis com a troca de divisão, ofereça a escolha de um clube da outra divisão junto aos dados da divisão atual. A revisão mostra os dois clubes e permite desfazer a troca por qualquer uma das linhas.
 - Em Elenco e comissão do clube, a tabela mostra integrantes, cargos, salários semanais e vencimentos. A edição salarial usa o valor gravado no save. O vencimento tem campo de data nos vínculos ativos de prazo fixo elegíveis. A revisão identifica o integrante e permite desfazer cada termo individualmente. Use a legenda de contrato sem prazo fixo e indique termos indisponíveis em cada célula.
 - A troca de treinadores principais usa busca por clube ou treinador. Mostra o nome do treinador junto ao clube candidato e registra os dois clubes na revisão, com desfazer conjunto.
-- Em Revisar alterações, use linhas compactas, reserve a mesma largura para os valores no save e os novos e mantenha as ações de desfazer em uma coluna estreita.
+- Em Revisar alterações, use linhas compactas, reserve a mesma largura para os valores no save e os novos e mantenha as ações individuais de desfazer em uma coluna estreita. Para CA e PA entre 1 e 200, mostre a diferença com sinal ao lado do novo valor. Se todas as pendências forem de um único lote de edição rápida de jogadores, ofereça **Desfazer lote** uma única vez junto aos totais.
+- Combine a busca da revisão com o filtro por campo. Mostre a quantidade de resultados, permita limpar ambos e destaque que a cópia inclui também as alterações ocultas. **Ctrl+F** leva à busca da revisão e **Ctrl+K** à busca global do save. Preserve o foco dos diálogos abertos.
 - Em **Contratações** e no **Diagnóstico do elenco**, mostre junto ao título o clube comandado no save. Se o save tiver mais de um clube com treinador humano, use o primeiro clube identificado. Sem um clube comandado, mostre o motivo da indisponibilidade.
+- Em **Contratações**, alinhe os quatro filtros principais se houver espaço. Mostre a quantidade de jogadores exibidos na categoria. **Limpar filtros** mantém a categoria, a ordenação e a opção de mostrar PA. No diagnóstico, indique com texto e cor se faltam titulares, faltam reservas ou a posição está coberta. Explique Δ CA junto ao cabeçalho e mantenha as restrições visíveis ao filtrar por disponibilidade.
+- Em **Competições**, separe os controles do calendário da navegação. Centralize o placar entre os clubes. Ofereça ajuda sobre os códigos de fase junto ao seletor. Mantenha avisos de conflito e restrições de edição visíveis.
+- Diferencie sucesso e erro por ícone, texto e cor. Nos diálogos de edição, separe as ações do conteúdo e destaque a ação principal. Ao carregar dados, acompanhe o texto com um indicador visual. Com movimento reduzido, mantenha o indicador estático e omita as transições.
 - Em **Contratações**, mostre os seletores de posição e lado lado a lado. Logo abaixo, ofereça **Bons e baratos**, **Sem clube** e **Jovens promessas**. Mostre o limite de taxa e a referência salarial nas categorias que incluem jogadores com clube. Os cabeçalhos alternam o sentido de ordenação dos candidatos da lista e deixam os valores indisponíveis no fim. Ao voltar de uma ficha, restaure a categoria, os filtros, a ordenação e o foco na linha de origem. Mostre o PA dos jovens somente quando solicitado.
 - Dê ao **Diagnóstico do elenco** um item próprio na barra lateral. Mostre a formação e as lacunas de titulares ou reservas. **Ver oportunidades** abre Contratações com a posição e o lado da vaga selecionados. Ao alternar entre os itens da barra lateral, preserve a formação e os filtros durante a carreira aberta.
 - Na coluna **Posição no CM** e no cabeçalho da ficha do jogador, mostre as posições separadas por barras e os lados entre parênteses, como em **Defesa/Médio Defensivo (Esquerda)**. Na vitrine, **Posição no CM** e **Lado** são filtros independentes. O atalho no diagnóstico preenche os dois, e a formação escolhida no diagnóstico preserva a seleção de filtros.

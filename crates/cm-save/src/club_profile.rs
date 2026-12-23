@@ -1,3 +1,9 @@
+#[path = "competitions.rs"]
+mod competitions;
+pub use competitions::{
+    CompetitionCalendar, CompetitionGame, CompetitionStanding, CupEntryOptions, LeagueImpact,
+    MovementRule, QualificationAllocation, QualificationPair,
+};
 #[path = "staff_profile.rs"]
 mod staff_profile;
 pub use staff_profile::{
@@ -1644,6 +1650,7 @@ impl ClubRecord {
 }
 
 struct DivisionSwap {
+    groups: Option<[u16; 2]>,
     clubs: [i32; 2],
     stadiums: [[i32; 2]; 2],
     patches: Vec<Patch>,
@@ -1652,9 +1659,63 @@ struct DivisionSwap {
 }
 
 struct StateSwap {
-    clubs: [i32; 2],
-    competitions: [i32; 2],
-    patches: [Patch; 2],
+    // (club, original registration, next registration)
+    changes: Vec<(i32, i32, i32)>,
+    patches: Vec<Patch>,
+}
+
+const STATE_ENTRY_ERROR: &str =
+    "Confira os 12 inscritos de cada estadual e as alterações pendentes.";
+fn state_entry_changes(
+    current: [BTreeSet<i32>; 3],
+    registrations: [Vec<i32>; 2],
+) -> Result<Vec<(i32, i32, i32)>> {
+    if registrations.iter().any(|side| side.len() != 12) {
+        return Err(invalid(STATE_ENTRY_ERROR));
+    }
+    let mut seen = BTreeSet::new();
+    let mut changes = Vec::new();
+    for (side, clubs) in registrations.into_iter().enumerate() {
+        for id in clubs {
+            if !seen.insert(id) {
+                return Err(invalid(STATE_ENTRY_ERROR));
+            }
+            if current[side].contains(&id) {
+                continue;
+            }
+            let from = if current[1 - side].contains(&id) {
+                STATE_CHAMPIONSHIPS[1 - side].0
+            } else if current[2].contains(&id) {
+                -1
+            } else {
+                return Err(invalid(STATE_ENTRY_ERROR));
+            };
+            changes.push((id, from, STATE_CHAMPIONSHIPS[side].0));
+        }
+    }
+    if changes.is_empty() {
+        return Err(invalid(STATE_ENTRY_ERROR));
+    }
+    Ok(changes)
+}
+
+#[cfg(test)]
+#[test]
+fn validate_state_registrations_as_one_batch() {
+    let current = [(0..12).collect(), (12..24).collect(), BTreeSet::new()];
+    let mut lists = [(0..12).collect::<Vec<_>>(), (12..24).collect::<Vec<_>>()];
+    assert!(state_entry_changes(current.clone(), lists.clone()).is_err());
+    lists[0][0..2].copy_from_slice(&[12, 13]);
+    assert!(state_entry_changes(current.clone(), lists.clone()).is_err());
+    lists[1][0..2].copy_from_slice(&[0, 1]);
+    assert_eq!(
+        state_entry_changes(current.clone(), lists.clone()).unwrap(),
+        vec![(12, 266, 262), (13, 266, 262), (0, 262, 266), (1, 262, 266)]
+    );
+    lists[1][1] = 24;
+    assert!(state_entry_changes(current.clone(), lists.clone()).is_err());
+    lists[1].remove(1);
+    assert!(state_entry_changes(current, lists).is_err());
 }
 
 const ASSISTANT_SLOT: usize = 211;
@@ -1877,8 +1938,17 @@ pub(super) struct ClubProfiles {
     divisions: Catalog,
     division_reputations: BTreeMap<i32, i16>,
     domestic_divisions: BTreeMap<i32, i32>,
+    uefa_seeding: Option<Block>,
     league_files: BTreeMap<i32, Vec<(String, Block)>>,
     fixture_files: Vec<(u16, Block)>,
+    quota_edits: BTreeMap<i32, competitions::QuotaEdit>,
+    qualification_edits: BTreeMap<i32, competitions::QualificationEdit>,
+    cup_edits: BTreeMap<i32, competitions::CupEdit>,
+    fixture_edits: BTreeMap<String, competitions::FixtureEdit>,
+    ranking_edits: BTreeMap<i32, competitions::RankingEdit>,
+    movement_edits: BTreeMap<i32, competitions::MovementEdit>,
+    extra_promotions: BTreeMap<i32, competitions::ExtraPromotion>,
+    deduction_edits: BTreeMap<i32, competitions::DeductionEdit>,
     division_swap_format: Option<(Block, ClubSaveVersion)>,
     division_swap: Option<DivisionSwap>,
     state_swap_members: Option<[BTreeSet<i32>; 2]>,
@@ -2377,6 +2447,7 @@ impl ClubProfiles {
             divisions,
             division_reputations,
             domestic_divisions,
+            uefa_seeding: index.block("uefa_seeding.tmp").ok(),
             league_files,
             fixture_files,
             division_swap_format,
@@ -2534,6 +2605,14 @@ impl ClubProfiles {
             || !self.honours.edits.is_empty()
             || !self.honours.additions.is_empty()
             || !self.honours.removals.is_empty()
+            || !self.ranking_edits.is_empty()
+            || !self.extra_promotions.is_empty()
+            || !self.movement_edits.is_empty()
+            || !self.deduction_edits.is_empty()
+            || !self.quota_edits.is_empty()
+            || !self.qualification_edits.is_empty()
+            || !self.cup_edits.is_empty()
+            || !self.fixture_edits.is_empty()
             || self.division_swap.is_some()
             || self.state_swap.is_some()
             || !self.staff_roles.is_empty()
@@ -2558,6 +2637,14 @@ impl ClubProfiles {
         self.honours.edits.clear();
         self.honours.additions.clear();
         self.honours.removals.clear();
+        self.quota_edits.clear();
+        self.qualification_edits.clear();
+        self.cup_edits.clear();
+        self.fixture_edits.clear();
+        self.ranking_edits.clear();
+        self.movement_edits.clear();
+        self.extra_promotions.clear();
+        self.deduction_edits.clear();
         self.division_swap = None;
         self.state_swap = None;
         self.staff_roles.clear();
@@ -2584,6 +2671,22 @@ impl ClubProfiles {
             .values()
             .flat_map(|fields| fields.values())
             .chain(self.ground_edits.values().flat_map(|edit| &edit.patches))
+            .chain(self.ranking_edits.values().flat_map(|edit| &edit.patches))
+            .chain(
+                self.extra_promotions
+                    .values()
+                    .flat_map(|edit| &edit.patches),
+            )
+            .chain(self.movement_edits.values().flat_map(|edit| &edit.patches))
+            .chain(self.deduction_edits.values().flat_map(|edit| &edit.patches))
+            .chain(
+                self.qualification_edits
+                    .values()
+                    .flat_map(|edit| &edit.patches),
+            )
+            .chain(self.quota_edits.values().map(|edit| &edit.patch))
+            .chain(self.cup_edits.values().flat_map(|edit| &edit.patches))
+            .chain(self.fixture_edits.values().flat_map(|edit| &edit.patches))
             .chain(self.division_swap.iter().flat_map(|swap| &swap.patches))
             .chain(self.state_swap.iter().flat_map(|swap| &swap.patches))
             .chain(self.staff_roles.values().flat_map(|swap| &swap.patches))
@@ -3196,7 +3299,50 @@ fn adjustment_for_balance(input: &TransferBudget) -> Option<(i32, i64)> {
         .map(|(adjustment, amount)| (adjustment as i32, amount))
 }
 
+#[derive(Default)]
+pub struct ClubOverview {
+    pub players: usize,
+    pub average_ca: Option<f64>,
+    pub balance: Option<i64>,
+    pub weekly_wages: Option<i32>,
+    pub estimated_budget: Option<i64>,
+}
+
 impl Session {
+    pub fn club_overview(&mut self, id: i32) -> Result<ClubOverview> {
+        self.profile_club(id)?;
+        let mut overview = ClubOverview::default();
+        let mut sum = 0_i64;
+        let mut rated = 0_u32;
+        for player in &self.players {
+            if self.prepared_player_club(player) != Some(id) {
+                continue;
+            }
+            overview.players += 1;
+            let abilities = self.pending(player).unwrap_or(player.abilities);
+            if let Some(ca) = super::valid_ability(abilities.ca) {
+                sum += i64::from(ca);
+                rated += 1;
+            }
+        }
+        overview.average_ca = (rated > 0).then(|| sum as f64 / f64::from(rated));
+        let row = self.club_profile_row(id)?;
+        if let Some((_, finance)) = &row.finance {
+            overview.weekly_wages = Some(i32_at(finance, 12));
+            overview.balance = self
+                .club_profiles
+                .edits
+                .get(&id)
+                .and_then(|fields| fields.get(BALANCE.key))
+                .map(|patch| patch.after.as_ref())
+                .or_else(|| row.bytes(&BALANCE))
+                .and_then(|bytes| bytes.try_into().ok())
+                .map(i64::from_le_bytes);
+            overview.estimated_budget = self.recruitment_budget(id).ok().flatten();
+        }
+        Ok(overview)
+    }
+
     pub(super) fn write_stadium_venues(
         &mut self,
         output: &mut File,
@@ -4542,6 +4688,16 @@ impl Session {
     }
 
     pub fn stage_club_division_swap(&mut self, id: i32, other: i32) -> Result<()> {
+        if !self.club_profiles.cup_edits.is_empty() {
+            return Err(invalid(
+                "Desfaça a troca de participantes antes de trocar clubes de competição.",
+            ));
+        }
+        if !self.club_profiles.fixture_edits.is_empty() {
+            return Err(invalid(
+                "Desfaça as remarcações antes de trocar os clubes de competição.",
+            ));
+        }
         let unavailable = || {
             invalid("A troca exige duas divisões compatíveis antes da primeira rodada e calendários sem conflito.").at("division_swap")
         };
@@ -4558,12 +4714,58 @@ impl Session {
         }
         let club = self.profile_club(id)?.clone();
         let other = self.profile_club(other)?.clone();
+        if self
+            .club_profiles
+            .deduction_edits
+            .values()
+            .any(|edit| [club.division, other.division].contains(&edit.competition))
+        {
+            return Err(invalid(
+                "Desfaça os descontos de pontos dessas divisões antes de trocar clubes.",
+            ));
+        }
+        if [club.division, other.division]
+            .iter()
+            .any(|id| self.club_profiles.ranking_edits.contains_key(id))
+        {
+            return Err(invalid(
+                "Desfaça a alteração de desempate antes de trocar clubes dessas divisões.",
+            ));
+        }
+        if self.club_profiles.movement_edits.keys().any(|&upper| {
+            [club.division, other.division]
+                .iter()
+                .any(|&id| id == upper || id == upper + 1)
+        }) {
+            return Err(invalid(
+                "Desfaça a alteração de vagas antes de trocar clubes dessas divisões.",
+            ));
+        }
+        let groups = if club.division == other.division {
+            let candidates = self
+                .competition_groups(club.division)?
+                .ok_or_else(unavailable)?;
+            let code = |id| {
+                candidates
+                    .iter()
+                    .position(|group| group.iter().any(|item| item.id == id))
+                    .map(|i| 1055 + i as u16)
+            };
+            let a = code(club.id).ok_or_else(unavailable)?;
+            let b = code(other.id).ok_or_else(unavailable)?;
+            if a == b {
+                return Err(unavailable());
+            }
+            Some([a, b])
+        } else {
+            None
+        };
         let (format, _) = self
             .club_profiles
             .division_swap_tier(&club)
             .zip(self.club_profiles.division_swap_tier(&other))
             .filter(|((format, first), (other_format, second))| {
-                format == other_format && format.adjacent(*first, *second)
+                format == other_format && (groups.is_some() || format.adjacent(*first, *second))
             })
             .map(|(first, _)| first)
             .ok_or_else(unavailable)?;
@@ -4642,14 +4844,17 @@ impl Session {
         )?
         .ok_or_else(unavailable)?;
         let mut patches = calendar.patches;
-        for (from, to) in [(&club, &other), (&other, &club)] {
-            patches.push(Patch::bytes(
-                from.offset + 87,
-                from.division.to_le_bytes(),
-                to.division.to_le_bytes(),
-            ));
+        if groups.is_none() {
+            for (from, to) in [(&club, &other), (&other, &club)] {
+                patches.push(Patch::bytes(
+                    from.offset + 87,
+                    from.division.to_le_bytes(),
+                    to.division.to_le_bytes(),
+                ));
+            }
         }
         self.club_profiles.division_swap = Some(DivisionSwap {
+            groups,
             clubs: [club.id, other.id],
             stadiums: [club.stadiums, other.stadiums],
             patches,
@@ -4668,15 +4873,32 @@ impl Session {
             return None;
         }
         let members = self.club_profiles.state_swap_members.as_ref()?;
-        STATE_CHAMPIONSHIPS
+        let side =
+            STATE_CHAMPIONSHIPS
+                .iter()
+                .zip(members)
+                .position(|((competition, _), clubs)| {
+                    club.secondary_competition == *competition && clubs.contains(&club.id)
+                })?;
+        // A pairwise exchange cannot fill missing registrations.
+        members
             .iter()
-            .zip(members)
-            .position(|((competition, _), clubs)| {
-                club.secondary_competition == *competition && clubs.contains(&club.id)
-            })
+            .flatten()
+            .all(|&id| self.club(id).is_some_and(|c| c.secondary_competition != -1))
+            .then_some(side)
     }
 
     pub fn stage_club_state_swap(&mut self, id: i32, other: i32) -> Result<()> {
+        if !self.club_profiles.cup_edits.is_empty() {
+            return Err(invalid(
+                "Desfaça a troca de participantes antes de trocar clubes de competição.",
+            ));
+        }
+        if !self.club_profiles.fixture_edits.is_empty() {
+            return Err(invalid(
+                "Desfaça as remarcações antes de trocar os clubes de competição.",
+            ));
+        }
         let unavailable = || {
             invalid("A troca exige clubes inscritos no Mineiro e no Paranaense, com os dois estaduais encerrados e o próximo calendário ainda sem partidas dos clubes.").at(STATE_SWAP)
         };
@@ -4691,21 +4913,102 @@ impl Session {
             STATE_CHAMPIONSHIPS[left_side].0,
             STATE_CHAMPIONSHIPS[right_side].0,
         ];
-        let patch = |club: &Club, from: i32, to: i32| {
-            let offset = club
-                .offset
-                .checked_add(SECONDARY_COMPETITION_OFFSET as u64)?;
-            Some(Patch::bytes(offset, from.to_le_bytes(), to.to_le_bytes()))
-        };
-        self.club_profiles.state_swap = Some(StateSwap {
-            clubs: [id, other],
-            competitions,
-            patches: [
-                patch(left, competitions[0], competitions[1]).ok_or_else(unavailable)?,
-                patch(right, competitions[1], competitions[0]).ok_or_else(unavailable)?,
-            ],
-        });
+        self.apply_state_entries(vec![
+            (id, competitions[0], competitions[1]),
+            (other, competitions[1], competitions[0]),
+        ])
+    }
+
+    fn apply_state_entries(&mut self, changes: Vec<(i32, i32, i32)>) -> Result<()> {
+        let patches = changes
+            .iter()
+            .map(|&(id, from, to)| {
+                let offset = self
+                    .profile_club(id)?
+                    .offset
+                    .checked_add(SECONDARY_COMPETITION_OFFSET as u64)
+                    .ok_or_else(|| invalid(STATE_ENTRY_ERROR))?;
+                Ok(Patch::bytes(offset, from.to_le_bytes(), to.to_le_bytes()))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.club_profiles.state_swap = Some(StateSwap { changes, patches });
         Ok(())
+    }
+
+    fn state_entries(&self, competition: i32) -> Option<[Vec<ClubOption>; 3]> {
+        if !STATE_CHAMPIONSHIPS.iter().any(|c| c.0 == competition)
+            || self.club_profiles.division_swap.is_some()
+            || !self.club_profiles.fixture_edits.is_empty()
+            || !self.club_profiles.cup_edits.is_empty()
+        {
+            return None;
+        }
+        let [left, right] = self.club_profiles.state_swap_members.as_ref()?;
+        if left.len() != 12 || right.len() != 12 || !left.is_disjoint(right) {
+            return None;
+        }
+        let mut entries = [Vec::new(), Vec::new(), Vec::new()];
+        let mut seen = BTreeSet::new();
+        for club in &self.clubs {
+            let historical = left.contains(&club.id) || right.contains(&club.id);
+            let linked = STATE_CHAMPIONSHIPS
+                .iter()
+                .any(|c| c.0 == club.secondary_competition);
+            if !historical && !linked {
+                continue;
+            }
+            if !historical
+                || !club.indexed
+                || club.nation != 27
+                || !seen.insert(club.id)
+                || (!linked && club.secondary_competition != -1)
+            {
+                return None;
+            }
+            let registration = self
+                .club_profiles
+                .state_swap
+                .as_ref()
+                .and_then(|swap| swap.changes.iter().find(|c| c.0 == club.id))
+                .map_or(club.secondary_competition, |c| c.2);
+            let destination = STATE_CHAMPIONSHIPS
+                .iter()
+                .position(|c| c.0 == registration)
+                .unwrap_or(2);
+            if destination != 2 && entries[destination].len() >= 12 {
+                return None;
+            }
+            entries[destination].push(ClubOption {
+                id: club.id,
+                label: club.name.clone(),
+                detail: None,
+            });
+        }
+        if seen.len() != 24 || (self.club_profiles.state_swap.is_some() && !entries[2].is_empty()) {
+            return None;
+        }
+        for group in &mut entries {
+            group.sort_by(|a, b| a.label.cmp(&b.label));
+        }
+        Some(entries)
+    }
+
+    pub fn stage_state_entries(
+        &mut self,
+        competition: i32,
+        registrations: [Vec<i32>; 2],
+    ) -> Result<()> {
+        if self.club_profiles.state_swap.is_some() {
+            return Err(invalid(STATE_ENTRY_ERROR));
+        }
+        let current = self
+            .state_entries(competition)
+            .ok_or_else(|| invalid(STATE_ENTRY_ERROR))?;
+        let changes = state_entry_changes(
+            current.map(|teams| teams.into_iter().map(|c| c.id).collect()),
+            registrations,
+        )?;
+        self.apply_state_entries(changes)
     }
     pub fn club_honours(&self, id: i32, start: usize, limit: usize) -> Result<Page<ClubHonour>> {
         let club = self.profile_club(id)?;
@@ -5635,12 +5938,7 @@ impl Session {
             .club_profiles
             .state_swap
             .as_ref()
-            .and_then(|swap| {
-                swap.clubs
-                    .iter()
-                    .position(|&club| club == id)
-                    .map(|side| swap.competitions[1 - side])
-            })
+            .and_then(|swap| swap.changes.iter().find(|c| c.0 == id).map(|c| c.2))
             .unwrap_or(club.secondary_competition);
         let (league, standing, swap_ready) = if indexed
             && let Some((table, members)) =
@@ -5654,7 +5952,15 @@ impl Session {
                 &members,
             )?;
             let standing = if self.club_profiles.save_version.is_some() && fixtures.is_some() {
-                table.club_standing(&mut self.source, id)?
+                table
+                    .club_standing(&mut self.source, id)?
+                    .map(|mut campaign| {
+                        if let Some(edit) = self.club_profiles.deduction_edits.get(&id) {
+                            campaign.total.points = edit.total;
+                            campaign.away.points = edit.away;
+                        }
+                        campaign
+                    })
             } else {
                 None
             };
@@ -6256,6 +6562,12 @@ impl Session {
                             );
                         }
                     }
+                    Some(PromotionSchedule::EnglishPlayoff { played }) => read(
+                        "league_promotion_playoff",
+                        "Playoffs de acesso",
+                        HISTORY,
+                        Some(format!("{played} de 5 partidas disputadas")),
+                    ),
                     Some(PromotionSchedule::Playoff { played }) => read(
                         "league_promotion_playoff",
                         "Playoffs de acesso",
@@ -7900,6 +8212,72 @@ impl Session {
                 .map(|_| ())
                 .ok_or_else(|| invalid("Alteração de cargo pendente indisponível."));
         }
+        if id == -328 && key == "qualification_quota" && !self.club_profiles.quota_edits.is_empty()
+        {
+            self.club_profiles.quota_edits.clear();
+            return Ok(());
+        }
+        if id == -328
+            && let Some(direct) = key
+                .strip_prefix("qualification_")
+                .and_then(|v| v.parse::<i32>().ok())
+        {
+            return self
+                .club_profiles
+                .qualification_edits
+                .remove(&direct)
+                .map(|_| ())
+                .ok_or_else(|| invalid("Troca de classificação pendente indisponível."));
+        }
+        if key == "cup_entries" {
+            return id
+                .checked_neg()
+                .and_then(|cup| self.club_profiles.cup_edits.remove(&cup))
+                .map(|_| ())
+                .ok_or_else(|| invalid("Troca de participantes pendente indisponível."));
+        }
+        if key == "league_ranking" {
+            return id
+                .checked_neg()
+                .and_then(|id| self.club_profiles.ranking_edits.remove(&id))
+                .map(|_| ())
+                .ok_or_else(|| invalid("Alteração de desempate pendente indisponível."));
+        }
+        if key == "extra_promotion" && (-9..=-7).contains(&id) {
+            return self
+                .club_profiles
+                .extra_promotions
+                .remove(&-id)
+                .map(|_| ())
+                .ok_or_else(|| invalid("Alteração de vagas pendente indisponível."));
+        }
+        if matches!(key, "league_movement" | "league_movement_preview") {
+            return id
+                .checked_neg()
+                .and_then(|upper| self.club_profiles.movement_edits.remove(&upper))
+                .map(|_| ())
+                .ok_or_else(|| invalid("Alteração de vagas pendente indisponível."));
+        }
+        if key == "points_deduction" {
+            return self
+                .club_profiles
+                .deduction_edits
+                .remove(&id)
+                .map(|_| ())
+                .ok_or_else(|| invalid("Desconto de pontos pendente indisponível."));
+        }
+        if let Some(game) = key.strip_prefix("fixture_date_") {
+            if self
+                .club_profiles
+                .fixture_edits
+                .get(game)
+                .is_some_and(|edit| edit.home == id)
+            {
+                self.club_profiles.fixture_edits.remove(game);
+                return Ok(());
+            }
+            return Err(invalid("Remarcação pendente indisponível."));
+        }
         if key == "division_swap" {
             if self
                 .club_profiles
@@ -7917,7 +8295,7 @@ impl Session {
                 .club_profiles
                 .state_swap
                 .as_ref()
-                .is_some_and(|swap| swap.clubs.contains(&id))
+                .is_some_and(|swap| swap.changes.iter().any(|c| c.0 == id))
             {
                 self.club_profiles.state_swap = None;
                 return Ok(());
@@ -8077,6 +8455,14 @@ impl Session {
                 honour_clubs: Vec::new(),
             });
         }
+        changes.extend(self.fixture_changes());
+        changes.extend(self.quota_change());
+        changes.extend(self.qualification_changes());
+        changes.extend(self.cup_changes());
+        changes.extend(self.ranking_changes());
+        changes.extend(self.movement_changes());
+        changes.extend(self.extra_promotion_changes());
+        changes.extend(self.deduction_changes());
         if let Some(swap) = &self.club_profiles.division_swap {
             let division_name =
                 |club: &Club| self.club_profiles.divisions[&club.division].label.clone();
@@ -8085,6 +8471,10 @@ impl Session {
                 let other = self.club(swap.clubs[1 - i]).unwrap();
                 let mut before = division_name(club);
                 let mut after = division_name(other);
+                if let Some(groups) = swap.groups {
+                    before.push_str(&format!(" · {}", groups[i]));
+                    after.push_str(&format!(" · {}", groups[1 - i]));
+                }
                 if let Some(change) = swap.reschedule.filter(|change| change.club == club.id)
                     && let Some(opponent) = self.club(change.opponent)
                 {
@@ -8103,7 +8493,12 @@ impl Session {
                     id: club.id,
                     name: club.name.clone(),
                     field: "division_swap".into(),
-                    label: "Troca de divisão".into(),
+                    label: if swap.groups.is_some() {
+                        "Troca de grupo"
+                    } else {
+                        "Troca de divisão"
+                    }
+                    .into(),
                     section: HISTORY,
                     before,
                     after,
@@ -8119,20 +8514,25 @@ impl Session {
             }
         }
         if let Some(swap) = &self.club_profiles.state_swap {
-            for i in 0..2 {
-                let club = self.club(swap.clubs[i]).unwrap();
+            for &(id, from, to) in &swap.changes {
+                let club = self.club(id).unwrap();
                 changes.push(ClubChange {
                     id: club.id,
                     name: club.name.clone(),
                     field: STATE_SWAP.into(),
-                    label: "Troca de estadual para a próxima temporada".into(),
+                    label: if from == -1 {
+                        "Inscrição no estadual da próxima temporada"
+                    } else {
+                        "Troca de estadual para a próxima temporada"
+                    }
+                    .into(),
                     section: HISTORY,
-                    before: self.club_profiles.divisions[&swap.competitions[i]]
-                        .label
-                        .clone(),
-                    after: self.club_profiles.divisions[&swap.competitions[1 - i]]
-                        .label
-                        .clone(),
+                    before: self
+                        .club_profiles
+                        .divisions
+                        .get(&from)
+                        .map_or_else(|| "—".into(), |d| d.label.clone()),
+                    after: self.club_profiles.divisions[&to].label.clone(),
                     ground_id: None,
                     ground_name: None,
                     ground_clubs: Vec::new(),
@@ -8782,6 +9182,7 @@ mod tests {
     fn exports_swapped_venues_with_the_effective_stadium_links() {
         let stage_swap = |profiles: &mut ClubProfiles| {
             profiles.division_swap = Some(DivisionSwap {
+                groups: None,
                 clubs: [1, 2],
                 stadiums: [[10, 11], [20, -1]],
                 patches: vec![Patch::bytes(80, 1_i32.to_le_bytes(), 2_i32.to_le_bytes())],

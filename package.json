@@ -1,13 +1,15 @@
 {
   "name": "cm0102-save-editor",
-  "version": "4.1.0",
+  "version": "5.0.0",
   "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
-    "check": "tsc --noEmit && node --experimental-strip-types tools/check-diagnostics.mjs",
+    "check": "tsc --noEmit && node --experimental-strip-types tools/check-diagnostics.mjs && node --experimental-strip-types --test tests/league-ranking.test.mjs",
     "build": "tsc --noEmit && vite build",
+    "build:desktop-test": "tauri build --debug --no-bundle",
+    "test:desktop": "node --test tests/desktop/*.test.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -16,6 +18,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",
+    "playwright-core": "1.66.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.1"
   }

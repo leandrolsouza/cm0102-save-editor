@@ -1,6 +1,6 @@
 # CM 01/02 Save Editor
 
-A Windows x64 save editor for Championship Manager 01/02. Version 4.1 adds senior national team appointments, advanced player search with CM Scout ratings, player transformations and a redesigned Home.
+A Windows x64 save editor for Championship Manager 01/02. Version 5.0 adds player quick actions, 12 CM legends, squad diagnostics, recruitment tools and a preview of competition editing.
 
 **[Download the latest Windows x64 installer](https://github.com/leandrolsouza/cm0102-save-editor/releases/latest)** · [Release notes](CHANGELOG.md) · [Save compatibility](docs/compatibility.md)
 
@@ -16,6 +16,8 @@ Developed by Leandro Souza. [LinkedIn](https://www.linkedin.com/in/leandrolsouza
 
 Use **Settings** to change the display currency, game folder or language. The editor supports British English and Brazilian Portuguese and keeps your draft when you switch languages. Use **About** to check the installed version and download signed updates.
 
+In **Settings → Appearance**, choose a light or dark theme, compact or comfortable spacing and a text size of 14, 15 or 16 px. Changes apply immediately and are saved locally. **Reset appearance** restores the dark theme, compact spacing and 14 px text while keeping your other preferences. The editor remembers its window size, position and maximised state.
+
 ## Screenshots
 
 ### Senior national teams
@@ -26,7 +28,9 @@ Use **Take charge of a national team** on **Home** to stage an offer while keepi
 
 ### Player search and transformations
 
-Use **Advanced filters** in **Players** to combine general, contract, reputation and attribute criteria. Sort the results by age or classic CM Scout rating. On a player profile, preview **World-class star** or **Wonderkid** before staging changes. The **Contract** tab supports editing or cancelling eligible agreed transfers.
+Use **Advanced filters** in **Players** to combine general, contract, reputation and attribute criteria. Sort the results by age or classic CM Scout rating. On a player profile, open **Quick actions** to transform the player, copy attributes or sign them for your club. The signing preview uses the next career day, a five-year contract, the asking price and the current weekly wage. You can edit the terms before staging. The **Contract** tab supports editing or cancelling eligible agreed transfers.
+
+In **Transform player**, choose **World-class star**, **Wonderkid** or **CM legend**. Each legend has a profile from a CM 3.9.68 career and a simulated peak with current ability set to that career’s potential. Review the proposed ratings, including decreases. For Chiotis and Frey, select **Positions** to turn an outfield player into a goalkeeper. You can undo the entire transformation in Review.
 
 ![Advanced player filters with age, ability and Scout Rating ranges](docs/screenshots/player-filters.png)
 
@@ -54,6 +58,40 @@ The squad recovery, injury and suspension removal, balance credit and CA/PA tool
 ![Staff renewal preview comparing current and proposed expiry dates and showing unchanged weekly wages](docs/screenshots/staff-contract-renewal.jpg)
 
 ![Wreck rival preview showing Atlético Mineiro's balance, condition, morale, and paired injuries and disliked-club changes](docs/screenshots/rival-preview.jpg)
+
+### Squad depth
+
+Choose **Squad depth** for the first human-managed club and switch between 4-4-2 and 4-3-3. Coverage counts 11 starter and 11 backup slots. A position counts once as short even if both groups have vacancies. Select a gap to search Recruitment by position and side, or a name to inspect the player. Searches from Squad depth use the same 15/20 threshold for the role and, where applicable, the side. A player can fit a slot even if the CM badge lists a different role. Clear **Fit for** to search by CM description. Changing position or side also returns to the description filter.
+
+Average age covers the squad. Mean CA covers the players assigned to each group. Both use known values and include pending edits. Switch to available players to exclude injuries, active suspensions and players whose eligibility cannot be verified. Third choices can cover more than one position and do not count toward the 22 slots.
+
+Use the development report to check age distribution and successors. Each eligible youngster can cover one veteran. When a starter aged 32 or older lacks a successor, open a search for prospects aged 21 or under in that position. Reveal PA when you want to compare growth potential. The contracts report estimates weekly payroll and savings, accounts for loan contributions and flags upcoming expiries. For confirmed links between a parent club and its B team, the parent’s payroll includes players on its contracts who play for the B team. Their squad appears below their names. The report lists each release condition, marks triggered clauses and reports gaps in wage or expiry data. Recommendations link to player profiles and prefilled recruitment searches. Each gap can show one internal option from the linked B team or a returning loan. These players must meet the position, side, age and CA filters. They do not fill the gap while away. Recruitment excludes players already contracted to the managed club and players involved in a staged transfer or exchange. Reading these reports leaves the save unchanged.
+
+### Competitions (5.0 preview)
+
+Browse competitions by phase and group. Filter fixtures by the name of either club. Select a pending date in **Review changes** to jump to its new position in the calendar. Review future fixture dates, exchange clubs between supported preseason groups or preview a points deduction in a supported league. Open **Final participants** to replace one or both teams in a future English or European Super Cup final. Restructures 26/27 V1.1 also includes the African, Argentine, Brazilian, French, German, Portuguese and Uruguayan super cups. The final must have a single matching competition record. Change either its participants or its date in one export. Choices come from each original club’s country and division and exclude teams already playing that day.
+
+In Restructures 26/27 V1.1, open the Mineiro or Paranaense after both championships finish and before next year’s fixtures are scheduled. Under **Next season’s registrations**, remove clubs from each list and add them to the available places. If a previous participant has no state registration, add the club to either list. Only the 24 previous participants are eligible. Review becomes available when both lists contain 12 clubs and at least one registration has changed. Undoing any entry restores the whole batch. Validation in CM is pending.
+
+Before the 2001 or 2002 UEFA Cup draw in official 3.9.68, open **Qualification places** to exchange direct and preliminary entry between two clubs from the same country. Expand **Places by country** to compare country quotas and actual registrations. Filter to countries where the numbers differ and check the totals for the displayed rows. Review the new direct entrant before export. Swapping entry rounds keeps each country's total and reserves places for clubs joining from other competitions. For 2002, the editor also excludes clubs missing from the statistics list. The estimate for the qualifying round uses the 2001 draw.
+
+Under **Places by country**, you can also move one UEFA Cup quota place from one country to another. The editor keeps the total fixed and limits each country to zero through four places. Undo restores the whole quota batch and leaves club swaps in place. This experimental change only updates the current seeding table. Existing entrants stay unchanged. CM recalculates quotas each season. The effect in CM still needs verification.
+
+Open **Standings and points deductions** to compare saved positions with projections. If the saved home or away record differs from the scorelines, the editor names the first affected club and disables points deductions, tiebreaker edits and linked promotion changes. Fixtures remain visible. In supported leagues, reorder the recognised tiebreakers and check which clubs would move. The projection uses points and the criteria shown. A range means the editor cannot resolve a tie. Changing the criteria preserves the stored positions.
+
+In **Review changes**, select **Impact on standings** to compare the original and proposed projections side by side. This combines all pending deductions, ranking criteria and linked movement rules. Uncheck **Only clubs with changes** to include the full tables. If a tie crosses a cutoff, the table shows every possible outcome under the verified rules.
+
+In the top three English divisions, open **Promotion and relegation** to change direct promotion places in the division below. Review both divisions together. The projection reserves one place for the playoff winner. In official CM 3.9.68 the playoff positions are fixed. During the regular season, simulate changes in Review and undo them before exporting. Only restoring the standard number of direct places can be exported (two in the First and Second Divisions, three in the Third).
+
+After the English playoff finals and before rollover in official CM 3.9.68, open the upper division and select **Extra promotion place**. The playoff winner keeps its place. If the highest-ranked playoff entrant lost, the editor can promote that club and relegate one more club from the division above. Review or undo each pair independently. The change lasts one season transition.
+
+| Open | Promote from below | Relegate |
+| --- | --- | --- |
+| Premier Division | 3rd | 17th |
+| First Division | 3rd | 21st |
+| Second Division | 4th | 20th |
+
+If the Premier Division already has four relegation flags and only three clubs are coming up, the editor can fill the missing place so the bottom club goes down.
 
 ### Club finances
 
@@ -88,6 +126,15 @@ npm run tauri -- build
 ```
 
 The installer is generated in `src-tauri/target/release/bundle/nsis/`.
+
+Run the desktop regression tests on Windows with WebView2 installed.
+
+```powershell
+npm run build:desktop-test
+npm run test:desktop
+```
+
+The tests run in the Tauri window and exercise the Rust commands with synthetic saves in temporary directories. They supply file picker results and cover squad reports, recruitment filters, cross-competition fixture clashes, calendar navigation from Review, player edits and transformations, field undo, scheduled transfers, transfer budget targets, Restructures EUR detection and conversion, export recovery after a blocked overwrite, and reopening exported copies. Windows CI runs the same tests. See the [release validation matrix](docs/release-validation.md) for the tested scenarios and in-game compatibility results.
 
 The Rust crate also provides a CLI. Use `-` in the `export` command to keep the original current ability (CA) or potential ability (PA).
 

@@ -3476,6 +3476,9 @@ mod tests {
         rules: InterestRules,
     ) -> (Vec<i32>, Vec<i32>) {
         let selection = || RecruitmentSelection {
+            tactical_slot: None,
+            minimum_ca: None,
+            maximum_age: None,
             club: Some(destination),
             role: None,
             side: None,

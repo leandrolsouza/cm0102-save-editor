@@ -1,7 +1,9 @@
 import { locale } from "./i18n";
 import { profileMessages } from "./profile-messages";
-import { displayCurrency, formatMoney } from "./currency";
+import { currencyLabel, displayCurrency, formatMoney } from "./currency";
 import { formatDate } from "./dates";
+
+export const clauseKeys = ["nonPromotionReleaseClause", "minimumFeeReleaseClause", "lowAppearanceReleaseClause", "relegationReleaseClause"] as const;
 
 type CopyKey = keyof typeof profileMessages;
 type CopyArg = string | number;
@@ -90,8 +92,9 @@ export function resolveCopy(value: string): string {
     if (key === "withoutPoundsUnit") return resolveCopy(String(args[0])).replace(/ \(£\)/g, "").replace(/\(£[ /]/g, "(");
     if (key === "moneyInputLabel") {
       const label = resolveCopy(String(args[0]));
-      const convertedLabel = label.replace(/\(£(?=[/) ])/g, `(${displayCurrency.code}`);
-      return convertedLabel === label ? `${label} (${displayCurrency.code})` : convertedLabel;
+      const unit = currencyLabel(displayCurrency.code, locale);
+      const convertedLabel = label.replace(/\(£(?=[/) ])/g, `(${unit}`);
+      return convertedLabel === label ? `${label} (${unit})` : convertedLabel;
     }
     if (key === "formatNumber") return Number(args[0]).toLocaleString(locale, { maximumFractionDigits: Number(args[1]) });
     if (!Object.hasOwn(profileMessages, key)) return original;

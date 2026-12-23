@@ -3,6 +3,17 @@ import { boundText, copy, displayDate, displayInteger, displayMoney, displayNumb
 // The core uses these labels in its CLI and diagnostics. Translate only editor-owned text
 // in the relevant fields. Names of clubs, people, places and competitions are save data.
 const english: Readonly<Record<string, string>> = {
+  "Cotas por país nesta temporada": "Country quotas this season",
+  "Vaga direta": "Direct entry",
+  "Critérios de desempate": "Tiebreakers",
+  "Saldo de gols": "Goal difference",
+  "Gols marcados": "Goals scored",
+  "Vitórias": "Wins",
+  "Participantes da final": "Final participants",
+  "Rebaixamento e acesso": "Relegation and promotion",
+  "Desconto de pontos": "Points deduction",
+  "Troca de grupo": "Group swap",
+  "Data da partida": "Fixture date",
   "Melhor colocação": "Best finish",
   "Pior colocação": "Worst finish",
   "Ano da melhor colocação geral": "Year of best ever finish",
@@ -172,6 +183,7 @@ const english: Readonly<Record<string, string>> = {
   "Equipe vinculada": "Linked team",
   "Clube principal": "Parent club",
   "Troca de divisão": "Division swap",
+  "Inscrição no estadual da próxima temporada": "State league registration for next season",
   "Troca de estadual para a próxima temporada": "State league swap for next season",
   "Mudança de cargo": "Role change",
   "Vaga livre": "Vacancy",
@@ -418,6 +430,8 @@ export function clubFieldValue(key: string, value: string, control?: string, raw
 }
 
 export function clubReviewValue(key: string, value: string, label: string): string {
+  if (key === "league_ranking") return value.split(" → ").map(clubTerm).join(" → ");
+  if (key.startsWith("fixture_date_")) return displayDate(value);
   if (key === "national_manager_offer" && value !== "—") return displayDate(value);
   if (key === "national_manager_departure" && value === "Dispensa programada") return boundText(value, "Departure scheduled");
   if (key === "national_manager_replacement" && value === "Proposta preparada") return boundText(value, "Offer staged");

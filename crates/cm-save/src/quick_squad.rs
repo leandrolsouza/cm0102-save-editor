@@ -3,7 +3,7 @@ use crate::InjuryRecovery;
 
 #[path = "player_transformation.rs"]
 mod player_transformation;
-pub use player_transformation::{PlayerTransformation, TransformationSummary};
+pub use player_transformation::{LegendOptions, PlayerTransformation, TransformationSummary};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuickSquadField {

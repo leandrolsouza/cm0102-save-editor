@@ -3,6 +3,7 @@ import { injuryName, injuryOptions } from "./injury-types";
 import { mountSearchCombo, searchCombo } from "./search-combo";
 import { fieldHelp, fieldHelpLabel } from "./field-help";
 import { moneyMarkup } from "./money-display";
+import { savedReference } from "./field-state";
 
 export type SquadState = {
   club_team: number | null;
@@ -106,7 +107,7 @@ export function showSquad(original: SquadState, pending: SquadState | null, edit
           </select>`;
         } else {
           control = `<input id="${id}" name="${id}" type="number" step="${scale ? "0.01" : "1"}"
-            ${key === "asking_price" ? `min="${Math.min(0, previous ?? 0)}" max="2147483647" data-money-input data-money-original="${previous ?? ""}"` : ""}
+            ${key === "asking_price" ? `min="${Math.min(0, previous ?? 0)}" max="2147483647" data-money-input` : ""}
             value="${value / (scale ?? 1)}" required aria-describedby="${id}-saved${hint ? ` ${id}-note` : ""}">`;
         }
       }
@@ -118,7 +119,8 @@ export function showSquad(original: SquadState, pending: SquadState | null, edit
         ${heading}
         <div class="field-body">
           ${control}
-          <small id="${id}-saved">${moneyMarkup(value === null ? format(field, value) : copy("savedWithStatus", format(field, previous), value !== previous ? " " + copy("pendingChange") : ""))}</small>
+          ${control ? savedReference(id, format(field, previous), value !== previous, !!scale || (key === "shirt_number" && previous === 0))
+            : `<small>${moneyMarkup(format(field, value))}</small>`}
         </div>
       </div>`;
     }).join("")}</div>
@@ -158,7 +160,8 @@ function showRecovery(injury: Injury | null, original: Injury | null, editable: 
         ${editable ? `<label for="${id}">${shortLabel}</label>` : `<span>${shortLabel}</span>`}
         <div class="field-body">
           ${editable ? `<input id="${id}" name="${id}" type="number" step="1" min="${key === "full_days" ? 1 : Math.min(previous ?? 0, 0)}" max="32767" value="${value}" required${previous === undefined ? "" : ` aria-describedby="${id}-saved"`}>` : ""}
-          ${previous === undefined ? "" : `<small id="${id}-saved">${copy("savedWithStatus", previous < 0 ? copy("recoveryDaysElapsed", -previous) : previous, value !== previous ? " " + copy("pendingChange") : "")}</small>`}
+          ${previous === undefined ? "" : editable && previous >= 0 ? savedReference(id, previous, value !== previous)
+            : `<small id="${id}-saved">${copy("savedWithStatus", previous < 0 ? copy("recoveryDaysElapsed", -previous) : previous, value !== previous ? " " + copy("pendingChange") : "")}</small>`}
         </div>
       </div>`;
     }).join("")}</fieldset>

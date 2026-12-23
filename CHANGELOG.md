@@ -1,5 +1,15 @@
 # Release Notes
 
+## 5.0.0
+
+- Open **Quick actions** from any player tab to transform a player, copy attributes or sign them for a managed club. Preview a next-day transfer at the club’s asking price with the current weekly wage and a five-year contract. Edit the terms before staging or open an existing agreement.
+- Choose from 12 **CM legends** including Tsigalko, Tó Madeira, Cherno Samba, Chiotis and Frey. Compare a historical career profile with a simulated peak, choose which fields to copy and undo the transformation as a single change. Goalkeeping ratings and positions can be selected separately.
+- Check squad depth, succession and contract costs. Find recruitment options by position, side, fee and wage. Customise player search columns and review proposed changes to visible ratings.
+- Try the **Competitions** preview for supported fixtures, registrations, standings, points deductions, promotion rules and qualification places. Coverage varies by save and competition. Check [save compatibility](docs/compatibility.md) before exporting.
+- Adjust the theme, text size and layout density. The editor remembers window settings and distinguishes drafts from staged changes.
+
+Keep your original save. The editor exports to a new file. All 24 legend profiles passed editor export and read-back tests with synthetic saves. In-game progression and re-saving for these profiles are still pending.
+
 ## 4.1.0
 
 - Take charge of a senior national team from Home while keeping your club job. Stage an offer for a recognised vacancy or replace an eligible AI manager. Supported Restructures saves can record the departure and prepare the offer in one export, preserving the outgoing manager's club job and avoiding duplicate vacancies. Accept the offer in the game's news. [Validation](docs/release-validation.md#substituição-do-treinador-da-seleção)

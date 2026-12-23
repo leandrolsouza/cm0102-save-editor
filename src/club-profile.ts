@@ -10,6 +10,7 @@ import { mountClubClauses } from "./club-clauses";
 import { fieldHelp, fieldHelpLabel } from "./field-help";
 import { moneyFormData, moneyInPounds, moneyMarkup, mountMoneyInputs, setMoneyInputPounds } from "./money-display";
 import { profileActionRow, syncProfileEditStatus } from "./profile-actions";
+import { setEditState } from "./field-state";
 
 export const clubSections = {
   identity: "clubIdentitySection",
@@ -139,7 +140,8 @@ export function mountClubProfile(
       const title = explanation
         ? `<dt class="field-heading">${label}${fieldHelp(`${field.key}-note`, fieldLabel, explanation, escape)}</dt>`
         : `<dt>${label}</dt>`;
-      return `<div class="club-readonly">${title}<dd>${moneyMarkup(display || "—")}${note}</dd></div>`;
+      const metric = financeSummaryFields.has(field.key) && numericMoney;
+      return `<div class="club-readonly${metric ? " finance-metric" : ""}">${title}<dd class="${field.key === "prepared_transfer_budget_estimate" ? "pending" : metric && Number(field.value) < 0 ? "error" : ""}">${moneyMarkup(display || "—")}${note}</dd></div>`;
     }
     const { key, value } = field;
     const hint = key === "receivership"
@@ -526,12 +528,15 @@ export function mountClubProfile(
   mountDateFields(form);
   const prepareButton = root.querySelector<HTMLButtonElement>("[data-prepare]")!;
   const draftStatus = root.querySelector<HTMLElement>("[data-draft-status]")!;
+  const stagedControls = new Set<HTMLElement>();
   for (const change of preparedChanges()) {
     const key = change.ground_id != null && change.ground_id !== profile.ground?.id
       ? `alternate_${change.field}` : change.field.replace(/^installment_edit_/, "installment_amount_");
     const control = form.querySelector<HTMLElement>(`#${CSS.escape(key)}`);
     const field = control?.closest<HTMLElement>(".field-body, .club-field, td");
     if (!control || !field) continue;
+    stagedControls.add(control);
+    setEditState(control, false, true);
     const note = document.createElement("small");
     note.id = `${key}-saved`;
     note.className = "pending prepared-field-note";
@@ -866,8 +871,19 @@ export function mountClubProfile(
       if (other !== undefined) prepareSwap("manager_swap", other, stageSwap.manager);
     });
   }
+  const draftControls = new Set<HTMLElement>();
   function syncButton(): void {
-    const hasDraft = dirty();
+    if (balanceInput) balanceInput.classList.toggle("negative-balance", Number(moneyInPounds(balanceInput)) < 0);
+    const keys = Object.keys(readChanges());
+    const hasDraft = keys.length > 0;
+    for (const control of draftControls) setEditState(control, false, stagedControls.has(control));
+    draftControls.clear();
+    for (const key of keys) {
+      const control = form.querySelector<HTMLElement>(`#${CSS.escape(key)}`);
+      if (!control) continue;
+      draftControls.add(control);
+      setEditState(control, true, stagedControls.has(control));
+    }
     prepareButton.disabled = preparing || !hasDraft;
     const counts = new Map<string, number>();
     for (const { section } of preparedChanges()) counts.set(section, (counts.get(section) ?? 0) + 1);

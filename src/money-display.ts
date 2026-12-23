@@ -45,7 +45,7 @@ function updatePreview(input: HTMLInputElement, { draft, preview }: MoneyInput):
   const upper = input.max ? BigInt(input.max) : maximumPounds;
   const poundText = exactPounds(pounds.toString());
   const exact = amount.numerator === pounds * amount.denominator;
-  preview.hidden = exact && (!hasCurrencyConversion() || input.dataset.moneyOriginal === pounds.toString());
+  preview.hidden = exact && !hasCurrencyConversion();
   preview.textContent = preview.hidden ? "" : copy("amountToSaveInPounds", poundText);
   setCopyValidity(input, entered && pounds < lower ? copy("moneyBelowMinimum", exactPounds(lower.toString()))
     : entered && pounds > upper ? copy("moneyAboveMaximum", exactPounds(upper.toString())) : "");

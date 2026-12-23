@@ -1,7 +1,7 @@
 import { directoryCountry } from "./directory-countries";
 import { locale, t } from "./i18n";
 import { attributeGroupLabel, attributeLabel } from "./attribute-labels";
-import { copy, resolveCopy } from "./profile-copy";
+import { clauseKeys, copy, resolveCopy } from "./profile-copy";
 import { playerSquadStatuses, playerTransferStatuses } from "./squad";
 import { playerRoleLabel, playerRoles, playerSideLabel, playerSides, type PlayerRole, type PlayerSide } from "./player-position";
 
@@ -24,7 +24,6 @@ type FilterValues = Record<string, string | number>;
 type SearchRange = [number | null, number | null];
 
 const tabs = ["general", "contract", "reputation", "attributes"] as const;
-const clauseKeys = ["nonPromotionReleaseClause", "minimumFeeReleaseClause", "lowAppearanceReleaseClause", "relegationReleaseClause"] as const;
 const contractRanges = [
   { key: "wage", label: "weeklyWage", max: 41_297_762 },
   { key: "releaseFee", label: "releaseFee", max: 2_147_483_647 },
@@ -88,6 +87,7 @@ export function playerFiltersMarkup(
   const statRanges = (entries: SearchField[]) => entries.map(([key, , min, max]) =>
     rangeMarkup(`stat:${key}`, statLabels[key] ?? attributeLabel(key), min, max)).join("");
   return `
+    <div class="applied-filters" hidden></div>
     <dialog class="player-filters-dialog" id="player-filters-dialog" aria-labelledby="player-filters-heading">
       <form id="player-filters-form" autocomplete="off" novalidate>
         <header class="player-filters-header">
@@ -180,6 +180,7 @@ export function mountPlayerFilters(
     });
   });
   let applied = initialFilters;
+  const chips = section.querySelector<HTMLElement>(".applied-filters")!;
   const populate = (filters: PlayerFilters) => {
     for (const control of controls) {
       control.value = String(filters[control.name] ?? "");
@@ -187,8 +188,52 @@ export function mountPlayerFilters(
     }
   };
   const update = (filters: PlayerFilters) => {
-    const active = new Set(Object.keys(filters).map((key) => key.replace(/(?:Min|Max)$/, ""))).size;
-    count.textContent = active ? `(${active})` : "";
+    const active = new Set(Object.keys(filters).map(key => key.replace(/(?:Min|Max)$/, "")));
+    count.textContent = active.size ? `(${active.size})` : "";
+    chips.hidden = !active.size;
+    chips.replaceChildren();
+    for (const key of active) {
+      const field = form.elements.namedItem(key);
+      let label: string;
+      if (field instanceof HTMLSelectElement) {
+        const title = field.closest("label")!.firstChild!.textContent!.trim();
+        const option = [...field.options].find(option => option.value === String(filters[key]));
+        label = `${resolveCopy(title)} · ${option?.textContent ?? filters[key]}`;
+      } else {
+        const input = form.elements.namedItem(key + "Min") as HTMLInputElement;
+        const title = resolveCopy(input.closest("fieldset")!.querySelector("legend")!.textContent!);
+        const low = filters[key + "Min"]?.toLocaleString(locale);
+        const high = filters[key + "Max"]?.toLocaleString(locale);
+        label = `${title} ${low && high ? `${low}–${high}` : low ? `≥ ${low}` : `≤ ${high}`}`;
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = `${label} ×`;
+      button.setAttribute("aria-label", t("removeCriterion", { label }));
+      button.onclick = () => {
+        const next = { ...applied };
+        delete next[key];
+        delete next[key + "Min"];
+        delete next[key + "Max"];
+        applied = next;
+        update(next);
+        apply(next);
+        (chips.querySelector("button") ?? openButton).focus();
+      };
+      chips.append(button);
+    }
+    if (active.size > 1) {
+      const clear = document.createElement("button");
+      clear.type = "button";
+      clear.textContent = t("clearPlayerFilters");
+      clear.onclick = () => {
+        applied = {};
+        update(applied);
+        apply(applied);
+        openButton.focus();
+      };
+      chips.append(clear);
+    }
   };
   const rangeInputs = [...form.querySelectorAll<HTMLElement>(".player-filter-bounds")].map((group) => {
     const inputs = [...group.querySelectorAll<HTMLInputElement>("input")];

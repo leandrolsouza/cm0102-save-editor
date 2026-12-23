@@ -473,6 +473,99 @@ pub(super) fn closed_state_championships(
     Ok(Some(members))
 }
 
+pub(crate) fn ranking_header(
+    input: &mut (impl Read + Seek),
+    block: Block,
+    name: &str,
+    id: i32,
+    count: usize,
+) -> Result<Option<(u64, Vec<u8>)>> {
+    let Some(state) = league_state_offset(input, block, name)? else {
+        return Ok(None);
+    };
+    let Some(header) = read_field::<68>(input, block, state)? else {
+        return Ok(None);
+    };
+    let word = |i: usize| u16::from_le_bytes([header[i], header[i + 1]]);
+    // Only the active double round-robin table already verified by competition_standings.
+    if count < 2
+        || usize::from(word(47)) != count
+        || word(45) != 2
+        || usize::from(word(59)) != 2 * (count - 1)
+        || header[51..53] != [2, 1]
+        || i32_at(&header, 55) != id
+        || header[61..64] != [3, 1, 2]
+    {
+        return Ok(None);
+    }
+    let mut keys = [header[64], header[65], header[66]];
+    keys.sort_unstable();
+    // Never skip an unrecognised criterion or move it behind a known one.
+    let len = match (keys, header[66], header[67]) {
+        ([1, 2, 3], _, 0 | 4 | 5) => 3,
+        ([1, 2, 4], 4, 0 | 5) => 2,
+        _ => return Ok(None),
+    };
+    let Some(offset) = block
+        .offset
+        .checked_add(state)
+        .and_then(|v| v.checked_add(64))
+    else {
+        return Ok(None);
+    };
+    Ok(Some((offset, header[64..64 + len].to_vec())))
+}
+
+pub(crate) fn movement_header(
+    input: &mut (impl Read + Seek),
+    block: Block,
+    name: &str,
+    id: i32,
+    count: u8,
+    year: u16,
+    format: DivisionSwapFormat,
+) -> Result<Option<(u64, [u8; 4])>> {
+    let Some(state) = league_state_offset(input, block, name)? else {
+        return Ok(None);
+    };
+    let Some(header) = read_field::<73>(input, block, state)? else {
+        return Ok(None);
+    };
+    let mut ranking = [header[64], header[65], header[66]];
+    ranking.sort_unstable();
+    let signature = match format {
+        DivisionSwapFormat::English => [1, 2, 3],
+        DivisionSwapFormat::EnglishRestructures if header[66] == 4 => [1, 2, 4],
+        _ => return Ok(None),
+    };
+    let word = |i: usize| u16::from_le_bytes([header[i], header[i + 1]]);
+    if count < 2
+        || word(45) != 2
+        || word(47) != u16::from(count)
+        || word(49) != year
+        || header[51..53] != [2, 1]
+        || i32_at(&header, 55) != id
+        || word(59) != 2 * (u16::from(count) - 1)
+        || ranking != signature
+        || header[67] != 0
+        || header[70] != 0
+        || header[72] != 3
+    {
+        return Ok(None);
+    }
+    let Some(offset) = block
+        .offset
+        .checked_add(state)
+        .and_then(|v| v.checked_add(68))
+    else {
+        return Ok(None);
+    };
+    Ok(Some((
+        offset,
+        [header[68], header[69], header[70], header[71]],
+    )))
+}
+
 fn league_state_offset(
     input: &mut (impl Read + Seek),
     block: Block,
@@ -788,6 +881,20 @@ impl ClubStanding {
 }
 
 impl LeagueTable {
+    pub(crate) fn standing_offset(&self, position: u16) -> Option<u64> {
+        let index = u64::from(position.checked_sub(1)?);
+        if index >= self.count {
+            return None;
+        }
+        let relative = self
+            .offset
+            .checked_add(index.checked_mul(LEAGUE_CLUB_STATE_SIZE)?)?;
+        if relative.checked_add(LEAGUE_CLUB_STATE_SIZE)? > self.block.size {
+            return None;
+        }
+        self.block.offset.checked_add(relative)
+    }
+
     pub(super) fn eligible_swap_members(
         &self,
         input: &mut (impl Read + Seek),
@@ -885,7 +992,49 @@ impl LeagueTable {
         league: i32,
         members: &BTreeSet<i32>,
     ) -> Result<Option<LeagueSchedule>> {
-        league_schedule(input, calendars, league, self.year, members, self.rounds)
+        league_schedule(
+            input,
+            calendars,
+            league,
+            self.year,
+            members,
+            self.rounds,
+            None,
+        )
+    }
+
+    pub(crate) fn regular_results(
+        &self,
+        input: &mut (impl Read + Seek),
+        calendars: &[(u16, Block)],
+        league: i32,
+        members: &BTreeSet<i32>,
+        finished: bool,
+    ) -> Result<Option<BTreeMap<i32, [ClubStanding; 2]>>> {
+        let mut results = BTreeMap::new();
+        let schedule = league_schedule(
+            input,
+            calendars,
+            league,
+            self.year,
+            members,
+            self.rounds,
+            Some(&mut results),
+        )?;
+        Ok(schedule
+            .filter(|s| {
+                (s.played == s.total) == finished
+                    && (!finished
+                        || match league {
+                            7 => s.promotion.is_none(),
+                            8..=10 => matches!(
+                                s.promotion,
+                                Some(PromotionSchedule::EnglishPlayoff { played: 5 })
+                            ),
+                            _ => false,
+                        })
+            })
+            .map(|_| results))
     }
 }
 
@@ -1001,6 +1150,9 @@ pub(crate) enum PromotionSchedule {
     Playoff {
         played: usize,
     },
+    EnglishPlayoff {
+        played: usize,
+    },
 }
 
 #[derive(Default)]
@@ -1038,6 +1190,50 @@ impl PromotionPlayoff {
         .then_some(PromotionSchedule::Playoff {
             played: self.played,
         })
+    }
+}
+
+// English divisions 8–10 have two home-and-away semifinals and one final.
+// The playoff fixture IDs are independent of the direct promotion cutoff.
+#[derive(Default)]
+struct EnglishPlayoff {
+    semifinals: PromotionPlayoff,
+    final_game: Option<((i32, i32), bool)>,
+}
+
+impl EnglishPlayoff {
+    fn add(&mut self, row: &[u8; FIXTURE_SIZE as usize], pair: (i32, i32), played: bool) -> bool {
+        if row[66] != 0 || (played && (row[67] >= 254 || row[68] >= 254)) {
+            return false;
+        }
+        let stage = u16::from_le_bytes([row[48], row[49]]);
+        match (stage, row[52]) {
+            (133 | 134, 0) => {
+                self.semifinals.played += usize::from(played);
+                self.semifinals.legs[usize::from(stage - 133)].insert(pair)
+            }
+            (150, 1) if self.final_game.is_none() => {
+                self.final_game = Some((pair, played));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn verified(&self) -> Option<PromotionSchedule> {
+        self.semifinals.verified()?;
+        let mut played = self.semifinals.played;
+        if let Some(((home, away), done)) = self.final_game {
+            if played != 4
+                || !self.semifinals.legs[0]
+                    .iter()
+                    .all(|&(a, b)| (a == home || b == home) != (a == away || b == away))
+            {
+                return None;
+            }
+            played += usize::from(done);
+        }
+        Some(PromotionSchedule::EnglishPlayoff { played })
     }
 }
 
@@ -1109,6 +1305,7 @@ fn league_schedule(
     season: u16,
     members: &BTreeSet<i32>,
     rounds: RoundRobin,
+    mut results: Option<&mut BTreeMap<i32, [ClubStanding; 2]>>,
 ) -> Result<Option<LeagueSchedule>> {
     let count = members.len();
     if count < 2 {
@@ -1123,6 +1320,7 @@ fn league_schedule(
     let mut postponed = false;
     let mut promotion = None::<PromotionFixtures>;
     let mut playoff = None::<PromotionPlayoff>;
+    let mut english = None::<EnglishPlayoff>;
     for &(year, block) in calendars {
         let Some(header) = read_field::<4>(input, block, 0)? else {
             return Ok(None);
@@ -1156,6 +1354,15 @@ fn league_schedule(
                 return Ok(None);
             }
             let has_result = row[67..71] != [255; 4];
+            if matches!(league, 8..=10) && rounds == RoundRobin::Double && row[50..52] == [160, 0] {
+                if !english
+                    .get_or_insert_default()
+                    .add(&row, (home, away), has_result)
+                {
+                    return Ok(None);
+                }
+                continue;
+            }
             if !rounds.regular_fixture(&row) {
                 let valid = if rounds == RoundRobin::BrazilianSecondTier {
                     playoff
@@ -1174,13 +1381,28 @@ fn league_schedule(
             if !pairs.insert(rounds.pair(home, away)) {
                 return Ok(None);
             }
+            if has_result && let Some(results) = results.as_deref_mut() {
+                if row[67] >= 254 || row[68] >= 254 {
+                    return Ok(None);
+                }
+                for (club, side, scored, conceded) in
+                    [(home, 0, row[67], row[68]), (away, 1, row[68], row[67])]
+                {
+                    let stats = &mut results.entry(club).or_default()[side];
+                    if stats.played == u8::MAX {
+                        return Ok(None);
+                    }
+                    stats.add_result(scored, conceded);
+                }
+            }
             played += usize::from(has_result);
             first = Some(first.map_or(date, |previous| previous.min(date)));
         }
     }
-    let promotion = match (promotion, playoff) {
-        (Some(fixtures), _) => Some(fixtures.verified()),
-        (_, Some(fixtures)) => Some(fixtures.verified()),
+    let promotion = match (promotion, playoff, english) {
+        (Some(fixtures), _, _) => Some(fixtures.verified()),
+        (_, Some(fixtures), _) => Some(fixtures.verified()),
+        (_, _, Some(fixtures)) => Some(fixtures.verified()),
         _ => None,
     };
     let promotion = if let Some(schedule) = promotion {
@@ -1532,6 +1754,7 @@ impl DivisionSwapFormat {
 }
 
 pub(super) struct GroupedPreseason {
+    pub(super) groups: Vec<BTreeSet<i32>>,
     pub(super) eligible: BTreeSet<i32>,
     patches: Vec<Patch>,
 }
@@ -1611,6 +1834,11 @@ pub(super) fn grouped_preseason(
     if replacement.is_some() && !eligible.contains(&side.club) {
         return Ok(None);
     }
+    let groups = calendar
+        .tables
+        .iter()
+        .map(|(_, clubs)| clubs.clone())
+        .collect();
     let aggregate = match side.division {
         63 => Some(23214),
         366 => Some(11982),
@@ -1663,7 +1891,11 @@ pub(super) fn grouped_preseason(
             }
         }
     }
-    Ok(Some(GroupedPreseason { eligible, patches }))
+    Ok(Some(GroupedPreseason {
+        groups,
+        eligible,
+        patches,
+    }))
 }
 
 pub(super) fn preseason_division_swap(
@@ -1681,6 +1913,15 @@ pub(super) fn preseason_division_swap(
     let grouped = sides
         .each_ref()
         .map(|side| format.uses_groups(side.division));
+    let same_division = sides[0].division == sides[1].division;
+    if same_division
+        && (!matches!(sides[0].division, 64 | 106)
+            || sides[0].club == sides[1].club
+            || !grouped[0]
+            || reschedule.is_some())
+    {
+        return Ok(None);
+    }
     let mut rounds = [RoundRobin::Double; 2];
     for (i, side) in sides.iter().enumerate() {
         if grouped[i] {
@@ -1695,6 +1936,14 @@ pub(super) fn preseason_division_swap(
             else {
                 return Ok(None);
             };
+            if same_division
+                && (preseason.groups.len() != 2
+                    || preseason.groups.iter().any(|members| {
+                        members.contains(&side.club) == members.contains(&sides[1 - i].club)
+                    }))
+            {
+                return Ok(None);
+            }
             patches.extend(preseason.patches);
             continue;
         }
@@ -1781,6 +2030,11 @@ pub(super) fn preseason_division_swap(
                 return Ok(None);
             }
             if let Some(i) = league {
+                let i = if same_division && clubs.contains(&sides[1].club) {
+                    1
+                } else {
+                    i
+                };
                 let side = &sides[i];
                 if clubs[0] == clubs[1]
                     || !clubs.iter().all(|club| side.members.contains(club))
@@ -2574,6 +2828,83 @@ mod tests {
     }
 
     #[test]
+    fn english_playoffs_preserve_regular_results_and_require_distinct_semifinals() {
+        use std::io::Cursor;
+        let members = BTreeSet::from([10_i32, 20, 30, 40]);
+        let mut calendar = 17_u32.to_le_bytes().to_vec();
+        let mut fixture = |home: i32, away: i32, stage: u16| {
+            let mut row = [0; FIXTURE_SIZE as usize];
+            row[..4].copy_from_slice(&8_i32.to_le_bytes());
+            row[12..16].copy_from_slice(&home.to_le_bytes());
+            row[16..20].copy_from_slice(&away.to_le_bytes());
+            row[40..42].copy_from_slice(&2002_u16.to_le_bytes());
+            row[44..46].copy_from_slice(&2001_u16.to_le_bytes());
+            row[48..50].copy_from_slice(&stage.to_le_bytes());
+            if stage == 0 {
+                row[66] = 255;
+            } else {
+                row[50] = 160;
+                row[52] = u8::from(stage == 150);
+            }
+            row[67] = 1;
+            calendar.extend_from_slice(&row);
+        };
+        for &home in &members {
+            for &away in members.iter().filter(|&&away| home != away) {
+                fixture(home, away, 0);
+            }
+        }
+        fixture(10, 20, 133);
+        fixture(30, 40, 133);
+        fixture(20, 10, 134);
+        fixture(40, 30, 134);
+        fixture(10, 30, 150);
+        let read = |data: &[u8]| {
+            let block = Block {
+                offset: 0,
+                size: data.len() as u64,
+            };
+            let mut results = BTreeMap::new();
+            let schedule = league_schedule(
+                &mut Cursor::new(data),
+                &[(2002, block)],
+                8,
+                2001,
+                &members,
+                RoundRobin::Double,
+                Some(&mut results),
+            )
+            .unwrap()?;
+            assert_eq!((schedule.played, schedule.total), (12, 12));
+            assert_eq!(results[&10][0].won, 3);
+            schedule.promotion
+        };
+        assert_eq!(
+            read(&calendar),
+            Some(PromotionSchedule::EnglishPlayoff { played: 5 })
+        );
+        let last = 4 + 16 * FIXTURE_SIZE as usize;
+        calendar[last + 67..last + 71].fill(255);
+        assert_eq!(
+            read(&calendar),
+            Some(PromotionSchedule::EnglishPlayoff { played: 4 })
+        );
+        for (index, value) in [
+            (last + 16, 20),
+            (last + 48, 133),
+            (last + 52, 0),
+            (last - 79 + 16, 10),
+            (last - 79 + 67, 255),
+            (last - 79 + 66, 255),
+            (4 + 67, 254),
+        ] {
+            let mut invalid = calendar.clone();
+            invalid[index] = value;
+            assert!(read(&invalid).is_none(), "byte {index}");
+        }
+    }
+
+    #[test]
     fn separates_second_tier_playoffs_from_the_regular_calendar() {
         use std::io::Cursor;
 
@@ -2618,6 +2949,7 @@ mod tests {
                 2027,
                 &members,
                 rounds,
+                None,
             )
             .unwrap()
         };
@@ -2907,10 +3239,12 @@ mod tests {
                     bytes[row..][..4].copy_from_slice(&other.to_le_bytes());
                     let mut fixture = [0; FIXTURE_SIZE as usize];
                     fixture[0] = 64;
+                    fixture[8..12].fill(255);
                     fixture[12..16].copy_from_slice(&club.to_le_bytes());
                     fixture[16..20].copy_from_slice(&other.to_le_bytes());
                     fixture[40..42].copy_from_slice(&2027_u16.to_le_bytes());
-                    fixture[42] = 35;
+                    fixture[42] =
+                        35 + ((club + other - 2 * group) % 18) as u8 + 18 * u8::from(club > other);
                     fixture[44..46].copy_from_slice(&2027_u16.to_le_bytes());
                     fixture[50..52].copy_from_slice(&tag.to_le_bytes());
                     fixture[66] = marker;
@@ -2950,6 +3284,37 @@ mod tests {
         };
         let patches = verify(&bytes, "2027-01-03").unwrap();
         assert_eq!(patches.len(), 19);
+        let exchange = |opponent: i32, data: &[u8]| {
+            let sides = [0, opponent].map(|club| DivisionSwapSide {
+                division: side.division,
+                club,
+                stadiums: side.stadiums,
+                name,
+                block: side.block,
+                members: side.members.clone(),
+            });
+            preseason_division_swap(
+                &mut Cursor::new(data),
+                &[(
+                    2027,
+                    Block {
+                        offset: league_size as u64,
+                        size: (data.len() - league_size) as u64,
+                    },
+                )],
+                Date::parse("2027-01-03").unwrap(),
+                &sides,
+                DivisionSwapFormat::ArgentineRestructures,
+                None,
+            )
+            .unwrap()
+        };
+        assert!(exchange(1, &bytes).is_none());
+        let swapped = exchange(18, &bytes).unwrap();
+        assert_eq!(swapped.patches.len(), 2 * (19 + 34));
+        let mut played = bytes.clone();
+        played[league_size + 4 + 67] = 2;
+        assert!(exchange(18, &played).is_none());
         assert!(verify(&bytes, "2027-02-05").is_none());
         bytes[state + 10558 + 18 * 59 + 4] = 0;
         assert!(verify(&bytes, "2027-01-03").is_none());
@@ -2990,6 +3355,7 @@ mod tests {
                 2001,
                 &BTreeSet::from([10, 20]),
                 RoundRobin::Double,
+                None,
             )
             .unwrap()
         };
@@ -3003,6 +3369,7 @@ mod tests {
                 2001,
                 &BTreeSet::from([10, 20]),
                 RoundRobin::Single,
+                None,
             )
             .unwrap()
         };

@@ -4,6 +4,10 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
+#[path = "squad_planning.rs"]
+mod planning;
+pub use planning::{InternalCandidate, PlanPlayer, PlanSection, SquadNeed, SquadPlan};
+
 pub(super) const YOUTH_MAX_AGE: i16 = 21;
 const SHORTLIST_SIZE: usize = 10;
 
@@ -62,14 +66,43 @@ fn formation(key: &str) -> crate::Result<&'static [(Position, usize)]> {
     }
 }
 
+pub struct AvailabilityIssue {
+    pub id: i32,
+    pub name: String,
+    pub injury_days: Option<i16>,
+    pub suspended: bool,
+    pub unknown: bool,
+}
+
+pub struct SquadReport {
+    pub issues: Vec<AvailabilityIssue>,
+    pub squad_size: usize,
+    pub average_age: Option<f64>,
+    pub rows: Vec<RecruitmentDepth>,
+}
+
+pub struct DepthPlayer {
+    pub role_rating: i32,
+    pub side_rating: Option<i32>,
+    pub other_positions: Vec<&'static str>,
+    pub id: i32,
+    pub name: String,
+    pub ca: Option<i16>,
+}
+
 pub struct RecruitmentDepth {
     pub position: &'static str,
     pub slots: usize,
-    pub starters: Vec<String>,
-    pub backups: Vec<String>,
+    pub starters: Vec<DepthPlayer>,
+    pub backups: Vec<DepthPlayer>,
+    pub alternative: Option<DepthPlayer>,
 }
 
 pub struct RecruitmentSelection<'a> {
+    /// Use the depth chart ratings instead of the descriptive CM position when set.
+    pub tactical_slot: Option<&'a str>,
+    pub minimum_ca: Option<i16>,
+    pub maximum_age: Option<i16>,
     pub club: Option<i32>,
     pub role: Option<&'a str>,
     pub side: Option<&'a str>,
@@ -145,12 +178,59 @@ fn prospect_potential(
     })
 }
 
+fn active_ban(ban: &crate::Suspension, today: Option<crate::date::Date>) -> Option<bool> {
+    if ban.value == 0 || (ban.by_matches && ban.value <= u16::from(ban.served)) {
+        return Some(false);
+    }
+    let start = crate::date::Date::parse(&ban.starts_on).ok()?;
+    let elapsed = today?.days_since(start);
+    Some(elapsed >= 0 && (ban.by_matches || elapsed < i32::from(ban.value)))
+}
+
 impl Session {
+    fn squad_name(&self, player: &Player) -> String {
+        match self.pending_names(player) {
+            Some([first, last, ""]) => format!("{first} {last}").trim().to_owned(),
+            Some([_, _, common]) => common.to_owned(),
+            None => player.name.clone(),
+        }
+    }
+
+    fn availability_issue(&self, player: &Player) -> Option<AvailabilityIssue> {
+        let original = player.fitness.and_then(|record| record.injury);
+        let injury_days = self
+            .pending_squad_state(player)
+            .map_or_else(
+                || original.map(|injury| injury.recovery),
+                |state| state.injury,
+            )
+            .map(|injury| injury.full_days);
+        let mut unknown = !self.discipline_decoded
+            || player
+                .fitness
+                .is_none_or(|record| record.injury_index != -1 && original.is_none());
+        let mut suspended = self.pending_new_suspension(player).is_some();
+        for ban in self.suspensions(player) {
+            match active_ban(&ban, self.current_date) {
+                Some(active) => suspended |= active,
+                None => unknown = true,
+            }
+        }
+        (injury_days.is_some() || suspended || unknown).then(|| AvailabilityIssue {
+            id: player.id,
+            name: self.squad_name(player),
+            injury_days,
+            suspended,
+            unknown,
+        })
+    }
+
     pub fn recruitment_depth(
         &self,
         club: Option<i32>,
         shape: &str,
-    ) -> crate::Result<Vec<RecruitmentDepth>> {
+        available_only: bool,
+    ) -> crate::Result<SquadReport> {
         let positions = formation(shape)?;
         if club.is_some_and(|id| self.club(id).is_none()) {
             return Err(crate::invalid("Selecione um clube do save."));
@@ -159,10 +239,19 @@ impl Session {
             .iter()
             .map(|(position, _)| position.ratings())
             .collect();
+        let mut issues = Vec::new();
         let mut squad: Vec<_> = self
             .players
             .iter()
-            .filter(|player| club.is_some_and(|id| self.prepared_player_club(player) == Some(id)))
+            .filter(|player| club.is_some_and(|id| self.player_directory_club(player) == Some(id)))
+            .filter(|player| {
+                if let Some(issue) = self.availability_issue(player) {
+                    issues.push(issue);
+                    !available_only
+                } else {
+                    true
+                }
+            })
             .map(|player| (player, self.recruitment_abilities(player).ca))
             .collect();
         squad.sort_unstable_by_key(|(player, ca)| (Reverse(valid_ability(*ca)), player.id));
@@ -183,27 +272,55 @@ impl Session {
         let starters = assign_players(&fits, &slots, &HashSet::new());
         let used = starters.iter().flatten().copied().collect();
         let backups = assign_players(&fits, &slots, &used);
-        Ok(positions
+        let rows = positions
             .iter()
             .enumerate()
             .map(|(index, (position, count))| {
-                let names = |assignments: &[Option<usize>]| {
+                let describe = |candidate: usize| {
+                    let (player, ca) = squad[candidate];
+                    let (role, side) = ratings[index];
+                    DepthPlayer {
+                        id: player.id,
+                        name: self.squad_name(player),
+                        ca: valid_ability(ca),
+                        role_rating: self.position_rating(player, role),
+                        side_rating: side.map(|field| self.position_rating(player, field)),
+                        other_positions: positions
+                            .iter()
+                            .enumerate()
+                            .filter(|(other, _)| *other != index && fits[candidate][*other])
+                            .map(|(_, (position, _))| position.key)
+                            .collect(),
+                    }
+                };
+                let selected = |assignments: &[Option<usize>]| {
                     slots
                         .iter()
                         .zip(assignments)
                         .filter(|&(&slot, _)| slot == index)
                         .filter_map(|(_, &player)| player)
-                        .map(|player| squad[player].0.name.clone())
+                        .map(describe)
                         .collect()
                 };
                 RecruitmentDepth {
                     position: position.key,
                     slots: *count,
-                    starters: names(&starters),
-                    backups: names(&backups),
+                    starters: selected(&starters),
+                    backups: selected(&backups),
+                    alternative: alternative(&fits, &slots, &used, &backups, index).map(describe),
                 }
             })
-            .collect())
+            .collect();
+        let ages = squad
+            .iter()
+            .filter_map(|(player, _)| self.player_age(player));
+        let count = ages.clone().count();
+        Ok(SquadReport {
+            issues,
+            squad_size: squad.len(),
+            average_age: (count > 0).then(|| ages.map(f64::from).sum::<f64>() / count as f64),
+            rows,
+        })
     }
 
     pub fn recruitment_market<'a>(
@@ -218,6 +335,16 @@ impl Session {
         selection: RecruitmentSelection<'_>,
         interested_only: bool,
     ) -> crate::Result<RecruitmentMarket<'a>> {
+        let tactical_ratings = selection
+            .tactical_slot
+            .map(|key| {
+                [GK, DL, DC, DR, ML, MC, MR, AML, AMR, ST]
+                    .into_iter()
+                    .find(|position| position.key == key)
+                    .map(Position::ratings)
+                    .ok_or_else(|| crate::invalid("Escolha uma posição do diagnóstico."))
+            })
+            .transpose()?;
         let interest_rules = self.recruitment_interest_rules();
         let mut market = RecruitmentMarket {
             limits: None,
@@ -244,12 +371,24 @@ impl Session {
         let bargain_floor = (squad_ability - 5).max(1);
         let free_floor = (squad_ability - 12).max(1);
         let potential_floor = (squad_ability + 5).min(200);
+        let exchange_staff: HashSet<_> = self
+            .transfer_edits
+            .values()
+            .filter_map(|deal| deal.exchange.map(|exchange| exchange.owner))
+            .collect();
         let mut bargains = Vec::new();
         let mut free_agents = Vec::new();
         let mut prospects = Vec::new();
         for (player_index, player) in self.players.iter().enumerate() {
-            let club = self.prepared_player_club(player);
-            if club == Some(owner) {
+            let club = self.player_directory_club(player);
+            if club == Some(owner)
+                || player
+                    .contracts
+                    .primary
+                    .is_some_and(|contract| contract.club == owner)
+                || self.transfer_edits.contains_key(&player.id)
+                || exchange_staff.contains(&player.staff_id)
+            {
                 continue;
             }
             let Abilities { ca, pa } = self.recruitment_abilities(player);
@@ -257,6 +396,13 @@ impl Session {
                 continue;
             };
             let age = self.player_age(player);
+            if selection.minimum_ca.is_some_and(|min| ca < min)
+                || selection
+                    .maximum_age
+                    .is_some_and(|max| age.is_none_or(|age| age > max))
+            {
+                continue;
+            }
             let prospect = prospect_potential(age, ca, valid_ability(pa), squad_ability);
             if ca < free_floor && prospect.is_none() {
                 continue;
@@ -286,7 +432,11 @@ impl Session {
                 };
                 (fee, Some(wage), cost)
             };
-            if (selection.role.is_some() || selection.side.is_some())
+            if let Some(ratings) = tactical_ratings {
+                if !self.fits_position(player, ratings) {
+                    continue;
+                }
+            } else if (selection.role.is_some() || selection.side.is_some())
                 && !self
                     .player_position(player)
                     .matches_filters(selection.role, selection.side)
@@ -403,7 +553,7 @@ impl Session {
         for player in self
             .players
             .iter()
-            .filter(|player| self.prepared_player_club(player) == Some(owner))
+            .filter(|player| self.player_directory_club(player) == Some(owner))
         {
             abilities.extend(valid_ability(self.recruitment_abilities(player).ca));
             wages.extend(self.recruitment_wage(player).filter(|&wage| wage > 0));
@@ -431,6 +581,24 @@ impl Session {
     fn recruitment_abilities(&self, player: &Player) -> Abilities {
         self.pending(player).unwrap_or(player.abilities)
     }
+}
+
+// A backup from another role can also be an alternative, but never fills two slots.
+fn alternative(
+    fits: &[Vec<bool>],
+    slots: &[usize],
+    starters: &HashSet<usize>,
+    backups: &[Option<usize>],
+    role: usize,
+) -> Option<usize> {
+    (0..fits.len()).find(|candidate| {
+        fits[*candidate][role]
+            && !starters.contains(candidate)
+            && !slots
+                .iter()
+                .zip(backups)
+                .any(|(&slot, backup)| slot == role && *backup == Some(*candidate))
+    })
 }
 
 fn assign_players(
@@ -477,6 +645,43 @@ fn assign_slot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_bans_respect_start_expiry_removal_and_served_matches() {
+        let date = |day| crate::date::Date::from_ordinal(2001, day);
+        let mut ban = crate::Suspension {
+            id: 0,
+            authorities: vec![0],
+            starts_on: date(10).unwrap().iso(),
+            by_matches: false,
+            served: 0,
+            original: 3,
+            value: 3,
+            can_remove: true,
+        };
+        assert_eq!(active_ban(&ban, None), None);
+        assert_eq!(active_ban(&ban, date(9)), Some(false));
+        assert_eq!(active_ban(&ban, date(10)), Some(true));
+        assert_eq!(active_ban(&ban, date(12)), Some(true));
+        assert_eq!(active_ban(&ban, date(13)), Some(false));
+        ban.by_matches = true;
+        assert_eq!(active_ban(&ban, date(13)), Some(true));
+        ban.served = 3;
+        assert_eq!(active_ban(&ban, date(13)), Some(false));
+        ban.value = 0;
+        assert_eq!(active_ban(&ban, None), Some(false));
+    }
+
+    #[test]
+    fn shared_alternative_does_not_fill_a_second_backup_slot() {
+        let fits = [vec![true, false], vec![false, true], vec![true, true]];
+        let used = HashSet::from([0, 1]);
+        let slots = [0, 1];
+        let backups = assign_players(&fits, &slots, &used);
+        assert_eq!(alternative(&fits, &slots, &used, &backups, 0), None);
+        assert_eq!(alternative(&fits, &slots, &used, &backups, 1), Some(2));
+        assert_eq!(backups, [Some(2), None]);
+    }
 
     #[test]
     fn paid_opportunities_require_known_costs_within_both_limits() {

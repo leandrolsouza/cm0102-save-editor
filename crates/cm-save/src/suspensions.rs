@@ -120,6 +120,7 @@ struct RuleGroup {
 
 #[derive(Default)]
 pub(crate) struct Discipline {
+    pub decoded: bool,
     pub records: HashMap<u32, Vec<SuspensionRecord>>,
     pub creation: Option<DisciplineCreation>,
 }
@@ -255,7 +256,11 @@ pub(crate) fn read_suspensions(
                         .collect(),
                 }
             });
-            return Ok(Discipline { records, creation });
+            return Ok(Discipline {
+                decoded: true,
+                records,
+                creation,
+            });
         }
         let Some(next) = read_rule_group(input, block, cursor, staff_count, &slots, &expected)?
         else {
