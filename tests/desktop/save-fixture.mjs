@@ -185,6 +185,50 @@ export function managedSquadSave() {
   return container([...blocks]);
 }
 
+export function uefaSave(missing = true) {
+  const blocks = new Map(playerBlocks(0));
+  const general = Buffer.alloc(3952);
+  general.write("3.9.68", 2004);
+  general.writeInt32LE((2001 << 16) + 194, 3944);
+  const competitions = Buffer.alloc(329 * 107);
+  for (let i = 0; i < 329; i++) competitions.writeInt32LE(i, i * 107);
+  competitions.write("UEFA Cup", 328 * 107 + 4);
+  const clubs = Buffer.alloc(581 * 118);
+  const cup = Buffer.alloc(25741);
+  const state = cup.subarray(15472);
+  cup.write("UEFA Cup_328.tmp");
+  cup.writeInt32LE(1, 80);
+  cup.writeInt32LE(118, 84);
+  cup.writeInt32LE(118, 88);
+  for (const [offset, value] of [[23, 8], [25, 145], [27, 2001], [48, 328], [52, 207], [9395, 145], [9397, 35]]) {
+    state.writeUInt16LE(value, offset);
+  }
+  for (let i = 0; i < 145; i++) {
+    state.writeInt32LE(i >= 118 || (missing && i === 1) ? -1 : i, 884 + i * 6);
+    if (i >= 118) continue;
+    const code = i < 83 ? 2 : 1;
+    const club = clubs.subarray(i * 581);
+    club.writeInt32LE(i);
+    club.write(`Club ${i}`, 4);
+    club.writeInt32LE(i, 83);
+    club.writeInt32LE(328, 475);
+    club[479] = code;
+    cup.writeInt32LE(i, 92 + i * 118);
+    state[884 + i * 6 + 4] = code;
+    if (code === 1) {
+      const bye = 9399 + (i - 83) * 6;
+      state.writeInt32LE(i, bye);
+      state[bye + 4] = 3;
+    }
+  }
+  blocks.set("club.dat", clubs);
+  blocks.set("general.dat", general);
+  blocks.set("club_comp.dat", competitions);
+  blocks.set("UEFA Cup_328.tmp", cup);
+  blocks.set("fixtures_2001.tmp", Buffer.alloc(4));
+  return container([...blocks]);
+}
+
 export function competitionSave(targetDay = 5) {
   const blocks = new Map(playerBlocks(0));
   const clubs = Buffer.alloc(581 * 3);

@@ -1,6 +1,6 @@
 # CM 01/02 Save Editor
 
-A Windows x64 save editor for Championship Manager 01/02. Version 5.0 adds player quick actions, 12 CM legends, squad diagnostics, recruitment tools and a preview of competition editing.
+A Windows x64 save editor for Championship Manager 01/02. Version 5.1 expands the competition editing preview with UEFA Cup registration repairs, Argentine group swaps and final English top-flight standings.
 
 **[Download the latest Windows x64 installer](https://github.com/leandrolsouza/cm0102-save-editor/releases/latest)** · [Release notes](CHANGELOG.md) · [Save compatibility](docs/compatibility.md)
 
@@ -67,23 +67,29 @@ Average age covers the squad. Mean CA covers the players assigned to each group.
 
 Use the development report to check age distribution and successors. Each eligible youngster can cover one veteran. When a starter aged 32 or older lacks a successor, open a search for prospects aged 21 or under in that position. Reveal PA when you want to compare growth potential. The contracts report estimates weekly payroll and savings, accounts for loan contributions and flags upcoming expiries. For confirmed links between a parent club and its B team, the parent’s payroll includes players on its contracts who play for the B team. Their squad appears below their names. The report lists each release condition, marks triggered clauses and reports gaps in wage or expiry data. Recommendations link to player profiles and prefilled recruitment searches. Each gap can show one internal option from the linked B team or a returning loan. These players must meet the position, side, age and CA filters. They do not fill the gap while away. Recruitment excludes players already contracted to the managed club and players involved in a staged transfer or exchange. Reading these reports leaves the save unchanged.
 
-### Competitions (5.0 preview)
+### Competitions (5.1 preview)
 
 Browse competitions by phase and group. Filter fixtures by the name of either club. Select a pending date in **Review changes** to jump to its new position in the calendar. Review future fixture dates, exchange clubs between supported preseason groups or preview a points deduction in a supported league. Open **Final participants** to replace one or both teams in a future English or European Super Cup final. Restructures 26/27 V1.1 also includes the African, Argentine, Brazilian, French, German, Portuguese and Uruguayan super cups. The final must have a single matching competition record. Change either its participants or its date in one export. Choices come from each original club’s country and division and exclude teams already playing that day.
 
-In Restructures 26/27 V1.1, open the Mineiro or Paranaense after both championships finish and before next year’s fixtures are scheduled. Under **Next season’s registrations**, remove clubs from each list and add them to the available places. If a previous participant has no state registration, add the club to either list. Only the 24 previous participants are eligible. Review becomes available when both lists contain 12 clubs and at least one registration has changed. Undoing any entry restores the whole batch. Validation in CM is pending.
+In the Argentine top division in Restructures 26/27 V1.1, open **Swap clubs between groups** before the first fixture. Select one club from each group of 15. Both phases must have identical groups. Review the swap as one change covering both phases, the overall table and the associated fixtures.
+
+In Restructures 26/27 V1.1, open the Mineiro or Paranaense after both championships finish and before next year’s fixtures are scheduled. Under **Next season’s registrations**, remove clubs from each list and add them to the available places. If a previous participant has no state registration, add the club to either list. Only the 24 previous participants are eligible. Review becomes available when both lists contain 12 clubs and at least one registration has changed. Undoing any entry restores the whole batch. CM may reassign clubs at rollover. Check the new schedules after advancing.
 
 Before the 2001 or 2002 UEFA Cup draw in official 3.9.68, open **Qualification places** to exchange direct and preliminary entry between two clubs from the same country. Expand **Places by country** to compare country quotas and actual registrations. Filter to countries where the numbers differ and check the totals for the displayed rows. Review the new direct entrant before export. Swapping entry rounds keeps each country's total and reserves places for clubs joining from other competitions. For 2002, the editor also excludes clubs missing from the statistics list. The estimate for the qualifying round uses the 2001 draw.
 
-Under **Places by country**, you can also move one UEFA Cup quota place from one country to another. The editor keeps the total fixed and limits each country to zero through four places. Undo restores the whole quota batch and leaves club swaps in place. This experimental change only updates the current seeding table. Existing entrants stay unchanged. CM recalculates quotas each season. The effect in CM still needs verification.
+If one registration is missing and the editor can identify the club, select **Restore entry**. Check the club and entry round, export and reopen the copy. Swaps and quota changes become available once the registration lists agree.
+
+Under **Places by country**, you can also move one UEFA Cup quota place from one country to another. The editor keeps the total fixed and limits each country to zero through four places. Undo restores the whole quota batch and leaves club swaps in place. This experimental change only updates the current seeding table. Existing entrants stay unchanged. The edited totals survived the draw in 2001 and 2002. CM recalculates quotas each season.
 
 Open **Standings and points deductions** to compare saved positions with projections. If the saved home or away record differs from the scorelines, the editor names the first affected club and disables points deductions, tiebreaker edits and linked promotion changes. Fixtures remain visible. In supported leagues, reorder the recognised tiebreakers and check which clubs would move. The projection uses points and the criteria shown. A range means the editor cannot resolve a tie. Changing the criteria preserves the stored positions.
+
+After the English top division finishes, open **Final standings** before rollover to compare saved positions with the projection. Deductions and tiebreakers are locked at this stage.
 
 In **Review changes**, select **Impact on standings** to compare the original and proposed projections side by side. This combines all pending deductions, ranking criteria and linked movement rules. Uncheck **Only clubs with changes** to include the full tables. If a tie crosses a cutoff, the table shows every possible outcome under the verified rules.
 
 In the top three English divisions, open **Promotion and relegation** to change direct promotion places in the division below. Review both divisions together. The projection reserves one place for the playoff winner. In official CM 3.9.68 the playoff positions are fixed. During the regular season, simulate changes in Review and undo them before exporting. Only restoring the standard number of direct places can be exported (two in the First and Second Divisions, three in the Third).
 
-After the English playoff finals and before rollover in official CM 3.9.68, open the upper division and select **Extra promotion place**. The playoff winner keeps its place. If the highest-ranked playoff entrant lost, the editor can promote that club and relegate one more club from the division above. Review or undo each pair independently. The change lasts one season transition.
+After the English playoff finals and before rollover in official CM 3.9.68, open the upper division and select **Extra promotion place**. The editor checks both semifinal results against the finalists. The playoff winner keeps its place. If the highest-ranked playoff entrant lost, the editor can promote that club and relegate one more club from the division above. Review or undo each pair independently. The change lasts one season transition.
 
 | Open | Promote from below | Relegate |
 | --- | --- | --- |

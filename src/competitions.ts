@@ -22,7 +22,7 @@ type Movement = {
 type StateChange = { competition: number; registrations: number[][] };
 type QuotaChange = { competition: number; donor: number; recipient: number };
 type Allocation = { nation: number; original: number | null; country: string; seeded: number | null; direct: number; qualifying: number; unconfirmed: number };
-type Calendar = { extra_promotion: (Entry & { detail: string })[] | null; extra_promotion_pending: boolean; standings_conflict: string | null; start: number; qualification_season: number | null; allocations: Allocation[]; state_entries: [Entry[], Entry[], Entry[]] | null; state_pending: boolean; qualification: QualificationPair[]; ranking: number[]; ranking_pending: boolean; entries: CupEntries | null; movement: Movement | null; total: number; clubs: number; phases: string[]; games: Game[]; groups: [Entry[], Entry[]] | null; standings: Standing[] };
+type Calendar = { extra_promotion: (Entry & { detail: string })[] | null; extra_promotion_pending: boolean; standings_conflict: string | null; start: number; uefa_repair: [Entry & { detail: "direct" | "qualifying" }, boolean] | null; qualification_season: number | null; allocations: Allocation[]; state_entries: [Entry[], Entry[], Entry[]] | null; state_pending: boolean; qualification: QualificationPair[]; ranking: number[]; ranking_pending: boolean; final_standings: boolean; entries: CupEntries | null; movement: Movement | null; total: number; clubs: number; phases: string[]; games: Game[]; group_labels: [string, string] | null; groups: [Entry[], Entry[]] | null; standings: Standing[] };
 export type CompetitionsView = {
   kind: "competitions"; search: string; start: number; selected?: Entry;
   phase?: string; future: boolean; offset: number; clubQuery?: string; fixtureKey?: string;
@@ -274,7 +274,7 @@ function pager(start: number, total: number): string {
 }
 
 export function renderCompetitions(main: HTMLElement, view: CompetitionsView,
-  escape: (text: string) => string, stage: (change: { promoted: number; relegated: number } | QuotaChange | StateChange | DateChange | Deduction | CupChange | QualificationSwap | { competition: number; order: number[] } | { upper: number; direct: number } | { id: number; other: number }) => void, focus?: string): void {
+  escape: (text: string) => string, stage: (change: { promoted: number; relegated: number } | QuotaChange | StateChange | DateChange | Deduction | CupChange | QualificationSwap | { competition: number; entrant: number } | { competition: number; order: number[] } | { upper: number; direct: number } | { id: number; other: number }) => void, focus?: string): void {
   main.innerHTML = `<section class="competitions">
     <h1>${t("competitions")}</h1>
     <div id="competition-controls"></div>
@@ -335,22 +335,23 @@ export function renderCompetitions(main: HTMLElement, view: CompetitionsView,
         select.replaceChildren(new Option(t("compAll"), ""), ...calendar.phases.map(phase => new Option(phase, phase)));
         select.value = view.phase ?? "";
         const warning = calendar.standings_conflict ? `<p class="recruitment-gap" role="status">${escape(t("compStandingsConflict", { club: calendar.standings_conflict }))}</p>` : "";
+        const title = t(calendar.final_standings ? "compFinalTable" : "compStandings");
         list.innerHTML = `${warning}${standings.length ? `<details class="competition-groups" ${calendar.ranking_pending || standings.some(row => row.pending) || focus && standings.some(row => focus === `[data-club="${row.id}"]`) ? "open" : ""}>
-          <summary>${t("compStandings")}</summary>
-          <p class="recruitment-note">${t("compStandingsGuide")}</p>
-          <div class="table-frame"><table aria-label="${t("compStandings")}">
+          <summary>${title}</summary>
+          <p class="recruitment-note">${t(calendar.final_standings ? "compFinalTableGuide" : "compStandingsGuide")}</p>
+          <div class="table-frame"><table aria-label="${title}">
             <thead><tr>${["#", t("compProjection"), t("club"), ...t("compColumns").split("|"), t("compPoints"), t("compDeduction")].map(title => `<th scope="col">${title}</th>`).join("")}</tr></thead>
             <tbody>${standings.map(row => `<tr>
               <td>${row.position}</td><td>${projectedRank(standings, row, ranking)}</td><td>${club({ id: row.id, label: row.name })}</td>
               ${[row.played, row.won, row.drawn, row.lost, row.goals_for, row.goals_against].map(value => `<td>${value}</td>`).join("")}
               <td class="${row.pending ? "pending" : ""}">${row.points}</td>
-              <td><button class="row-link" type="button" data-deduct="${row.id}">${row.deduction} · ${t("compEdit")}</button></td>
+              <td>${calendar.final_standings ? row.deduction : `<button class="row-link" type="button" data-deduct="${row.id}">${row.deduction} · ${t("compEdit")}</button>`}</td>
             </tr>`).join("")}</tbody></table></div>
         </details>` : ""}${calendar.groups ? `<details class="competition-groups">
           <summary>${t("compSwap")}</summary>
-          <p class="recruitment-note">${t("compSwapGuide")}</p>
+          <p class="recruitment-note">${t(selected.id === 63 ? "compTwoPhaseSwap" : "compSwapGuide")}</p>
           <form class="recruitment-market-actions">
-            ${calendar.groups.map((group, index) => `<label>${1055 + index}
+            ${calendar.groups.map((group, index) => `<label>${escape(calendar.group_labels?.[index] ?? String(index + 1))}
               <select name="${index ? "other" : "id"}" required>
                 <option value="">—</option>
                 ${group.map(club => `<option value="${club.id}">${escape(club.label)}</option>`).join("")}
@@ -367,7 +368,22 @@ export function renderCompetitions(main: HTMLElement, view: CompetitionsView,
               <td>${escape(game.phase)}</td><td>${club(game.home)}</td><td>${game.score ? `<strong class="fixture-score">${game.score.join("–")}</strong>` : "—"}</td><td>${club(game.away)}</td>
               <td>${game.editable ? `<button class="button" type="button" data-reschedule="${game.key}">${t("compMove")}</button>` : "—"}</td>
             </tr>`).join("")}</tbody></table></div>` : `<p class="empty">${t("compEmpty")}</p>`}`;
-        if (ranking.length) list.querySelector("summary")!.after(rankingForm(selected.id, calendar, escape));
+        if (ranking.length && !calendar.final_standings) list.querySelector("summary")!.after(rankingForm(selected.id, calendar, escape));
+        if (calendar.uefa_repair) {
+          const [entrant, pending] = calendar.uefa_repair;
+          const panel = document.createElement("details");
+          panel.className = "competition-groups";
+          panel.open = true;
+          panel.innerHTML = `<summary>${t(entrant.detail === "qualifying" ? "compQualifier" : "compBye")} · ${calendar.qualification_season} · ${escape(entrant.label)}</summary>
+            <p class="recruitment-note">${t("compMissingBye")}</p>
+            ${pending ? `<p class="pending">${t("compPending")}</p>` :
+              `<button class="button" type="button">${t("compRestoreBye")}</button>`}`;
+          panel.querySelector("button")?.addEventListener("click", () => {
+            stage({ competition: selected.id, entrant: entrant.id });
+          });
+          if (calendar.phases.length) list.prepend(panel);
+          else list.replaceChildren(panel);
+        }
         if (calendar.allocations.length && calendar.qualification_season) {
           const form = qualificationForm(selected.id, calendar.qualification_season, calendar.qualification, calendar.allocations, escape);
           if (calendar.phases.length) list.prepend(form);

@@ -1,6 +1,91 @@
 # Validação de versões
 
-## Versão 5.0 em desenvolvimento
+## Versão 5.1.0
+
+### Conferência dos finalistas ingleses
+
+O núcleo releu as semifinais e finais das ligas 8 a 10 em fixturesr386.sav, points86.sav e rules76.sav. A verificação de resultados reproduziu as exportações tiers.sav, four.sav e promote.sav, com igualdade integral de bytes. As referências já tinham passado pela [virada conjunta](#três-acessos-adicionais-na-inglaterra) e pelas [viradas da primeira divisão](#quarta-vaga-após-os-playoffs-ingleses). Os testes sintéticos recusam um perdedor na final, volta posterior à final, empate sem decisão, pênaltis sem placar de prorrogação e decisão empatada. O corte dos playoffs durante a fase regular continua fixo no executável.
+
+### Recálculo anual de cotas
+
+Para isolar a virada, uma cópia diagnóstica de fixturesr386.sav de 12/06/2002 recebeu apenas as duas diferenças da cota de 2001 em uefa_seeding.tmp. Belarus passou de 3 para 2 em +590 e Albânia de 2 para 3 em +860. A cópia foi criada fora da interface, que restringe essas edições ao período anterior ao sorteio. O CM 3.9.68 avançou até 24/06 e a releitura de 000-51quotar.sav confirmou a nova edição de 2002, 51 países e 118 vagas. A Albânia passou a ter 1 e Belarus 2, como no controle fixturesr3868.sav de agosto da mesma carreira. Houve diferenças em seis outros países (105, 119, 158, 166, 180 e 209). As duas execuções têm datas diferentes. O teste confirma recálculo e não garante igualdade das listas nem manutenção das cotas editadas.
+
+### Supertaça inglesa remarcada
+
+O CM 3.9.68 disputou Arsenal 2 × 1 Liverpool em 11/08/2001. A carreira foi regravada em 18/08 e a releitura de 000-00shortrr.sav confirmou data, clubes e placar. A cópia de execução partiu de 51short.sav, com as 24 transformações e as mudanças da Copa da UEFA além da remarcação de 51date.sav.
+
+### Grupos da primeira divisão argentina
+
+O Tauri abriu 00-arg-swap-editor.sav em 03/01/2027. A troca de Atlético Tucumán (772) e AA Estudiantes de Río Cuarto (2481) gerou uma cópia idêntica à exportação 51arg.sav do núcleo. O Restructures 26/27 V1.1 abriu uma cópia da exportação e avançou até 14/02. A releitura de 51arg-jan.sav mostrou 420 partidas e bloqueou novas trocas após o início do campeonato.
+
+Cada um dos quatro grupos de fase manteve 15 clubes e 105 partidas. Já havia 33 resultados no 1085 e 33 no 1086. O Estudiantes tinha quatro pontos em cinco jogos no 1085 e o Atlético nove em cinco no 1086. A classificação geral repetiu os dois totais. Os 56 jogos dos dois clubes mantiveram adversários, mandos e estádios. Na segunda fase, os calendários de 1093 e 1094 continham Estudiantes e Atlético, respectivamente. A validação cobre a programação da segunda fase. Suas partidas ainda não tinham sido disputadas.
+
+### Estaduais de 2028 no Restructures
+
+A gravação de 22/01/2028 da carreira de 51br.sav foi preservada em 51br-jan.sav. Os dois calendários tinham 12 clubes, cinco partidas por clube, sem colisões dentro do estadual, com 18 jogos realizados no Mineiro e 24 no Paranaense. América-MG e Athletic apareceram no Paranaense e Azuriz no Mineiro. O Aruko passou ao estadual 267 tanto na cópia quanto no controle p2viradaerdj.sav. As divisões nacionais dos quatro clubes coincidiram com o controle após a virada. O CM também alterou inscrições de outros clubes. A edição do cadastro não garante a participação na edição seguinte.
+
+Na segunda execução, 51br2vac.sav simulou duas ausências em club.dat+96, de América-MG (494) e Independente São-Joseense (3442). A recuperação e a redistribuição conjunta geraram 51br2fixed.sav, idêntico à troca com listas completas em 51br2.sav (SHA-256 b1efa8bf992b2f08d508b821574ed4298916f84c53be2a43a12efe7513226f1c). O jogo regravou a carreira em 22/01/2028. A releitura de 51br2-jan.sav confirmou São-Joseense e Azuriz (879) no Mineiro, América-MG e Atlético Mineiro (798) no Paranaense. Os quatro conservaram as divisões nacionais 175, 175, 79 e 65, respectivamente. Cada campeonato tinha 12 clubes e 30 partidas, cinco por clube, sem coincidências de data para o mesmo clube dentro do estadual. Já tinham sido disputadas 18 e 24 partidas, respectivamente.
+
+### Premier League e supertaças no Restructures
+
+O Restructures 26/27 V1.1 avançou a carreira de 51en.sav até 09/09/2026. O núcleo releu 51en-sep.sav com PSG 0 × 2 Aston Villa em 11/08, Chelsea 0 × 1 Manchester United em 16/08 e Tottenham 2 × 2 Everton em 21/08. Notícias anteriores à troca ainda podiam mostrar os finalistas originais.
+
+Após 30 partidas da liga, o Arsenal estava em último com uma vitória, nenhum empate e −1 ponto. Manchester City e Brighton tinham sete pontos. O City ficou em terceiro com cinco gols marcados e saldo +2, à frente do Brighton com quatro gols e saldo +3. As 20 posições e os pontos de 09/09 e 07/10 coincidiram com a projeção de projectedRank e a conta de três pontos por vitória, um por empate e o desconto registrado.
+
+Em 05/05/2027, o Hull era o 17º e o Everton o 18º, ambos com 32 pontos. O Hull tinha 34 gols marcados e saldo −26, contra 33 e −23 do Everton. Em 02/06 e 16/06, após as 380 partidas, as 20 posições e os pontos coincidiram com a projeção. O Leeds ficou em 15º com 40 pontos, 50 gols e saldo −21, à frente do Newcastle com 40 pontos, 48 gols e saldo −20. O Arsenal fechou em sexto com 19 vitórias, oito empates e 61 pontos. No Tauri, a cópia 51en-2027-06-02.sav mostrou as 20 linhas, a posição projetada do Arsenal e o desconto de quatro pontos sem controles de edição de pontos ou critérios.
+
+A regravação de 30/06 já tinha outras 380 partidas no calendário. O Arsenal começou com zero pontos e sem desconto. O critério voltou a saldo antes de gols marcados. Os blocos do ano anterior continuaram disponíveis para consulta dos jogos.
+
+### Diferenças nas exportações de teste
+
+As cópias a seguir foram exportadas e reabertas no núcleo. Os deslocamentos são relativos aos blocos. Os resultados das regravações estão separados das verificações do editor.
+
+- **51date.sav, oficial 3.9.68.** Arsenal e Liverpool passaram de 12 para 11/08/2001. Mudaram apenas English Charity Shield_353.tmp +1602 e fixtures_2001.tmp +36149, de 223 para 222.
+- **51en.sav, Restructures 26/27 V1.1.** A partir de v5-shield-restructures.sav, a Supertaça Europeia entre PSG e Aston Villa passou de 12 para 11/08/2026 e Tottenham × Everton de 22 para 21/08. Mudaram fixtures_2026.tmp +71541 e +84497 e Supertaça Europeia_329.tmp +1602. A liga 7 recebeu a ordem gols marcados antes de saldo em +3972/+3973 e desconto de quatro pontos no Arsenal em +6499 e +6527. A Supertaça inglesa continuou com Chelsea e Manchester United em 16/08.
+- **51br.sav, Restructures 26/27 V1.1.** Em p2viradaerd.sav de 25/12/2027, Aruko e Azuriz passaram ao Mineiro e América-MG e Athletic ao Paranaense. Cada lista manteve 12 clubes. Apenas quatro bytes mudaram em club.dat (+287110, +445723, +510795 e +1633868). A recuperação de duas ausências simuladas produziu os mesmos bytes da redistribuição a partir das listas completas.
+
+### Recuperação de uma vaga direta da Copa da UEFA
+
+No Windows, a partir de z30aq.sav do CM 3.9.68, uma cópia de teste recebeu −1 no lugar de 471 no deslocamento absoluto 96.060.106. O Tauri abriu v51-uefa-missing.sav e mostrou Anzhi Makhachkala na Copa da UEFA de 2001. Restaurar a vaga gerou uma alteração na revisão. O editor exportou e reabriu v51-uefa-restored.sav. O original intacto e a cópia restaurada tiveram o mesmo SHA-256, `786def817f67dbb5346e8995df504c2fb914655cbb9e01711ef216a532b6c3aa`.
+
+Os testes sintéticos de 2001 e 2002 cobrem a recuperação, a recusa de destino existente, desfazer, exportar, reler e comparar todos os bytes com a versão íntegra. Incluem bloqueios para clube errado, outra competição, duas ausências, marcador inválido e IDs conflitantes.
+
+O teste desktop sintético restaurou o clube 1 na preliminar. Na cópia de 2002 com a troca Antalyaspor–Gençlerbirligi e uma vaga transferida da Armênia para a Áustria, o teste removeu o ID 462 da posição 75 (deslocamento absoluto 110.214.140). O Tauri identificou Antalyaspor, preparou a restauração e reabriu a exportação. Todos os 110.295.675 bytes coincidiram com a cópia íntegra. As ausências de 2001 e 2002 foram induzidas. A regravação confirmou a recuperação e a troca no jogo.
+
+### Sorteio da Copa da UEFA em 2002
+
+O CM 3.9.68 abriu uma cópia da exportação do Tauri de 29/06/2002. Mostrou o Antalyaspor na preliminar contra o Polonia Varsóvia. A releitura de 000-51b-restoredr.sav de 07/09 (SHA-256 b980c49f3acc4121a974e8ab4a61c66165fd44047123fe86b3d4a499d50eb0b6) confirmou 1 a 0 em 08/08 e 2 a 0 em 22/08. O Antalyaspor enfrentaria o Porto em 12 e 26/09. O Gençlerbirligi entrou diretamente contra o Nantes nas mesmas datas.
+
+O núcleo leu 465 jogos, dos quais 287 da temporada anterior. A lista ativa manteve 462 e 1782 nos índices 75 e 94, o clube 3427 no índice 82 e oito vagas reservadas ainda livres. A cota da Armênia passou de 3 a 2 e a da Áustria de 2 a 3, com soma de 118. O jogo fez gravações automáticas nas cópias de execução. Os arquivos da exportação e da carreira original ficaram separados.
+
+### Copa da UEFA e Supertaça inglesa em 2001
+
+O núcleo partiu de v51-uefa-restored.sav em 14/07/2001 e exportou 000-51a.sav. No CM 3.9.68, o AEK Atenas (47) venceu o Grevenmacher por 3 a 0 em 09/08. O Leeds venceu o Chelsea por 4 a 0 na Supertaça de 12/08, após a substituição de Arsenal e Liverpool. A releitura de 000-51ar.sav de 01/09/2001 (SHA-256 `f047283197788ff35144d2393334ad0c617e773ce1630cc7956e16161ab9ac61`) confirmou ambos os placares e o 2 a 0 do AEK na volta de 23/08.
+
+O calendário tinha 178 jogos da Copa da UEFA. PAOK (2873) e Anzhi (471) entraram diretamente contra Brasov e Belasica, respectivamente, em 13 e 27/09. O AEK enfrentaria a Fiorentina. Em Taça UEFA_328.tmp, os índices 66 e 99 passaram a conter 47 e 2873. O índice 82 manteve o clube 1417 e o 83 manteve o Anzhi. A troca entre gregos preservou o total do país. O jogo ocupou 19 das 27 vagas reservadas. A regravação manteve 117 vagas em uefa_seeding.tmp, com Belarus de 3 para 2 e Albânia de 2 para 3.
+
+### Perfis de lendas em 2001
+
+A mesma exportação aplicou os dois perfis de cada lenda a 24 jogadores distintos do Arsenal, com todas as categorias selecionadas menos reputação. As três reputações de cada jogador coincidiram com a origem na exportação. O CM mostrou Ashley Cole e David Seaman como atacantes e Kolo Touré como goleiro. Após 49 dias, a releitura confirmou nomes, posições e PA dos 24. A CA mudou em 18 casos. A reputação e os atributos também mudaram durante a carreira.
+
+| Referência | Perfil histórico e CA | Auge simulado e CA | PA de ambos |
+| --- | --- | --- | --- |
+| Tsigalko | Ashley Cole 70 → 80 | Craig Holloway 142 → 135 | 142 |
+| Madeira | David Bentley 85 → 92 | David Grondin 149 → 138 | 149 |
+| Samba | David Noble 40 → 42 | David Seaman 141 → 135 | 141 |
+| Saviola | Dennis Bergkamp 173 → 173 | Edu 195 → 190 | 195 |
+| Aimar | Francis Jeffers 173 → 173 | Fredrik Ljungberg 195 → 195 | 195 |
+| Kerr | Gilberto Silva 123 → 132 | Giovanni Van Bronckhorst 165 → 158 | 165 |
+| Bakircioglu | Graham Barrett 140 → 140 | Graham Stack 158 → 147 | 158 |
+| Kallstrom | Igors Stepanovs 149 → 155 | Jérémie Aliardière 171 → 162 | 171 |
+| West | Jermaine Brown 150 → 156 | Jermaine Pennant 180 → 177 | 180 |
+| Said | Jerome Thomas 125 → 125 | John Halls 141 → 135 | 141 |
+| Chiotis | John Spicer 105 → 105 | Juan 175 → 165 | 175 |
+| Frey | Justin Hoyte 153 → 154 | Kolo Touré 190 → 184 | 190 |
+
+Os quatro goleiros mantiveram aptidão 20. Na ordem manejo, reflexos e um contra um, as notas visíveis permaneceram em 13/13/16 para Spicer, 16/16/16 para Hoyte e 19/19/18 para Touré. Em Juan, passaram de 18/18/20 para 17/17/20 com os valores internos dessas habilidades preservados. Em uma segunda execução com a final remarcada, 51day4.sav de 18/07/2001 preservou os valores internos de todos os atributos consultados para 23 dos 24 perfis, inclusive os quatro goleiros. Aliardière teve mudanças em atributos e reputação. Sete jogadores tiveram queda de um ou dois pontos de CA em quatro dias e todos mantiveram a PA. A observação não permite atribuir todas as diferenças a uma única rotina do jogo.
+
+## Versão 5.0
 
 ### Três acessos adicionais na Inglaterra
 

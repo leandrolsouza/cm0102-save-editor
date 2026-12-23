@@ -1650,7 +1650,7 @@ impl ClubRecord {
 }
 
 struct DivisionSwap {
-    groups: Option<[u16; 2]>,
+    groups: Option<[&'static str; 2]>,
     clubs: [i32; 2],
     stadiums: [[i32; 2]; 2],
     patches: Vec<Patch>,
@@ -1942,6 +1942,7 @@ pub(super) struct ClubProfiles {
     league_files: BTreeMap<i32, Vec<(String, Block)>>,
     fixture_files: Vec<(u16, Block)>,
     quota_edits: BTreeMap<i32, competitions::QuotaEdit>,
+    uefa_repair: Option<(ClubOption, Patch)>,
     qualification_edits: BTreeMap<i32, competitions::QualificationEdit>,
     cup_edits: BTreeMap<i32, competitions::CupEdit>,
     fixture_edits: BTreeMap<String, competitions::FixtureEdit>,
@@ -2610,6 +2611,7 @@ impl ClubProfiles {
             || !self.movement_edits.is_empty()
             || !self.deduction_edits.is_empty()
             || !self.quota_edits.is_empty()
+            || self.uefa_repair.is_some()
             || !self.qualification_edits.is_empty()
             || !self.cup_edits.is_empty()
             || !self.fixture_edits.is_empty()
@@ -2638,6 +2640,7 @@ impl ClubProfiles {
         self.honours.additions.clear();
         self.honours.removals.clear();
         self.quota_edits.clear();
+        self.uefa_repair = None;
         self.qualification_edits.clear();
         self.cup_edits.clear();
         self.fixture_edits.clear();
@@ -2684,6 +2687,7 @@ impl ClubProfiles {
                     .values()
                     .flat_map(|edit| &edit.patches),
             )
+            .chain(self.uefa_repair.iter().map(|(_, patch)| patch))
             .chain(self.quota_edits.values().map(|edit| &edit.patch))
             .chain(self.cup_edits.values().flat_map(|edit| &edit.patches))
             .chain(self.fixture_edits.values().flat_map(|edit| &edit.patches))
@@ -4745,11 +4749,12 @@ impl Session {
             let candidates = self
                 .competition_groups(club.division)?
                 .ok_or_else(unavailable)?;
+            let labels = Self::group_labels(club.division).ok_or_else(unavailable)?;
             let code = |id| {
                 candidates
                     .iter()
                     .position(|group| group.iter().any(|item| item.id == id))
-                    .map(|i| 1055 + i as u16)
+                    .map(|i| labels[i])
             };
             let a = code(club.id).ok_or_else(unavailable)?;
             let b = code(other.id).ok_or_else(unavailable)?;
@@ -8211,6 +8216,12 @@ impl Session {
                 .remove(&id)
                 .map(|_| ())
                 .ok_or_else(|| invalid("Alteração de cargo pendente indisponível."));
+        }
+        if id == -328
+            && key == "qualification_repair"
+            && self.club_profiles.uefa_repair.take().is_some()
+        {
+            return Ok(());
         }
         if id == -328 && key == "qualification_quota" && !self.club_profiles.quota_edits.is_empty()
         {

@@ -491,7 +491,7 @@ function show(next: View, focus = true, focusListItem?: string): void {
       break;
     case "competitions":
       renderCompetitions(main, next, escape, change => void work(async () => {
-        const command = "promoted" in change ? "stage_extra_promotion" : "donor" in change ? "stage_uefa_quota" : "registrations" in change ? "stage_state_entries" : "preliminary" in change ? "stage_qualification_swap" : "order" in change ? "stage_league_ranking" : "selected" in change ? "stage_cup_entries" : "direct" in change ? "stage_league_movement" : "target" in change ? "stage_fixture_date"
+        const command = "entrant" in change ? "stage_uefa_repair" : "promoted" in change ? "stage_extra_promotion" : "donor" in change ? "stage_uefa_quota" : "registrations" in change ? "stage_state_entries" : "preliminary" in change ? "stage_qualification_swap" : "order" in change ? "stage_league_ranking" : "selected" in change ? "stage_cup_entries" : "direct" in change ? "stage_league_movement" : "target" in change ? "stage_fixture_date"
           : "deduction" in change ? "stage_points_deduction" : "stage_club_division_swap";
         clubChanges = await invoke<ClubChange[]>(command, { ...change });
         resetReviewFilters();

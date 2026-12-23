@@ -4,15 +4,27 @@ The editor runs on Windows 10/11 x64 and opens uncompressed Championship Manager
 
 The original CM 3.9.68 and Restructures 26/27 V1.1 are the primary validation targets. Editing availability depends on the save format, the field and the related records. In-game write validation covers the documented cases where CM loaded the export, advanced and re-saved the career, and the editor read back the result.
 
-## Competition preview in 5.0.0
+## Competition preview in 5.1.0
 
-In official CM 3.9.68, one English league match and one FA Cup tie were played on the revised dates. The editor read both dates and scores from the game's new save. This covers same-year date changes in ordinary fixtures. Linked finals and Restructures still require in-game validation. See the [fixture checks](release-validation.md#remarcações-na-liga-e-na-copa-inglesas).
+In official CM 3.9.68, AEK played both qualifying legs and PAOK entered the first round after a UEFA Cup place swap. Anzhi retained its restored direct entry. Chelsea and Leeds replaced both Charity Shield finalists and the game retained the 0–4 score. These checks cover the 2001 draw and final. The national allocation change survived a September re-save. CM recalculated places at rollover. The two edited countries matched the control career, while six other allocations differed. [Test details](release-validation.md#copa-da-uefa-e-supertaça-inglesa-em-2001)
+
+In the [2002 UEFA Cup draw](release-validation.md#sorteio-da-copa-da-uefa-em-2002), Antalyaspor played both qualifying legs after the editor restored its entry. Gençlerbirligi went straight into the first round. The missing entries in both seasons were introduced in test copies. Repair is available only when the remaining records identify a single club. Export and reopen the repaired copy before editing places.
+
+In official CM 3.9.68, one English league match and one FA Cup tie were played on the revised dates. The editor read both dates and scores from the game's new save. This covers same-year date changes in ordinary fixtures. CM also played the [rescheduled 2001 Charity Shield](release-validation.md#supertaça-inglesa-remarcada) on 11 August. See the [fixture checks](release-validation.md#remarcações-na-liga-e-na-copa-inglesas).
 
 In official CM 3.9.68, an eight-point deduction moved Arsenal below Liverpool in the English Premier Division. After two rounds the editor read back 59 points from 22 wins and one draw. Arsenal finished first on goal difference with 80 points from 28 wins and four draws. Removing the deduction in a separate February copy also persisted through another round and a re-save. See the [standings check](release-validation.md#desconto-de-pontos-do-arsenal-no-cm-3968).
 
 In the same version, placing wins ahead of goal difference changed the English Premier Division standings. After two rounds, three clubs shared 43 points and CM ranked them by wins, then goal difference. With three direct promotion places, the playoff cutoff stayed at third and the last club escaped relegation. The next season reset both the places and the tiebreakers. During the regular season, the editor only exports a return to the standard places (two direct promotions from each of the First and Second Divisions and three from the Third, plus one playoff winner per division). The restoration has been tested with synthetic data only. See the [English rules test](release-validation.md#desempate-e-vagas-na-inglaterra).
 
 In two official 3.9.68 careers, adding a [fourth promotion place after the playoff final](release-validation.md#quarta-vaga-após-os-playoffs-ingleses) moved four clubs each way. The third-placed club and playoff winner both went up. The game generated complete 20- and 24-club schedules and retained the new divisions after a re-save. A [combined test](release-validation.md#três-acessos-adicionais-na-inglaterra) verified extra places across all three boundaries in one rollover. All three playoff winners went up and all four divisions started the next season with complete schedules. This covers one transition when the highest-ranked playoff entrant lost in each division.
+
+In Restructures 26/27 V1.1, CM played the European Super Cup and Tottenham–Everton on their revised dates. Manchester United beat Chelsea in the Community Shield after both finalists changed. Old news items may still name the original teams. See the [dates and results](release-validation.md#premier-league-e-supertaças-no-restructures).
+
+In the same career, all 20 final Premier League positions matched the editor's projection. Leeds finished ahead of Newcastle on goals scored despite a worse goal difference. Arsenal finished sixth with 61 points after a four-point deduction. At rollover, CM cleared the deduction and restored goal difference as the first tiebreaker.
+
+In the [Argentine top division](release-validation.md#grupos-da-primeira-divisão-argentina), both clubs kept their new groups across both schedules. After five matches each, their group and overall points agreed. The second phase had yet to start.
+
+State championship registrations can change again at rollover. In Restructures, three of four reassigned clubs appeared in the requested competition in one test. A second test restored two missing registrations and placed all four selected clubs in the requested championships without changing their national divisions. Check the [new schedules](release-validation.md#estaduais-de-2028-no-restructures) after advancing.
 
 ## Staff editing in 4.0.0
 
@@ -30,7 +42,7 @@ In two official 3.9.68 careers, adding a [fourth promotion place after the playo
 
 ## Player editing
 
-In 5.0.0, the editor exported and reopened all 24 CM legend profiles using synthetic saves. Tests also covered a next-day signing at the asking price and the existing contract after reopening. The new quick actions still need in-game progression and re-save checks. Peak ratings are simulations based on individual CM 3.9.68 careers.
+In 5.0.0, the editor exported and reopened all 24 CM legend profiles using synthetic saves. Tests also covered a next-day signing at the asking price and the existing contract after reopening. In 5.1.0, all 24 profiles retained their potential ability and positions after 49 days and a re-save in official CM 3.9.68. Current ability changed for 18 players. Ratings can change as the career progresses. [Profile results](release-validation.md#perfis-de-lendas-em-2001) Peak ratings are simulations based on individual CM 3.9.68 careers.
 
 | Area | Coverage |
 | --- | --- |
