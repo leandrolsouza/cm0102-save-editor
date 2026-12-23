@@ -18,9 +18,9 @@ export function isCurrencyChoice(value: string | null): value is CurrencyChoice 
 const rates = new Map<string, number>(gameCurrencies);
 const scale = 100_000;
 const denominator = BigInt(scale) ** 2n;
-export type CurrencyUnit = { code: CurrencyCode; rate: bigint };
+export type CurrencyUnit = { code: CurrencyCode; rate: bigint; multiplier: number };
 export type MoneyAmount = { numerator: bigint; denominator: bigint };
-const poundsUnit: CurrencyUnit = { code: "GBP", rate: denominator };
+const poundsUnit: CurrencyUnit = { code: "GBP", rate: denominator, multiplier: 1 };
 export let displayCurrency = poundsUnit;
 
 function baseRate(code: CurrencyCode, settings: GameCurrency | null): number {
@@ -37,8 +37,13 @@ export function configureCurrency(choice: CurrencyChoice, settings: GameCurrency
   const code = choice === "auto" ? gameCurrencies[settings?.index ?? 0]?.[0] ?? "GBP" : choice;
   const multiplier = settings?.multiplier ?? 1;
   const rate = BigInt(Math.round(baseRate(code, settings) * scale)) * BigInt(Math.round(multiplier * scale));
-  displayCurrency = { code, rate };
+  displayCurrency = { code, rate, multiplier };
   return code;
+}
+
+export function currencyLabel(code: CurrencyCode, locale: string): string {
+  const { multiplier } = displayCurrency;
+  return multiplier === 1 ? code : `${code} ×${multiplier.toLocaleString(locale, { maximumFractionDigits: 5 })}`;
 }
 
 export function hasCurrencyConversion(): boolean {

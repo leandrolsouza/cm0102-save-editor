@@ -1,5 +1,176 @@
 # Validação de versões
 
+## Versão 5.0 em desenvolvimento
+
+### Três acessos adicionais na Inglaterra
+
+No CM 3.9.68 oficial, tiers.sav diferiu de fixturesr386.sav (12/06/2002) em seis bytes. Os deslocamentos são relativos ao início de cada bloco de liga. Cada acesso mudou 254 para 0 e cada queda mudou 255 para 3.
+
+| Ligas | Acesso adicional | Queda adicional | Vencedor preservado |
+| --- | --- | --- | --- |
+| 7/8 | Coventry City, 3º (+36394) | Bolton Wanderers, 17º (+32133) | Portsmouth |
+| 8/9 | Cardiff City, 3º (+36169) | Walsall, 21º (+37456) | Peterborough United |
+| 9/10 | Oxford United, 4º (+37353) | Oldham Athletic, 20º (+37172) | Rushden & Diamonds |
+
+O jogo avançou até 21/08/2002 e gravou tiers8.sav. A tabela da 2ª Divisão mostrou Walsall em 11º e Oxford em 13º. A releitura de club.dat (+87 e +91) confirmou as divisões atuais e anteriores dos nove clubes. As ligas tinham 20/24/24/24 clubes, 380/552/552/552 confrontos distintos com mando e 12/24/24/24 partidas disputadas. Não houve choque de datas dentro de cada liga.
+
+No Tauri em português, desfazer 8/9 manteve as outras duas alterações. Após refazer, tiersui.sav coincidiu byte a byte com tiers.sav (SHA-256 67A564C69E9274522480CE67295810D47CA500BF21D69619DB4D431C418337E9). O editor abriu a regravação (SHA-256 94DFF392E5FAC9FD78853B3DE396D227222F677710CA8694362976AA0BE3DD29) e exibiu as duas temporadas da liga 9. O teste cobre uma virada no jogo oficial. Não valida outros executáveis nem mudanças permanentes nas vagas.
+
+### Quarta vaga após os playoffs ingleses
+
+No CM 3.9.68, testei duas cópias preparadas após os cinco jogos dos playoffs e antes da virada. As exportações posteriores pelo núcleo e pelo Tauri foram idênticas, byte a byte, às respectivas cópias processadas pelo jogo. A revisão mostrou os clubes, permitiu desfazer o par e preparar de novo. As cópias reabertas não ofereceram a mesma edição pela segunda vez.
+
+- Em fixturesr386.sav de 12/06/2002, four.sav mudou o Bolton (17º) em Primeira Liga Inglesa_7.tmp +32133 de 255 para 3 e o Coventry (3º) em 1ª Divisão Inglesa_8.tmp +36394 de 254 para 0. Em four8.sav de 21/08 caíram Bolton, Southampton, Birmingham e Charlton. Subiram Wolverhampton, Watford, Coventry e Portsmouth, vencedor dos playoffs. O Tauri em português releu o Coventry na primeira divisão.
+- Em rules76.sav de 05/06/2002, já havia quatro marcas de queda. A cópia promote.sav mudou apenas o Watford em 1ª Divisão Inglesa_8.tmp +36349 de 254 para 0. Em promote8.sav de 21/08 subiram Bradford, Wolverhampton, Watford e Leicester, vencedor dos playoffs. Caíram Southampton, Birmingham, Charlton e Aston Villa. O Tauri em inglês confirmou o Watford na primeira divisão. Sem essa correção, rules768.sav mantinha o Aston Villa na primeira e o Watford na segunda.
+
+Nas duas regravações, club.dat +87 coincidiu com os 20 e 24 participantes. Havia 380 e 552 pares ordenados distintos e nenhum clube com dois jogos da mesma liga no mesmo dia. A primeira divisão tinha 12 placares em four8.sav e 18 em promote8.sav. A segunda tinha 24 em ambas. As regras da nova edição voltaram ao padrão. O teste sintético cobre os dois casos, divergência do vencedor, final incompleta, clubes incorretos, desfazer e falha de exportação. A evidência vale para a transição após os playoffs. Alterar a faixa de participantes antes da disputa continua pendente.
+
+### Desempate e vagas na Inglaterra
+
+No Tauri, abri v5-movement-3.sav e priorizei vitórias. A exportação rules.sav de 31/01/2002 diferiu da origem fa-cup-highbury-4999.sav em cinco bytes. Em English Premier Division_7.tmp, +26832 a +26834 passaram de 1, 2, 3 para 3, 1, 2 e +26839 de 3 para 4. Em English First Division_8.tmp, +30773 passou de 2 para 3. O CM 3.9.68 mostrou a linha de rebaixamento entre o Everton (16º) e o Southampton (17º) e o Leeds em sexto, acima do Chelsea, com 40 pontos cada.
+
+Em rules7.sav de 07/02/2002, após 26 jogos, o Tauri releu a ordem 3, 1, 2. Três clubes com 43 pontos confirmaram os dois primeiros critérios. Leeds (13 vitórias, saldo +7 e 39 gols) ficou em sexto, Fulham (13, +2 e 48) em sétimo e Chelsea (12, +12 e 35) em oitavo. O teste em TypeScript reproduz a ordem relativa desse empate. Os blocos ativos em português mantiveram quatro rebaixados, três acessos diretos e quatro participantes nos playoffs.
+
+Em 05/06/2002, rules76.sav continha os 380 jogos da primeira divisão e os 557 da segunda, incluindo os cinco dos playoffs. A ordem da segunda divisão foi Bradford City (99), Wolverhampton (96), Watford (91), Portsmouth (83), Coventry (80), Leicester (76) e Crystal Palace (75). Apesar de +68 = 3 e +69 = 4, os confrontos foram Leicester × Watford e Portsmouth × Coventry, com volta de ambos. A final reuniu Coventry e Leicester. O jogo usou do 3º ao 6º, contrariando a projeção do 4º ao 7º. Na primeira divisão, os quatro últimos foram Southampton, Birmingham City, Charlton e Aston Villa.
+
+Em rules768.sav de 22/08/2002, subiram Bradford City, Wolverhampton e Leicester. Watford permaneceu na segunda divisão. Caíram Southampton (17º), Birmingham City (18º) e Charlton (19º). O Aston Villa (20º) ficou na primeira divisão. A conferência de club.dat +87 com os novos calendários encontrou 20 e 24 clubes, 380 e 552 pares ordenados distintos e nenhum clube em dois jogos da mesma liga no mesmo dia. Havia 18 e 24 placares. Os blocos ativos voltaram ao desempate 1, 2, 3, a três rebaixamentos e a dois acessos diretos. O Tauri confirmou os valores e a presença do Aston Villa e dos três promovidos.
+
+A alteração das vagas entre 7 e 8 no oficial passou a ser apenas uma simulação, salvo para restaurar as duas vagas diretas e os três rebaixamentos. O núcleo recusou exportar uma, três ou quatro vagas no teste sintético e restaurou os dois bytes de uma entrada alterada. No Tauri, em rules768.sav, combinar três vagas e desempate bloqueou a exportação na revisão. Desfazer a simulação manteve o desempate e reabilitou a exportação. O teste passou em inglês no WebView2 e em português no Tauri dev isolado (porta 1431, pois 1420 estava ocupada). Desfazer o desempate deixou a sessão sem alterações.
+
+### Desconto de pontos do Arsenal no CM 3.9.68
+
+Em 31/01/2002, points.sav diferia de fa-cup-highbury-4999.sav em dois bytes de English Premier Division_7.tmp. O total caiu de 64 para 56 em +29359 e a pontuação fora de casa de 28 para 20 em +29387. Os 36 pontos em casa permaneceram. Apesar da posição gravada em primeiro, o CM abriu com Liverpool em primeiro (58) e Arsenal em segundo (56), como projetado no editor.
+
+Após duas rodadas, o CM gravou points8.sav em 08/02. Na releitura pelo Tauri, o Liverpool tinha 62 pontos e o Arsenal, 59 (36 em casa e 23 fora). As 22 vitórias e um empate renderiam 67 sem o desconto. A posição gravada e a projetada coincidiam. Os 4.634 resultados anteriores permaneceram entre os 4.843 registrados. A tabela ativa estava em Primeira Liga Inglesa_7.tmp com 26 jogos por equipe. O bloco em inglês ainda mostrava 24 jogos.
+
+Em 06/06/2002, points86.sav manteve os 4.634 resultados anteriores entre 6.741 placares. Na ficha do Arsenal, o Tauri mostrou o primeiro lugar, 380 de 380 partidas da liga e 80 pontos em 38 jogos (28 vitórias, quatro empates e seis derrotas). A soma dos placares daria 88 pontos. A tabela gravou 49 em casa e 31 fora. Liverpool também terminou com 80 pontos, com saldo de +31 contra +53 do Arsenal. A edição encerrada não ofereceu comandos de desconto.
+
+Retirar o desconto em uma exportação separada, clear.sav, alterou apenas +29733 (59 → 67) e +29761 (23 → 31) no bloco em português. O Tauri projetou o Arsenal em primeiro, cinco pontos acima do Liverpool. Em 15/02, após mais uma rodada, o CM mostrou Arsenal em primeiro com 70 pontos e Liverpool em segundo com 63. O Tauri releu clear2.sav com as mesmas posições e zero de desconto (23 vitórias e um empate em 27 partidas do Arsenal).
+
+A regravação manteve os 260 resultados anteriores da liga e os 161 da copa. Dos 4.843 resultados de 08/02, 13 da competição Reservas (ID 87, dia ordinal 38) já não apareciam em clear2.sav. Os mesmos 13 também não apareciam em points86.sav, na carreira que manteve o desconto. Nenhum registro de partida mudou na exportação do editor. Os hashes SHA-256 de fa-cup-highbury-4999.sav, fixtures.sav, fixturesr3.sav e points.sav permaneceram iguais.
+
+### Regressões do diagnóstico e do calendário no WebView2
+
+Os dez testes de desktop passaram localmente com o executável produzido por npm run build:desktop-test. A chamada anterior com argumentos após o separador do npm perdeu as opções de depuração e de supressão do instalador no PowerShell local. O script dedicado passou as duas opções ao Tauri.
+
+Em um save sintético com dois goleiros, o teste trocou 4-4-2 por 4-3-3, conferiu as pontas e excluiu os jogadores de elegibilidade desconhecida na visão de disponíveis. Verificou o sucessor de 21 anos, a revelação opcional de PA, a folha desconhecida e a busca de lateral esquerdo com CA mínima 144. Preparar CA 160 para o reserva inverteu as médias de titulares e reservas. Desfazer restaurou 144 e 110 e preservou a origem.
+
+O segundo teste recusou datas ocupadas na copa pelo mandante e pelo visitante da liga. A partida de 06/01 passou para 30/01/2001. A revisão abriu a segunda página do calendário na nova data e a cópia reabriu no Tauri. O teste comparou todos os bytes da cópia com o resultado esperado e todos os da origem com a entrada. O ensaio com a carreira real consta na validação das remarcações abaixo.
+
+### Conferência da classificação por mando
+
+Em fixturesr3.sav, regravado pelo CM 3.9.68 em 03/02/2002, o Tauri mostrou os 380 jogos da primeira divisão inglesa, 20 controles de desconto e as opções de desempate e acesso. Em uma cópia de controle, alterar de 1 para 2 apenas o gol do mandante na linha de fixtures_2001.tmp iniciada em +75607 provocou o alerta de divergência do Birmingham City. A consulta manteve os 380 jogos e ocultou as três edições. Reabrir a regravação original restabeleceu os controles. A cópia points.sav com desconto de oito pontos no Arsenal também passou pela conferência. No Restructures, 00-000000000000000000apsg-5000.sav manteve 20 controles de desconto, desempate e acesso na primeira divisão inglesa de 2026.
+
+O teste sintético comparou o placar 2 a 1 com gols alterados, vitória invertida, placar parcial e mandos trocados com os mesmos totais por clube. Os quatro casos impediram a preparação de mudanças. Uma cópia com desconto válido reabriu com dois pontos para o vencedor e permitiu retirar o desconto. O teste do Arsenal acima confirmou a classificação após duas rodadas.
+
+### Alternativas internas antes da contratação
+
+Em magvac.sav, o Tauri mostrou falta de reserva no meio-campo central do Benfica em 4-4-2, com CA mínima 132. A opção interna Richard Ríos (8184) abriu a ficha no Al-Ittihad. O retorno à recomendação preservou o nome, a CA 148 e a data de 15/06/2027. O jogador tinha 20 no meio e 20 no centro em player.dat. Os dois índices da pessoa 11412 em general.dat apontavam para o contrato do Benfica (978) até 30/06/2030 e o empréstimo ao clube 283 até 15/06/2027. A busca externa manteve a aptidão e a CA mínima, exibiu dez opções sem Ríos e não deixou pendências.
+
+Os testes sintéticos cobriram a retirada de um jogador do próprio clube das listas de barganhas e promessas, uma única recomendação para o defensor da equipe B apto nos três lados e a remoção da sugestão ao voltar ao principal. O empréstimo com término no mesmo dia do contrato ficou fora das alternativas. Preparar o retorno antecipado para 16/07/2001 fez o goleiro aparecer com a nova data.
+
+### Folha das equipes vinculadas
+
+No Tauri, o relatório do Benfica em magvac.sav apresentou 49 jogadores e £455.800 por semana (€1.366.637 na moeda selecionada). A conferência independente de staff.dat, general.dat, club.dat e contract.dat identificou 21 jogadores do elenco principal (£360.100), 15 do Benfica B com contrato do principal (£35.200), nove cedidos (£60.500 líquidos) e quatro recebidos sem contribuição salarial. As 15 linhas da equipe B exibiram o nome do elenco. A parcela dos três maiores salários ficou em 25,2%.
+
+No teste sintético, mover o único jogador do clube principal para o parceiro manteve o salário de 1.500 e o vencimento no principal, sem ocupar vaga no diagnóstico tático de origem. Na equipe B, o jogador teve custo zero e nenhum alerta de renovação. A volta ao principal desfez o remanejamento. Em outro controle, a edição da participação salarial de um empréstimo dividiu 1.500 em 800 e 700. A releitura da exportação manteve os valores e desfazer restaurou 1.500 e zero.
+
+### Busca por aptidão a partir do diagnóstico
+
+No Tauri com Cruzeiro.sav, a recomendação de sucessor para a zaga abriu a busca de jovens de até 21 anos com a aptidão ativada. Alterar a posição para atacante restaurou o filtro pela descrição. Com a aptidão reativada, os dez primeiros tinham notas de 18 a 20 no ataque e 20 pelo centro em player.dat (+21 e +25). Ga-on Baek (17477), descrito como avançado pela direita e pelo centro, tinha 20 nos dois campos. Voltar da ficha preservou o filtro, a idade e o primeiro resultado. Nenhuma alteração ficou pendente.
+
+O teste sintético excluiu da busca tática um lateral com nota 14 no lado e incluiu um volante com 15 no meio-campo que o selo omitia. Em outro teste, elevar a nota de goleiro de 14 para 20 mudou a necessidade de titular para reserva. Desfazer restaurou a falta de titular sem deixar edições pendentes.
+
+### Inscrições ausentes e finais em jogo único
+
+No Tauri, uma cópia de controle de p2arganelomr.sav teve os vínculos estaduais do América (MG) e do Azuriz removidos em club.dat +96. As listas mostraram 11 clubes em cada estadual. A revisão permaneceu bloqueada até reinserir os dois. A cópia exportada reabriu com 12 por lado e coincidiu com o arquivo completo de referência (SHA-256 A4249825D6081613DBE5176585CEE8D03D0FF9DB224CAE048D50475863D8E9A2). As ausências foram simuladas.
+
+No Restructures 26/27 V1.1, o Tauri ofereceu participantes e remarcação nas finais 91, 96, 99, 205, 243, 270 e 312. Em a4staff-preference.sav, Flamengo × Corinthians passou de 31/01 para 01/02/2027. A releitura confirmou a data e a comparação integral dos 213.347.138 bytes encontrou somente a passagem de 30 para 31 em fixtures_2027.tmp +66169 e Supercopa Rei Brasileira_270.tmp +1602. No 3.9.68, a duplicidade de blocos da Intercontinental em 00-euromovesr.sav impediu as duas ações. Faltam a disputa das finais, a geração dos novos estaduais e a releitura das cópias regravadas pelo CM.
+
+### Cotas da Copa da UEFA em revisão
+
+No Tauri, z30aq.sav de 2001 permitiu reduzir Belarus de três para duas vagas e aumentar a Ucrânia de duas para três. A interface impediu o mesmo país nos dois lados, a revisão agrupou as duas mudanças e desfazer eliminou a pendência. A comparação passou de sete para cinco países divergentes. Depois de repetir a operação e exportar, o Tauri reabriu a cópia com 117 vagas e 118 inscritos. A comparação integral dos 96.093.762 bytes detectou diferenças apenas em uefa_seeding.tmp nos offsets 212 (2 → 3) e 590 (3 → 2). Em 000-v2copa-provar.sav de 2002, a revisão de Albânia (1 → 0) e Andorra (1 → 2) manteve 118 vagas e 118 inscritos, e desfazer funcionou. Testes sintéticos verificaram também a operação inversa, limite de vagas, preservação da troca de clubes ao desfazer as cotas e releitura da cópia. Falta verificar a leitura, o efeito e a regravação no CM, inclusive após a atualização anual.
+
+### Remarcações na liga e na copa inglesas
+
+| Operação | CM 3.9.68 | Restructures 26/27 V1.1 |
+| --- | --- | --- |
+| Alterar o dia de um jogo futuro no mesmo ano | Disputa, regravação e releitura de um jogo da primeira divisão inglesa e um da Taça de Inglaterra | Validação no jogo pendente |
+
+Em 31/01/2002, a comparação dos 110.030.296 bytes de fa-cup-highbury-4999.sav com fixtures.sav encontrou duas diferenças em fixtures_2002.tmp. O byte +32436 passou de 32 para 33 e o +38361 de 36 para 35. O CM disputou Manchester City 0 × 1 Middlesbrough em 03/02, em vez de 02/02, e Sheffield Wednesday 1 × 1 Millwall em 05/02, em vez de 06/02. A regravação fixturesr38.sav de 08/02 continha os relatórios 3449 e 3453. A comparação por competição, edição, fase, grupo, data, mandante, visitante e quatro bytes de placar preservou todos os 4.634 resultados anteriores entre os 4.843 finais dessa etapa. A liga passou de 240 para 260 jogos realizados e a copa de 160 para 161.
+
+O Tauri reabriu a cópia, mostrou as duas datas e os respectivos placares pelos filtros Manchester City e Millwall e não ofereceu nova remarcação para nenhuma das duas partidas. O SHA-256 da regravação foi 1f316aad072e9d407e228c6b7ee5e44267a9017c7d377f13912c5ff133248786. A origem manteve 32dfdbbcabc5bc65a56684317e2e3cd69a3b1a3105391fa44c8623a1a188296f. Esta prova cobre partidas comuns. Finais que também exigem alteração no bloco da competição têm validação separada.
+
+### Encerramento e virada após as remarcações
+
+Na carreira das duas remarcações, fixturesr386.sav de 12/06/2002 continha 380 de 380 jogos da primeira divisão, 557 de 557 da segunda (552 regulares e cinco de playoffs) e 178 de 178 da Taça de Inglaterra. A contagem de resultados de todas as competições chegou a 6.743. O Tauri reabriu a cópia, encontrou os dois placares de fevereiro e omitiu os descontos na edição encerrada.
+
+O CM regravou a nova temporada em fixturesr3868.sav de 18/08/2002. O editor exibiu as fases de 2001 e 2002 e manteve os dois resultados remarcados na anterior. Todos os 4.634 resultados da origem permaneciam entre os 7.565 registrados. A nova primeira divisão tinha 20 clubes, 380 partidas e dez placares. A segunda tinha 24 clubes, 552 partidas e 23 placares. A conferência com club.dat +87 encontrou todos os pares de mandante e visitante uma vez cada, sem duas partidas pela mesma liga no mesmo dia para um clube.
+
+Pelos resultados da edição encerrada, Southampton (32 pontos), Birmingham City (27) e Charlton Athletic (24) foram os três últimos da primeira divisão. Wolverhampton Wanderers (99) e Watford (94) terminaram nas duas primeiras posições da segunda, e o Portsmouth venceu o Gillingham por 1 a 0 na final dos playoffs. Os seis clubes trocaram de divisão na direção esperada. Esta carreira usou as regras originais de acesso, rebaixamento e pontuação. O teste de regras alteradas permanece separado.
+
+SHA-256 de junho 370e85eb273db32cc3df57faad928dc646334d3cc64d842667af572fc3f845b4. SHA-256 de agosto f9c1b67c72f5e97780e9929f6219a8944727fd331acd3ce0c6d66ecfe9a92308.
+
+### Regravação intermediária e navegação pelo calendário
+
+O CM 3.9.68 avançou a cópia com duas remarcações de 31/01/2002 para 03/02/2002 e gravou fixturesr3.sav antes do jogo do Boca. O arquivo passou de 4.634 para 4.738 resultados e preservou os 4.634 anteriores, incluindo os 240 da liga inglesa e os 160 da copa. Na regravação, a liga tinha 246 resultados. Manchester City × Middlesbrough continuou marcado para 03/02 e Sheffield Wednesday × Millwall para 05/02, ambos sem placar. O editor reabriu a regravação e encontrou as duas datas com os filtros Manchester City e Millwall. O filtro de jogos futuros omitiu a partida do próprio dia.
+
+Com a origem de janeiro, o clique na revisão da data levou ao botão de remarcação na página 241–260 de 380. A revisão do desconto de oito pontos levou à linha do Arsenal com 56 pontos. Na carreira do Restructures, a revisão da inscrição estadual levou ao Aruko no Mineiro. Os testes terminaram sem pendências de edição.
+
+### Projeção conjunta na revisão
+
+No Tauri, em fa-cup-highbury-4999.sav (3.9.68, 31/01/2002), priorizei vitórias, aumentei de dois para três os acessos diretos e descontei oito pontos do Arsenal. A revisão comparou os mesmos resultados com as regras originais e as três alterações. A prévia mostrou nove clubes da Premier e dois da First Division. Liverpool passou à frente do Arsenal (58 contra 56), Leeds ficou à frente do Chelsea e o 17º lugar do Southampton entrou na faixa de rebaixamento. O Watford passou dos playoffs para o acesso direto e o Gillingham entrou nos playoffs. Desmarcar o filtro mostrou os 44 clubes. Desfazer as vagas, depois o desempate e por último o desconto reduziu o total de afetados de 11 para oito, dois e zero. O teste em TypeScript também cobre empate do 2º ao 4º envolvendo acesso, playoffs e posições fora dessas faixas. Os efeitos são estimativas da rodada atual.
+
+### Copa da UEFA de 2002 no Tauri
+
+Em 000-v2copa-provar.sav e arsplacecompet.sav, a consulta apresentou 51 países, 118 vagas previstas, 118 inscritos e seis divergências por país. A primeira carreira continha 117 registros estatísticos e a segunda, 116. Selecionar a fase de 2001 na primeira ocultou a troca. De volta à edição atual, Germinal Beerschot Antwerpen recebeu a vaga direta do Club Brugge KV. O editor reabriu a cópia e ofereceu a operação inversa.
+
+Na comparação dos 110.295.675 bytes, somente oito mudaram, dois códigos em club.dat (717433 e 1037564) e três IDs em Taça UEFA_328.tmp (20706, 20892 e 28909). UEFA Cup_328.tmp de 2001, os jogos anteriores e uefa_seeding.tmp ficaram intactos. Faltam conferir o sorteio de 2002, a fase efetiva de cada clube e a regravação no jogo.
+
+### Vagas europeias por país no Tauri
+
+Em z30aq.sav (3.9.68), a tabela da Copa da UEFA de 2001 apresentou 51 países, 117 vagas de referência e 118 inscritos, dos quais 35 diretos, 82 na preliminar e um com fase incerta. O filtro reduziu a lista a Belarus, Finlândia, Macedônia, República da Irlanda, San Marino, Eslováquia e Ucrânia. A linha de totais passou para 15 vagas de referência, 16 inscritos, um direto e 15 na preliminar. Desmarcar o filtro restaurou os valores originais.
+
+A troca entre Dnipro Dnipropetrovsk e Metallist Kharkiv manteve os três inscritos da Ucrânia, um direto e dois na preliminar. Desfazer retirou a alteração da revisão. Falta conferir o sorteio e a regravação no CM.
+
+### Inscrições dos estaduais no Tauri
+
+Na carreira de 2027 do Restructures 26/27 V1.1, a tela ficou indisponível para a edição ainda não disputada em Cruzeiro.sav. Em p2arganelomr.sav (ordinal 232), os dois campeonatos já tinham terminado. Retirei América (MG) e Athletic do Mineiro e Aruko e Azuriz do Paranaense. A revisão ficou desabilitada até a última das quatro inscrições. Desfazer a primeira alteração retirou as quatro. Repeti o lote, exportei para uma pasta nova e reabri a cópia no Tauri. O Mineiro passou a listar Aruko e Azuriz.
+
+Comparação integral de 230.797.880 bytes por arquivo encontrou quatro bytes diferentes, todos em club.dat +96 dos registros 494, 767, 879 e 2812. Os dois primeiros passaram de 262 para 266 e os dois últimos de 266 para 262. Falta avançar a virada de temporada no CM, conferir os dois calendários, regravar e reler o lote.
+
+### Diagnóstico no Tauri
+
+Na aba de contratos do Cruzeiro, Cássio apareceu primeiro, com vencimento em 31/05/2027. A ficha de Kaiki (emprestado ao Como) confirmou a cláusula de rebaixamento, com valor de €3.888.051, e nenhum dos outros três indicadores marcado. A tabela mostrou o retorno em 15/06/2027. Bruno Rodrigues e Matías Viña apareceram como recebidos por empréstimo, com custo zero e data de saída. O teste sintético de renovação preservou o indicador de cláusula acionada e desfez a nova data e uma segunda cláusula separadamente. Sem contratos identificados, o teste de três jogadores confirmou três vencimentos desconhecidos e nenhuma contagem numérica de vencimentos.
+
+O teste sintético com titulares de 32 e 34 anos e um único zagueiro de 21 anos atribuiu um sucessor e manteve a busca para o outro titular mesmo com falta de reserva. Elevar a CA do jovem de 110 para 160 o levou ao time titular e retirou a sugestão. Desfazer restaurou uma única indicação, com PA oculta. No Tauri, a busca na aba Desenvolvimento do Cruzeiro abriu Contratações.
+
+Em Cruzeiro.sav, o elenco completo tinha 32 jogadores, idade média de 26,5 anos e 22 vagas preenchidas. Ao excluir Marquinhos por lesão de 35 dias, a média passou a 26,6 e as 22 vagas permaneceram preenchidas. A diferença de CA entre reservas e titulares foi de −21 no gol e −17,5 na zaga. Otávio apareceu como alternativa no gol com CA 115 e aptidão 20/20.
+
+As faixas até 21, de 22 a 26, de 27 a 31 e a partir de 32 anos continham 7, 10, 9 e 6 jogadores. A segunda página manteve a navegação ao abrir um perfil e voltar. Zé Lucas mostrou CA 115 e PA 163 após revelar o potencial. A folha semanal estimada de 643.441 em 40 vínculos incluía empréstimos. Os três maiores salários representavam 24,1% e a economia sugerida era de 20.988 na moeda exibida. A busca de sucessor na zaga abriu Contratações com posição central, idade máxima 21 e CA mínima 105.
+
+### Competições em teste
+
+- Série A de 2027 com 20 clubes e 380 jogos. O Tauri preparou a mudança de Coritiba × São Paulo de 27 para 28 de janeiro e desfez a edição. Na Libertadores, o filtro 1055 / 0 reduziu 126 jogos a 12, com quatro clubes e seis partidas futuras.
+- Restructures, trocas entre grupos. A releitura das cópias confirmou Atlanta ↔ All Boys em 68 jogos e AD Fafe ↔ Atlético CP em 36. A comparação limitou as diferenças aos blocos de liga e calendário. Falta validar as duas trocas no jogo.
+- CM 3.9.68 em 31/01/2002. A cópia com Manchester City × Middlesbrough em 03/02 e Sheffield Wednesday × Millwall em 05/02 abriu no CM. A cópia separada com desconto de oito pontos do Arsenal reabriu no editor com 56 pontos e posição gravada ainda em primeiro. A projeção indicou segundo, atrás do Liverpool com 58. As duas partidas foram verificadas na regravação de 08/02. O CM confirmou a ordem projetada e o editor releu points8.sav após duas rodadas.
+
+- Acesso e rebaixamento no CM 3.9.68. No Tauri, a troca de duas para três vagas diretas projetou rebaixamento do 17º ao 20º e playoffs do 4º ao 7º. A revisão agrupou duas divisões em uma operação. O retorno à competição e o desfazer funcionaram. Na cópia v5-movement-3.sav, a comparação dos blocos encontrou apenas English Premier Division_7.tmp em 26839 (3 → 4) e English First Division_8.tmp em 30773 (2 → 3). A releitura no editor manteve a projeção. No Restructures 26/27 V1.1, a prévia original indicou playoffs do 3º ao 8º na segunda divisão. Em 15/07/2027, selecionar a fase de 2026 ocultou a edição das regras e os 20 comandos de desconto. Em 2027 os controles reapareceram. Preparar três acessos diretos deslocou os playoffs do 4º ao 9º e desfazer eliminou a pendência. A prova no oficial revelou divergência na virada, conforme o teste de rules768.sav acima. O Restructures ainda requer essa conferência.
+
+- No Tauri, Chelsea e Manchester United substituíram Arsenal e Liverpool no Charity Shield de 12/08/2001 e Arsenal e Manchester City no Community Shield de 16/08/2026. A seleção duplicada ficou indisponível. As cópias v5-shield.sav e v5-shield-restructures.sav reabriram com o confronto proposto. Só mudaram os IDs nos campos +1703 e +1709 da copa e no calendário, em 36119/36123 no oficial e 80201/80205 no Restructures. Na Supertaça Europeia de 12/08/2026, trocar Paris Saint-Germain por AS Monaco preservou o Aston Villa e voltar ao PSG removeu a pendência. Faltam confirmar os jogos e a persistência das alterações nas regravações do CM.
+
+- Desempate no Tauri. Na Premier League de 31/01/2002, Chelsea e Leeds tinham 40 pontos. Ao priorizar vitórias, Leeds (12) passou à sexta posição projetada e Chelsea (11) à sétima. O teste também simulou seis pontos de desconto no Arsenal, empatando com o Liverpool em 58 pontos. A projeção manteve o Arsenal em primeiro com 21 vitórias contra 18. A exportação v5-ranking.sav incluiu somente a mudança de critérios. A comparação de todos os blocos encontrou três bytes em English Premier Division_7.tmp, de 26832 a 26834, de 1, 2, 3 para 3, 1, 2. A releitura manteve essa ordem e a edição de vagas continuou disponível. No Restructures, a Premier League permitiu inverter os dois primeiros critérios e desfazer, e a Série A brasileira abriu com vitórias, saldo e gols. A regravação rules7.sav confirmou o desempate no CM 3.9.68. A prova no Restructures segue pendente.
+
+- Copa da UEFA de 2001 no CM 3.9.68. O Tauri exibiu 12 pares possíveis em arsenal.sav antes do sorteio. A prévia mostrou Marítimo (2525) na vaga direta e Sporting (3410) na preliminar. A revisão indicou dois clubes, o retorno à competição mostrou a troca e desfazer eliminou a pendência. Após preparar novamente e exportar v5-uefa-places.sav, a releitura ofereceu a operação inversa. A comparação encontrou diferenças apenas nos IDs em UEFA Cup_328.tmp nos offsets 16758, 17010 e 25027 e nos códigos de club.dat em 1467504 e 1981689. Na carreira de 07/08/2001, a tela listou 82 partidas e não ofereceu a troca. Falta abrir a cópia no CM, realizar o sorteio, conferir as duas fases e reler a regravação.
+
+Esses ensaios ainda não estabelecem compatibilidade de escrita.
+
+## Layout responsivo no Windows
+
+O Tauri abriu `Cruzeiro.sav` em uma janela de 1024 × 768 em inglês e em uma de 1600 × 900 em português, ambas medidas em pixels CSS com escala de 125%. Na primeira, a Edição rápida mostrou dois grupos por linha e o formulário abaixo. Na segunda, os quatro grupos ficaram na mesma linha e o formulário ficou ao lado. A lista de jogadores carregou 50 registros nas duas janelas.
+
+O Chromium também verificou a composição em português e inglês, de 640 × 480 a 2560 × 1440, com dados simulados. A conferência no Tauri em monitores nativos de 1080p e 1440p ficou pendente.
+
 ## Substituição do treinador da seleção
 
 No CM 3.9.68, o Brasil começou com Paulo Zagallo (15079) e o Arsenal com o treinador humano 15950. No Tauri, **Assumir seleção** mostrou Zagallo como titular, levou a dispensa à revisão e exportou `nationalsuccession-tauri-departure.sav`. A saída é idêntica, byte a byte, à cópia aberta para o primeiro ensaio no CM. O jogo publicou a dispensa, encerrou o vínculo internacional de Zagallo e gravou uma única vaga para o Brasil. O teste do núcleo também desfez a dispensa antes de prepará-la novamente.
@@ -2171,6 +2342,8 @@ A carreira avançou até 24 de fevereiro e foi regravada pelo jogo. A releitura 
 
 A exportação com as posições nativas da data de controle e do vínculo contratual recriou o mesmo acordo a partir do save de 7 de fevereiro. Entre os blocos da primeira exportação e os da corrigida, apenas `contract.dat` mudou. O Restructures abriu a nova cópia, concluiu o acordo em 9 de fevereiro e regravou a carreira em 25 de fevereiro. Wanderson estava somente no elenco do Flamengo, com salário semanal bruto de £15.000, vencimento em 31 de dezembro de 2029, uma participação na liga e uma continental. O histórico preservou as quatro participações e três assistências na liga pelo Cruzeiro. O histórico de transferências registrou £6.000.000, com o mesmo valor na receita do Cruzeiro e na despesa do Flamengo. O SHA-256 da origem permaneceu igual.
 
+Em 11 de dezembro de 2026, a regressão automatizada no Tauri reproduziu a data da carreira, a data do acordo, a taxa, o salário e o vencimento com um jogador e dois clubes sintéticos no formato 26/27 V1.1. A revisão exibiu os cinco campos, e a cópia reaberta mostrou o acordo com o destino por £6.000.000 em 9 de fevereiro, salário de £15.000 por semana e vencimento em 31 de dezembro de 2029. O clube e o contrato atuais permaneceram os de origem, como esperado antes da data da transferência. A comparação byte a byte confirmou que o save original foi preservado. O teste usa caminhos fornecidos para os seletores de arquivo e a prova anterior registra o processamento do acordo pelo CM.
+
 ### Empréstimo e dispensa no Cruzeiro
 
 Em 24 de fevereiro de 2027, o núcleo exportou o empréstimo de Japa do Cruzeiro ao América-MG até 18 de março, com contribuição semanal de £800, e agendou a dispensa de Léo Aragão com indenização de £30.000. A comparação dos blocos da exportação encontrou mudanças em `club.dat`, `contract.dat`, `general.dat`, `player stats history.tmp`, `player stats.dat`, `staff.dat` e `transfer.dat`. O SHA-256 do save de origem coincidiu antes e depois da exportação.
@@ -2265,11 +2438,33 @@ A preparação com caminhos explícitos foi conferida com os instaladores locais
 ### Transformações na ficha do jogador
 
 Na janela do Tauri, o save Cruzeiro abriu e permitiu conferir o bloqueio de Wonderkid para Kaio Jorge, preparar Estrela mundial com reputação e desfazer a operação em Revisar alterações. A ficha de Lamine Yamal exibiu a prévia de Wonderkid e indicou que o jogador já atendia aos critérios. O teste sintético cobre a preparação e o desfazer dos dois perfis e a passagem do limite de 21 para 22 anos. A abertura de uma cópia exportada no jogo, o avanço da carreira e a releitura após regravação pelo jogo ficaram pendentes.
+
+A [regressão automatizada na janela do editor](#regressão-automatizada-do-editor-no-windows) cobre o bloqueio aos 22 anos, a prévia com reputação, a preparação e o desfazer de Estrela mundial.
 ## Conversão de euros no Restructures 26/27
 
 Em 9 de dezembro de 2026, o leitor detectou EUR (índice 7), multiplicador 2,5 e taxa-base de 1,19933 na instalação local do Restructures 26/27 V1.1. O teste da conversão da interface reproduziu o saldo do Cruzeiro das capturas de 05/02/2028, com £80.867.150 e €96.986.399 em unidades inteiras. Digitar €96.986.399 retornou as 32.346.860 libras internas. O teste também confirmou a seleção manual de EUR e a taxa de 1,55 sem a configuração do patch. Esses testes cobrem detecção e conversão. A exportação, o avanço e a regravação pelo jogo estão pendentes para este cenário. A instância isolada do Tauri abriu a tela inicial, mas o controle de janela não conseguiu ativá-la no Windows. A abertura do save pelo seletor nativo também ficou pendente.
+
+Em 11 de dezembro de 2026, a regressão automatizada no Tauri usou um save sintético com a versão 26/27 V1.1 e arquivos de configuração sintéticos na pasta acima do save. O editor detectou EUR ×2,5 pelo leitor real. Para exercitar a escrita, o saldo inicial era de 32.346.859 libras internas. Ao digitar €96.986.399, a ficha indicou 32.346.860 libras para gravação e mostrou na revisão €96.986.396 → €96.986.399. A cópia exportada reabriu com €96.986.399,01 no campo e exibiu £80.867.150 ao selecionar GBP. A comparação binária confirmou o saldo interno e a preservação do original. Em outro cenário, sem os arquivos do patch, selecionar EUR manualmente exibiu €50.137.633, à taxa de 1,55. A rodada usou caminhos fornecidos pelo teste para os seletores. A validação da exportação com o save real no CM continua pendente.
 ## Meta da verba de transferências pelo saldo
 
 No save local do Cruzeiro com saldo de £9.427.431 internos, a prévia do núcleo propôs ajuste de £1.827.444 e estimou £9.427.431 de verba. A consulta deixou a revisão vazia. Preparar o ajuste, exportar e reler confirmou a mesma estimativa e o saldo original. A cópia de SHA-256 `8fe71ea1f446fe8bf20146064c7ad86e15bb5884ff6fe4954bddb88f66861e72` mudou três bytes do campo em `man_conf.dat`, a partir do deslocamento 138.890 no bloco. A origem manteve SHA-256 `506efff79e87d077526d0a068863e0b8b5f87c4f63f9d0bccebff757fe30579f`.
 
-Os testes sintéticos cobriram meta atingível, saldo zero, redução no CM oficial com ajuste máximo e piso acima do saldo. A instância Tauri abriu a tela inicial, mas o controle de janela não conseguiu acionar a abertura do save. O clique no botão pela janela e a abertura, avanço e regravação da cópia no jogo seguem pendentes.
+Os testes sintéticos do núcleo cobriram meta atingível, saldo zero, redução no CM oficial com ajuste máximo e piso acima do saldo. Na rodada manual com o save do Cruzeiro, o controle de janela não conseguiu abrir o save no Tauri. A [regressão automatizada na janela do editor](#regressão-automatizada-do-editor-no-windows) cobre a meta atingível, o saldo zero e o piso acima do saldo com saves sintéticos. A abertura, o avanço e a regravação no jogo da cópia do Cruzeiro seguem pendentes.
+
+## Regressão automatizada do editor no Windows
+
+Em 11 de dezembro de 2026, os dois cenários de `npm run test:desktop` passaram localmente na janela Tauri com WebView2. Com um save sintético, o primeiro confirmou PA 180 → 190 na revisão, a recusa de um destino ocupado, a recuperação pela ação da notificação e a releitura da cópia com CA 144 e PA 190. O original e o destino ocupado foram preservados byte a byte. O segundo preparou CA e PA, desfez apenas o PA e releu a cópia com CA 145 e PA 180.
+
+Na mesma data, a suíte passou com mais três cenários na janela Tauri.
+
+- **Meta atingível.** A prévia propôs ajuste de £13.504.000 para elevar a estimativa de £6.496.000 ao saldo de £20.000.000. A prévia deixou a revisão vazia. Após preparar e exportar, a cópia reabriu com o saldo de £20.000.000 e a estimativa de £20.000.000. A comparação binária confirmou que só o campo de ajuste mudou na cópia e o original foi preservado.
+- **Piso e saldo zero.** Com saldo de £10.000 e piso de £705.882, a tela exibiu o aviso de que a estimativa excedia o saldo. Ao digitar zero, a tela recusou a meta, preservou o ajuste em edição e manteve a revisão vazia.
+- **Transformações.** O editor bloqueou Wonderkid aos 22 anos. A prévia de Estrela mundial propôs CA 175 e reputação internacional 8.000. Desfazer a transformação pela revisão restaurou CA 144 e PA 180 e limpou as alterações pendentes.
+
+O teste fornece as respostas dos seletores de arquivo e executa os demais comandos pelo Tauri, inclusive a abertura e a exportação. A execução no runner do GitHub Actions e a interação com os seletores nativos não foram verificadas nesta rodada. Os saves sintéticos são usados para regressão do editor. A compatibilidade de escrita de cada versão do jogo continua registrada nas respectivas seções desta matriz.
+
+### Diagnóstico do elenco — v5.0.0 Alpha 1 em desenvolvimento
+
+Em 12/12/2026, a janela de desenvolvimento do Tauri no Windows abriu o save local do Cruzeiro com 32 jogadores e idade média de 26,5 anos. A cobertura foi de 22/22 nas duas formações. As médias de CA dos titulares e reservas foram 136,5 e 116 no 4-4-2 e 137,3 e 121 no 4-3-3. O retorno pelo perfil de Cássio preservou o 4-3-3 e o foco no jogador.
+
+Com lacunas simuladas na resposta da ponte, a interface mostrou 17/22 vagas preenchidas e duas posições carentes. O alerta da lateral esquerda abriu Contratações com defensor e lado esquerdo. No 4-4-2, a edição pendente da CA de Cássio de 140 para 190 elevou a média dos titulares de 136,5 para 141. Ao desfazer a edição na revisão, a média voltou a 136,5. Falta repetir o fluxo de alertas com carências reais. A análise é somente leitura e não houve exportação.

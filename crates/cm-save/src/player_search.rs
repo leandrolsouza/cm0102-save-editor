@@ -199,14 +199,7 @@ impl Session {
         let released = self.release_edits.contains_key(&player.id);
         let contract = (!released).then_some(player.contracts.primary).flatten();
         let raw_terms = needs_terms
-            .then(|| {
-                contract?.terms.map(|record| {
-                    self.contract_edits
-                        .get(&player.id)
-                        .copied()
-                        .unwrap_or(record.raw)
-                })
-            })
+            .then(|| self.live_contract_bytes(player))
             .flatten();
         let terms = raw_terms.map(ContractRecord::terms);
         let clause_flags = raw_terms

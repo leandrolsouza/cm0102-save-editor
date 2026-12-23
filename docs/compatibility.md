@@ -4,6 +4,16 @@ The editor runs on Windows 10/11 x64 and opens uncompressed Championship Manager
 
 The original CM 3.9.68 and Restructures 26/27 V1.1 are the primary validation targets. Editing availability depends on the save format, the field and the related records. In-game write validation covers the documented cases where CM loaded the export, advanced and re-saved the career, and the editor read back the result.
 
+## Competition preview in 5.0.0
+
+In official CM 3.9.68, one English league match and one FA Cup tie were played on the revised dates. The editor read both dates and scores from the game's new save. This covers same-year date changes in ordinary fixtures. Linked finals and Restructures still require in-game validation. See the [fixture checks](release-validation.md#remarcações-na-liga-e-na-copa-inglesas).
+
+In official CM 3.9.68, an eight-point deduction moved Arsenal below Liverpool in the English Premier Division. After two rounds the editor read back 59 points from 22 wins and one draw. Arsenal finished first on goal difference with 80 points from 28 wins and four draws. Removing the deduction in a separate February copy also persisted through another round and a re-save. See the [standings check](release-validation.md#desconto-de-pontos-do-arsenal-no-cm-3968).
+
+In the same version, placing wins ahead of goal difference changed the English Premier Division standings. After two rounds, three clubs shared 43 points and CM ranked them by wins, then goal difference. With three direct promotion places, the playoff cutoff stayed at third and the last club escaped relegation. The next season reset both the places and the tiebreakers. During the regular season, the editor only exports a return to the standard places (two direct promotions from each of the First and Second Divisions and three from the Third, plus one playoff winner per division). The restoration has been tested with synthetic data only. See the [English rules test](release-validation.md#desempate-e-vagas-na-inglaterra).
+
+In two official 3.9.68 careers, adding a [fourth promotion place after the playoff final](release-validation.md#quarta-vaga-após-os-playoffs-ingleses) moved four clubs each way. The third-placed club and playoff winner both went up. The game generated complete 20- and 24-club schedules and retained the new divisions after a re-save. A [combined test](release-validation.md#três-acessos-adicionais-na-inglaterra) verified extra places across all three boundaries in one rollover. All three playoff winners went up and all four divisions started the next season with complete schedules. This covers one transition when the highest-ranked playoff entrant lost in each division.
+
 ## Staff editing in 4.0.0
 
 - **Staff** lists managers, assistant managers, coaches, scouts and physiotherapists. Recognised dual-role records appear in the relevant staff category.
@@ -19,6 +29,8 @@ The original CM 3.9.68 and Restructures 26/27 V1.1 are the primary validation ta
 - **Wreck rival** uses the opposing club's first team. A paired injury and disliked-club edit requires an eligible injury target and an individual preference record the editor can safely edit. The Restructures 26/27 V1.1 test re-saved the Atlético Mineiro career after one day and retained both effects for all 11 selected players. The game recalculates condition and can also change morale as the calendar advances. [Quick edits validation (Portuguese)](release-validation.md#visão-geral-e-edição-rápida-do-elenco)
 
 ## Player editing
+
+In 5.0.0, the editor exported and reopened all 24 CM legend profiles using synthetic saves. Tests also covered a next-day signing at the asking price and the existing contract after reopening. The new quick actions still need in-game progression and re-save checks. Peak ratings are simulations based on individual CM 3.9.68 careers.
 
 | Area | Coverage |
 | --- | --- |

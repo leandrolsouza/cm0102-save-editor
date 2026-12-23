@@ -33,6 +33,30 @@ impl Drop for FixtureDir {
     fn drop(&mut self) {
         for name in [
             "test.sav",
+            "tsigalko_original.sav",
+            "tsigalko_peak.sav",
+            "madeira_original.sav",
+            "madeira_peak.sav",
+            "samba_original.sav",
+            "samba_peak.sav",
+            "saviola_original.sav",
+            "saviola_peak.sav",
+            "aimar_original.sav",
+            "aimar_peak.sav",
+            "kerr_original.sav",
+            "kerr_peak.sav",
+            "bakircioglu_original.sav",
+            "bakircioglu_peak.sav",
+            "kallstrom_original.sav",
+            "kallstrom_peak.sav",
+            "west_original.sav",
+            "west_peak.sav",
+            "said_original.sav",
+            "said_peak.sav",
+            "chiotis_original.sav",
+            "chiotis_peak.sav",
+            "frey_original.sav",
+            "frey_peak.sav",
             "copy.sav",
             "occupied.sav",
             "localized.sav",
@@ -60,6 +84,7 @@ impl Drop for FixtureDir {
             "permit-source.sav",
             "permit-loan.sav",
             "padded-club-name.sav",
+            "duplicate-final.sav",
             "linked.sav",
             "clubs_9cf.cfg",
             "main_b_team_links.cfg",
@@ -87,6 +112,87 @@ fn container(blocks: &[(&str, &[u8])]) -> Vec<u8> {
 
 fn fixture() -> Vec<u8> {
     fixture_with_index(None)
+}
+
+#[test]
+fn young_defender_can_succeed_only_one_starting_centre_back() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let mut clubs = [0; 581];
+    put_text(&mut clubs, 4, b"Club");
+    put32(&mut clubs, 87, -1);
+    let mut general = [0; 3952];
+    put_text(&mut general, 2004, b"3.9.68");
+    put32(&mut general, 3944, (2001 << 16) | 194);
+    let mut staff = [0; 330];
+    let mut players = [0; 210];
+    let mut names = [0; 180];
+    for (i, (year, ca)) in [(1967, 150), (1969, 140), (1980, 110)]
+        .into_iter()
+        .enumerate()
+    {
+        let person = &mut staff[i * 110..];
+        for offset in [0, 4, 97] {
+            put32(person, offset, i as i32);
+        }
+        for offset in [8, 12] {
+            put32(person, offset, -1);
+        }
+        put32(person, 16, (year << 16) | 194);
+        put_text(&mut names, i * 60, format!("Player {i}").as_bytes());
+        let player = &mut players[i * 70..];
+        put32(player, 0, i as i32);
+        put_text(player, 5, &[ca, 0, 180, 0]);
+        player[17] = 20;
+        player[25] = 20;
+    }
+    fs::write(
+        &source,
+        container(&[
+            ("club.dat", &clubs),
+            ("nat_club.dat", &[]),
+            ("staff.dat", &staff),
+            ("player.dat", &players),
+            ("first_names.dat", &names),
+            ("second_names.dat", &[]),
+            ("common_names.dat", &[]),
+            ("general.dat", &general),
+        ]),
+    )
+    .unwrap();
+    let mut save = Session::open(&source).unwrap();
+    let contracts = save
+        .squad_plan(0, "442", cm_save::PlanSection::Contracts, false, 0)
+        .unwrap();
+    assert_eq!(contracts.missing_expiries, 3);
+    assert_eq!(contracts.missing_wages, 3);
+    assert_eq!(contracts.expiring, None);
+    let count = |save: &Session| {
+        let plan = save
+            .squad_plan(0, "442", cm_save::PlanSection::Development, false, 0)
+            .unwrap();
+        assert!(plan.players.iter().all(|p| p.pa.is_none()));
+        plan.players
+            .iter()
+            .filter(|p| p.successor.as_ref().is_some_and(|s| s.0 == 2))
+            .count()
+    };
+    assert_eq!(count(&save), 1);
+    let advice = save
+        .squad_plan(0, "442", cm_save::PlanSection::Advice, false, 0)
+        .unwrap();
+    assert_eq!(
+        advice
+            .needs
+            .iter()
+            .filter(|n| n.position == "centreBack" && n.reason == "successor")
+            .count(),
+        1
+    );
+    save.stage(2, Abilities { ca: 160, pa: 180 }).unwrap();
+    assert_eq!(count(&save), 0);
+    save.undo_field(2, "ability:ca").unwrap();
+    assert_eq!(count(&save), 1);
 }
 
 #[test]
@@ -141,7 +247,10 @@ fn recruitment_surfaces_good_value_and_rejects_expensive_or_unsuitable_players()
         if matches!(id, 1 | 3) {
             player[18] = 17;
         }
-        player[side] = 20;
+        player[side] = if id == 6 { 14 } else { 20 };
+        if id == 1 {
+            player[19] = 15;
+        }
         let contract = &mut contracts[8 + 80 * id..][..80];
         put32(contract, 0, id as i32);
         put32(contract, 4, club);
@@ -166,20 +275,92 @@ fn recruitment_surfaces_good_value_and_rejects_expensive_or_unsuitable_players()
     .unwrap();
     let mut save = Session::open(&source).unwrap();
     let selection = |show_potential| RecruitmentSelection {
+        tactical_slot: None,
+        minimum_ca: None,
+        maximum_age: None,
         club: Some(0),
         role: Some("defender"),
         side: Some("left"),
         show_potential,
     };
-    let depth = save.recruitment_depth(Some(0), "442").unwrap();
+    let depth = save.recruitment_depth(Some(0), "442", false).unwrap();
+    assert_eq!(depth.squad_size, 1);
+    assert!(depth.issues[0].unknown);
+    let available = save.recruitment_depth(Some(0), "442", true).unwrap();
+    assert_eq!(available.squad_size, 0);
+    assert!(available.rows.iter().all(|row| row.starters.is_empty()));
+    assert_eq!(depth.average_age, Some(22.0));
+    let depth = depth.rows;
     assert_eq!(depth.iter().map(|row| row.slots).sum::<usize>(), 11);
     assert_eq!(
         depth
             .iter()
             .find(|row| row.position == "leftBack")
             .unwrap()
-            .starters,
-        ["Player 0"]
+            .starters[0]
+            .name,
+        "Player 0"
+    );
+    let development = |save: &Session, reveal| {
+        save.squad_plan(1, "442", cm_save::PlanSection::Development, reveal, 0)
+            .unwrap()
+    };
+    let hidden = development(&save, false);
+    assert!(
+        hidden
+            .players
+            .iter()
+            .all(|row| row.pa.is_none() && !row.prospect)
+    );
+    assert_eq!(hidden.ages, [4, 3, 0, 0, 0]);
+    let revealed = development(&save, true);
+    assert!(
+        revealed
+            .players
+            .iter()
+            .any(|row| row.id == 1 && row.prospect)
+    );
+    assert!(
+        !revealed
+            .players
+            .iter()
+            .any(|row| row.id == 6 && row.prospect)
+    );
+    let advice = save
+        .squad_plan(0, "442", cm_save::PlanSection::Advice, false, 0)
+        .unwrap();
+    assert_eq!(advice.needs[0].reason, "starter");
+    assert_eq!(advice.needs[0].minimum_ca, Some(100));
+    assert_eq!(advice.needs.last().unwrap().reason, "backup");
+    let tactical = |slot| RecruitmentSelection {
+        tactical_slot: Some(slot),
+        ..selection(false)
+    };
+    let eligible = save.recruitment_market(tactical("leftBack")).unwrap();
+    assert_eq!(
+        eligible.bargains.iter().map(|p| p.id).collect::<Vec<_>>(),
+        [1, 5]
+    );
+    // The CM badge shows defensive midfield, but the player can also cover left midfield.
+    let wide = save.recruitment_market(tactical("leftMidfield")).unwrap();
+    assert_eq!(wide.bargains.iter().map(|p| p.id).collect::<Vec<_>>(), [1]);
+    assert!(
+        !wide.bargains[0]
+            .playing_position
+            .roles
+            .contains(&"midfielder")
+    );
+    assert!(save.recruitment_market(tactical("invalid")).is_err());
+    let targeted = save
+        .recruitment_market(RecruitmentSelection {
+            minimum_ca: Some(105),
+            maximum_age: Some(21),
+            ..selection(false)
+        })
+        .unwrap();
+    assert_eq!(
+        targeted.bargains.iter().map(|p| p.id).collect::<Vec<_>>(),
+        [1]
     );
     let market = save.recruitment_market(selection(false)).unwrap();
     assert_eq!(market.limits.unwrap().maximum_fee, Some(20_000));
@@ -211,6 +392,41 @@ fn recruitment_surfaces_good_value_and_rejects_expensive_or_unsuitable_players()
             .collect::<Vec<_>>(),
         [1, 6, 5]
     );
+    // A player registered elsewhere with our primary contract is not a new signing.
+    let linked_path = dir.0.join("linked.sav");
+    let mut linked_bytes = fs::read(&source).unwrap();
+    let index = Index::open(&source).unwrap();
+    let contract = index.block("contract.dat").unwrap().offset as usize + 8 + 80;
+    put32(&mut linked_bytes, contract + 4, 0);
+    let mut linked_general = general.to_vec();
+    linked_general.resize(4007 + 79 * 8, 0);
+    put32(&mut linked_general, 4003, 8);
+    for i in 0..8 {
+        put32(&mut linked_general, 4007 + 79 * i, i as i32);
+        put32(&mut linked_general, 4011 + 79 * i, -1);
+    }
+    let mut linked_blocks: Vec<_> = index
+        .blocks()
+        .filter(|(name, _)| *name != "general.dat")
+        .map(|(name, b)| (name, &linked_bytes[b.offset as usize..][..b.size as usize]))
+        .collect();
+    linked_blocks.push(("general.dat", &linked_general));
+    fs::write(&linked_path, container(&linked_blocks)).unwrap();
+    let mut linked = Session::open(&linked_path).unwrap();
+    assert_eq!(
+        linked.player_directory_club(linked.player(1).unwrap()),
+        Some(1)
+    );
+    assert_eq!(
+        linked.contract_club(linked.player(1).unwrap()),
+        Some("Club 0")
+    );
+    let external = linked.recruitment_market(selection(false)).unwrap();
+    assert_eq!(
+        external.bargains.iter().map(|p| p.id).collect::<Vec<_>>(),
+        [6, 5]
+    );
+    assert!(external.prospects.is_empty());
     let midfielder = |side| RecruitmentSelection {
         role: Some("defensiveMidfielder"),
         side,
@@ -235,7 +451,25 @@ fn recruitment_surfaces_good_value_and_rejects_expensive_or_unsuitable_players()
         })
         .unwrap();
     assert_eq!(side_only.bargains.len(), 3);
+    let empty = save.recruitment_depth(None, "433", false).unwrap();
+    assert_eq!((empty.squad_size, empty.average_age), (0, None));
     assert!(!save.has_pending_changes());
+    save.stage(0, Abilities { ca: 111, pa: 150 }).unwrap();
+    let report = save.recruitment_depth(Some(0), "433", false).unwrap();
+    let player = report
+        .rows
+        .iter()
+        .flat_map(|row| &row.starters)
+        .next()
+        .unwrap();
+    assert_eq!((player.id, player.ca), (0, Some(111)));
+    save.stage(1, Abilities { ca: 125, pa: 130 }).unwrap();
+    assert!(
+        !development(&save, true)
+            .players
+            .iter()
+            .any(|row| row.id == 1 && row.prospect)
+    );
 }
 
 #[test]
@@ -3451,6 +3685,10 @@ fn previews_combined_transfer_spending_and_club_edits_before_export() {
     };
     let saved = "saved_transfer_budget_estimate";
     let prepared = "prepared_transfer_budget_estimate";
+    assert_eq!(
+        save.club_overview(0).unwrap().estimated_budget,
+        Some(6_496_000)
+    );
     assert_eq!(budget(&mut save, saved).as_deref(), Some("6496000"));
     save.stage_club(
         0,
@@ -3469,6 +3707,10 @@ fn previews_combined_transfer_spending_and_club_edits_before_export() {
     .unwrap();
     assert_eq!(budget(&mut save, saved).as_deref(), Some("6496000"));
     assert_eq!(budget(&mut save, prepared).as_deref(), Some("6295200"));
+    assert_eq!(
+        save.club_overview(0).unwrap().estimated_budget,
+        Some(6_295_200)
+    );
     save.undo_club_field(0, "reputation", None).unwrap();
     assert_eq!(budget(&mut save, prepared).as_deref(), Some("6296000"));
     save.stage_club(0, &BTreeMap::from([("reputation".into(), "1000".into())]))
@@ -4100,6 +4342,78 @@ fn exports_a_transfer_with_a_release_and_current_contract_edit() {
         ("transfer.dat", &transfer[..]),
         ("training.dat", &training[..]),
     ]);
+    {
+        let linked_dir = FixtureDir::new();
+        let linked_path = linked_dir.0.join("linked.sav");
+        let mut linked_clubs = clubs;
+        linked_clubs[580] = 1;
+        linked_clubs[1161] = 1;
+        let mut tactics = [255; 12 + 2 * 145];
+        tactics[..8].fill(0);
+        put32(&mut tactics, 8, 2);
+        let mut linked_players = players.clone();
+        linked_players[17] = 20;
+        linked_players[23..=25].fill(20);
+        let mut linked_blocks = blocks.clone();
+        linked_blocks
+            .retain(|(name, _)| !matches!(*name, "club.dat" | "tactics.dat" | "player.dat"));
+        linked_blocks.extend([
+            ("club.dat", &linked_clubs[..]),
+            ("player.dat", &linked_players[..]),
+            ("tactics.dat", &tactics[..]),
+        ]);
+        fs::write(
+            linked_dir.0.join("clubs_9cf.cfg"),
+            "0x14;Origem\n0x18;Destino\n",
+        )
+        .unwrap();
+        fs::write(linked_dir.0.join("main_b_team_links.cfg"), "0x14;0x18").unwrap();
+        fs::write(&linked_path, container(&linked_blocks)).unwrap();
+        let mut linked = Session::open(&linked_path).unwrap();
+        assert_eq!(linked.load_club_links(&linked_dir.0).unwrap(), 1);
+        let contracts = |session: &Session, club| {
+            session
+                .squad_plan(club, "442", cm_save::PlanSection::Contracts, false, 0)
+                .unwrap()
+        };
+        assert_eq!(contracts(&linked, 0).payroll, 1500);
+        linked.stage_roster_team_move(0, 0, 3).unwrap();
+        let senior = contracts(&linked, 0);
+        let reserves = contracts(&linked, 1);
+        assert_eq!(senior.payroll, 1500);
+        assert_eq!(senior.players[0].linked_team.as_deref(), Some("Destino"));
+        assert_eq!(senior.expiring, Some(1));
+        assert_eq!(reserves.payroll, 1500);
+        assert_eq!(reserves.missing_wages, 0);
+        let borrowed = reserves.players.iter().find(|p| p.id == 0).unwrap();
+        assert_eq!(borrowed.contract_kind, Some("parent"));
+        assert_eq!(borrowed.wage, Some(0));
+        assert!(!borrowed.expiring);
+        assert_eq!(
+            linked
+                .recruitment_depth(Some(0), "442", false)
+                .unwrap()
+                .squad_size,
+            0
+        );
+        let internal = |s: &Session| {
+            s.squad_plan(0, "442", cm_save::PlanSection::Advice, false, 0)
+                .unwrap()
+                .needs
+                .into_iter()
+                .filter_map(|n| n.internal)
+                .collect::<Vec<_>>()
+        };
+        let suggested = internal(&linked);
+        assert_eq!(suggested.len(), 1);
+        assert_eq!(suggested[0].id, 0);
+        assert_eq!(suggested[0].linked_team.as_deref(), Some("Destino"));
+        linked.stage_roster_team_move(0, 1, 1).unwrap();
+        assert!(internal(&linked).is_empty());
+        assert!(contracts(&linked, 0).players[0].linked_team.is_none());
+        assert_eq!(contracts(&linked, 1).total, 1);
+        assert!(!linked.has_pending_changes());
+    }
     let bytes = container(&blocks);
     fs::write(&source, &bytes).unwrap();
     let mut save = Session::open(&source).unwrap();
@@ -5060,12 +5374,97 @@ fn exports_a_transfer_with_a_release_and_current_contract_edit() {
 }
 
 #[test]
+fn planning_tracks_renewal_and_clause_undo_independently() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let base = fixture();
+    let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
+    let mut blocks: Vec<_> = index
+        .blocks()
+        .map(|(name, block)| {
+            let start = block.offset as usize;
+            (name, &base[start..start + block.size as usize])
+        })
+        .collect();
+    let mut general = [0; 3952];
+    put32(&mut general, 3944, (2001 << 16) | 194);
+    let mut contracts = [0; 88];
+    put32(&mut contracts, 4, 1);
+    let record = &mut contracts[8..];
+    put32(record, 4, 88);
+    put32(record, 12, 1_500);
+    record[28] = 2;
+    put32(record, 33, 300_000);
+    put32(record, 37, (2001 << 16) | 181);
+    put32(record, 45, (2001 << 16) | 240);
+    record[53] = 2;
+    put32(record, 74, -1);
+    blocks.extend([
+        ("general.dat", &general[..]),
+        ("contract.dat", &contracts[..]),
+    ]);
+    let bytes = container(&blocks);
+    fs::write(&source, &bytes).unwrap();
+    let mut session = Session::open(&source).unwrap();
+    let report = |s: &Session| {
+        s.squad_plan(88, "442", cm_save::PlanSection::Contracts, false, 0)
+            .unwrap()
+    };
+    let before = report(&session);
+    assert_eq!(before.expiring, Some(1));
+    assert_eq!(before.players[0].clause_flags, [2, 0, 0, 0]);
+    let player = session.player(121).unwrap();
+    let mut terms = session.contract_terms(player).unwrap().0;
+    terms.ends_on = Some("2004-06-30".into());
+    terms.clauses[3] = true;
+    session
+        .stage_player_profile(
+            121,
+            ProfileEdit {
+                abilities: player.abilities,
+                names: ["João", "", ""],
+                birth_date: "",
+                nationalities: ["#0", "#0"],
+                international: None,
+                attributes: &[],
+                preferences: None,
+                squad_state: None,
+                suspensions: None,
+                new_suspension: None,
+                contract: Some(terms),
+                trial_end: None,
+                loan_end: None,
+                loan_recall: false,
+                loan_options: Default::default(),
+                new_loan: None,
+                release_compensation: None,
+                transfer: None,
+            },
+        )
+        .unwrap();
+    let renewed = report(&session);
+    assert_eq!(renewed.expiring, Some(0));
+    let row = renewed.players.iter().find(|p| p.id == 121).unwrap();
+    assert_eq!(row.clause_flags, [2, 0, 0, 1]);
+    assert_eq!(row.expiry.as_deref(), Some("2004-06-30"));
+    session.undo_field(121, "contract:end").unwrap();
+    let restored = report(&session);
+    assert_eq!(restored.expiring, Some(1));
+    assert_eq!(restored.players[0].clause_flags, [2, 0, 0, 1]);
+    session.undo_field(121, "contract:clause3").unwrap();
+    assert_eq!(report(&session).players[0].clause_flags, [2, 0, 0, 0]);
+    assert_eq!(session.changed_players().count(), 0);
+    assert_eq!(fs::read(source).unwrap(), bytes);
+}
+
+#[test]
 fn uses_indexed_parent_and_loan_contracts_even_when_a_club_has_another_record() {
     let dir = FixtureDir::new();
     let source = dir.0.join("test.sav");
     let copy = dir.0.join("copy.sav");
-    let base = fixture();
+    let mut base = fixture();
     let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
+    base[index.block("player.dat").unwrap().offset as usize + 15] = 20;
     let mut clubs = vec![0; 581 * 2];
     let club = index.block("club.dat").unwrap().offset as usize;
     clubs[..581].copy_from_slice(&base[club..club + 581]);
@@ -5120,6 +5519,16 @@ fn uses_indexed_parent_and_loan_contracts_even_when_a_club_has_another_record() 
     assert_eq!(session.squad_state(player).shirt_number, Some(49));
     let loan = session.loan_contract(player).unwrap();
     assert!(loan.editable);
+    let internal = |s: &Session| {
+        s.squad_plan(99, "442", cm_save::PlanSection::Advice, false, 0)
+            .unwrap()
+            .needs
+            .into_iter()
+            .find(|n| n.position == "goalkeeper")
+            .unwrap()
+            .internal
+    };
+    assert!(internal(&session).is_none());
     assert_eq!(loan.ends_on, "2001-10-31");
     let mut contract = session.contract_terms(player).unwrap().0;
     contract.wage = 2_300;
@@ -5151,6 +5560,32 @@ fn uses_indexed_parent_and_loan_contracts_even_when_a_club_has_another_record() 
         )
     };
     stage(&mut session, Some("2001-07-16"), false).unwrap();
+    let payroll = |club| {
+        session
+            .squad_plan(club, "442", cm_save::PlanSection::Contracts, false, 0)
+            .unwrap()
+    };
+    assert_eq!(
+        internal(&session).unwrap().loan_end.as_deref(),
+        Some("2001-07-16")
+    );
+    let borrower = payroll(88);
+    let parent = payroll(99);
+    assert_eq!(borrower.payroll, 1500);
+    assert_eq!(parent.payroll, 800);
+    assert!(parent.players[0].lent_out);
+    assert_eq!(parent.players[0].loan_end.as_deref(), Some("2001-07-16"));
+    assert_eq!(parent.players[0].release_fee, Some(500_000));
+    assert_eq!(parent.players[0].clause_flags, [1, 0, 0, 0]);
+    assert_eq!(parent.players[0].contract_kind, Some("fixed"));
+    assert_eq!(borrower.players[0].contract_kind, Some("borrowed"));
+    assert_eq!(borrower.players[0].clause_flags, [0; 4]);
+    assert_eq!(borrower.players[0].release_fee, None);
+    assert_eq!(borrower.missing_expiries, 0);
+    assert_eq!(parent.expiring, Some(1));
+    assert_eq!(borrower.expiring, Some(0));
+    assert!(parent.players[0].expiring);
+    assert!(!borrower.players[0].expiring);
     assert!(stage(&mut session, Some("2001-07-14"), false).is_err());
     assert!(stage(&mut session, Some("2001-11-01"), false).is_err());
     session.export(&copy).unwrap();
@@ -5226,6 +5661,14 @@ fn uses_indexed_parent_and_loan_contracts_even_when_a_club_has_another_record() 
     let pending = session.loan_contract(session.player(121).unwrap()).unwrap();
     assert_eq!(pending.pending_end, None);
     assert_eq!(pending.pending_options, options);
+    let split = |save: &Session| {
+        [88, 99].map(|club| {
+            save.squad_plan(club, "442", cm_save::PlanSection::Contracts, false, 0)
+                .unwrap()
+                .payroll
+        })
+    };
+    assert_eq!(split(&session), [800, 700]);
     let edited = dir.0.join("loan.sav");
     session.export(&edited).unwrap();
     let unchanged = fs::read(&source).unwrap();
@@ -5240,6 +5683,7 @@ fn uses_indexed_parent_and_loan_contracts_even_when_a_club_has_another_record() 
     let saved = reopened
         .loan_contract(reopened.player(121).unwrap())
         .unwrap();
+    assert_eq!(split(&reopened), [800, 700]);
     assert_eq!(saved.wage_share, Some(800));
     assert!(!saved.allow_cup_matches);
     assert!(saved.allow_parent_matches);
@@ -5249,6 +5693,7 @@ fn uses_indexed_parent_and_loan_contracts_even_when_a_club_has_another_record() 
     stage_options(&mut session, options, 1_500).unwrap();
     session.undo_field(121, "loan:cup").unwrap();
     session.undo_field(121, "loan:wage").unwrap();
+    assert_eq!(split(&session), [1500, 0]);
     let pending = session.loan_contract(session.player(121).unwrap()).unwrap();
     assert_eq!(pending.pending_options.allow_parent_matches, Some(true));
     assert_eq!(pending.pending_options.allow_cup_matches, None);
@@ -5276,6 +5721,12 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
             (name, &base[offset..offset + block.size as usize])
         })
         .collect();
+    let mut fitness = [0; 31 * 3 + 14];
+    for row in fitness[..31 * 3].as_chunks_mut::<31>().0 {
+        put32(row, 0, 2001 << 16);
+        put32(row, 14, -1);
+    }
+    blocks.push(("injury.dat", &fitness));
     let mut discipline = vec![0xff; 29 * 3];
     discipline[0] = 0;
     put32(&mut discipline, 1, 0);
@@ -5314,6 +5765,9 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
     fs::write(&source, &bytes).unwrap();
     let mut session = Session::open(&source).unwrap();
     let player = session.player(121).unwrap();
+    let available = |session: &Session| session.recruitment_depth(Some(88), "442", true).unwrap();
+    assert!(available(&session).issues[0].suspended);
+    assert_eq!(available(&session).squad_size, 0);
     let initial: Vec<_> = session.suspensions(player).collect();
     assert_eq!(initial.len(), 2);
     assert_eq!(initial[0].authorities, [0]);
@@ -5364,6 +5818,7 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
             .any(|row| row.before == 5 && row.after == 0)
     );
     session.stage_quick_squad(batch.id).unwrap();
+    assert_eq!(available(&session).squad_size, 1);
     assert_eq!(
         session
             .suspensions(session.player(121).unwrap())
@@ -5373,6 +5828,7 @@ fn edits_suspension_terms_without_changing_matches_served_or_other_players() {
         0
     );
     session.undo_quick_squad(batch.id).unwrap();
+    assert_eq!(available(&session).squad_size, 0);
     assert_eq!(
         session
             .suspensions(session.player(121).unwrap())
@@ -6008,7 +6464,19 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
         }),
         ..original
     };
+    let injury_days = |session: &Session| {
+        session
+            .recruitment_depth(Some(88), "442", false)
+            .unwrap()
+            .issues[0]
+            .injury_days
+    };
+    assert_eq!(injury_days(&session), Some(26));
     stage(&mut session, edited).unwrap();
+    assert_eq!(
+        injury_days(&session),
+        edited.injury.map(|injury| injury.full_days)
+    );
     let heal = session
         .preview_quick_action(88, None, QuickSquadAction::Heal)
         .unwrap();
@@ -6018,6 +6486,7 @@ fn squad_and_contract_export_preserves_unrelated_bytes() {
         .pending_squad_state(session.player(121).unwrap())
         .unwrap();
     assert_eq!(healed.injury, None);
+    assert_eq!(injury_days(&session), None);
     assert_eq!(healed.fitness, edited.fitness);
     session.undo_field(121, "squad:injury").unwrap();
     assert_eq!(
@@ -6285,6 +6754,244 @@ fn orders_filtered_players_before_pagination_using_prepared_abilities() {
         page(&save, PlayerOrder::PotentialDescending, None, 0),
         (2, 322)
     );
+}
+
+#[test]
+fn legend_modes_preview_export_and_undo_selected_fields() {
+    use cm_save::PlayerTransformation::*;
+    let dir = FixtureDir::new();
+    let path = dir.0.join("test.sav");
+    let original = fixture();
+    fs::write(&path, &original).unwrap();
+    let mut save = Session::open(&path).unwrap();
+    let options = cm_save::LegendOptions {
+        goalkeeping: true,
+        ca: true,
+        pa: true,
+        technical: true,
+        physical: true,
+        mental: true,
+        hidden: true,
+        positions: true,
+        feet: true,
+    };
+    for (preset, ca, pa, finishing, movement, pace, determination, foot, reputation) in [
+        (TsigalkoOriginal(options), 70, 142, 20, 18, 17, 18, 3, 6500),
+        (TsigalkoPeak(options), 142, 142, 20, 20, 17, 18, 3, 6500),
+        (MadeiraOriginal(options), 85, 149, 16, 7, 16, 14, 17, 2250),
+        (MadeiraPeak(options), 149, 149, 20, 10, 16, 14, 17, 2250),
+        (SambaOriginal(options), 40, 141, 10, 9, 16, 17, 20, 3750),
+        (SambaPeak(options), 141, 141, 17, 15, 16, 17, 20, 3750),
+        (SaviolaOriginal(options), 173, 195, 17, 18, 18, 20, 15, 9000),
+        (SaviolaPeak(options), 195, 195, 19, 19, 18, 20, 15, 9000),
+        (AimarOriginal(options), 173, 195, 14, 15, 18, 20, 16, 8750),
+        (AimarPeak(options), 195, 195, 16, 17, 18, 20, 16, 8750),
+        (KerrOriginal(options), 123, 165, 7, 20, 12, 20, 20, 4750),
+        (KerrPeak(options), 165, 165, 9, 20, 12, 20, 20, 4750),
+        (
+            BakirciogluOriginal(options),
+            140,
+            158,
+            13,
+            15,
+            15,
+            17,
+            8,
+            6406,
+        ),
+        (BakirciogluPeak(options), 158, 158, 14, 16, 15, 17, 8, 6406),
+        (
+            KallstromOriginal(options),
+            149,
+            171,
+            12,
+            12,
+            11,
+            19,
+            20,
+            4600,
+        ),
+        (KallstromPeak(options), 171, 171, 13, 13, 11, 19, 20, 4600),
+        (WestOriginal(options), 150, 180, 11, 12, 16, 19, 12, 5750),
+        (WestPeak(options), 180, 180, 13, 14, 16, 19, 12, 5750),
+        (SaidOriginal(options), 125, 141, 7, 9, 15, 20, 20, 8800),
+        (SaidPeak(options), 141, 141, 7, 10, 15, 20, 20, 8800),
+        (ChiotisOriginal(options), 105, 175, 3, 3, 18, 19, 5, 6000),
+        (ChiotisPeak(options), 175, 175, 3, 3, 18, 19, 5, 6000),
+        (FreyOriginal(options), 153, 190, 5, 5, 17, 16, 4, 6000),
+        (FreyPeak(options), 190, 190, 5, 5, 17, 16, 4, 6000),
+    ] {
+        let preview = save
+            .preview_player_transformation(121, preset, true)
+            .unwrap();
+        let summary = preview.transformation.unwrap();
+        assert_eq!((summary.ca.1, summary.pa.1), (ca, pa));
+        let role = match preset {
+            AimarOriginal(_) | AimarPeak(_) | BakirciogluOriginal(_) | BakirciogluPeak(_) => {
+                "attackingMidfielder"
+            }
+            KerrOriginal(_) | KerrPeak(_) => "midfielder",
+            KallstromOriginal(_) | KallstromPeak(_) => "attackingMidfielder",
+            WestOriginal(_) | WestPeak(_) => "defender",
+            SaidOriginal(_) | SaidPeak(_) => "sweeper",
+            ChiotisOriginal(_) | ChiotisPeak(_) | FreyOriginal(_) | FreyPeak(_) => "goalkeeper",
+            SaviolaOriginal(_) | SaviolaPeak(_) => "forward",
+            _ => "striker",
+        };
+        assert_eq!(summary.role, role);
+        save.stage_quick_squad(preview.id).unwrap();
+        save.undo_quick_squad(preview.id).unwrap();
+        assert!(save.pending(save.player(121).unwrap()).is_none());
+        assert!(
+            save.attributes(save.player(121).unwrap())
+                .all(|a| !a.edited)
+        );
+        let preview = save
+            .preview_player_transformation(121, preset, true)
+            .unwrap();
+        save.stage_quick_squad(preview.id).unwrap();
+        let out = dir.0.join(format!("{}.sav", preset.key()));
+        save.export(&out).unwrap();
+        let copy = Session::open(&out).unwrap();
+        let player = copy.player(121).unwrap();
+        assert_eq!(player.abilities, Abilities { ca, pa });
+        let rating = |key: &str| {
+            copy.attributes(player)
+                .find(|a| a.key == key)
+                .unwrap()
+                .value
+        };
+        match preset {
+            SaidOriginal(_) | SaidPeak(_) => {
+                assert_eq!(rating("sweeper"), 20);
+                assert_eq!(rating("defender"), 20);
+                assert_eq!(rating("defensive_midfielder"), 16);
+                assert_eq!(rating("tackling"), if ca == pa { 20 } else { 19 });
+            }
+            FreyOriginal(_) | FreyPeak(_) => {
+                assert_eq!(rating("goalkeeper"), 20);
+                assert_eq!(rating("handling"), if ca == pa { 19 } else { 16 });
+                assert_eq!(rating("reflexes"), if ca == pa { 19 } else { 16 });
+                assert_eq!(rating("one_on_ones"), if ca == pa { 18 } else { 16 });
+                assert_eq!(rating("current_reputation"), 7650);
+            }
+            ChiotisOriginal(_) | ChiotisPeak(_) => {
+                assert_eq!(rating("goalkeeper"), 20);
+                assert_eq!(rating("handling"), if ca == pa { 18 } else { 13 });
+                assert_eq!(rating("reflexes"), if ca == pa { 18 } else { 13 });
+                assert_eq!(rating("one_on_ones"), if ca == pa { 20 } else { 16 });
+            }
+            KallstromOriginal(_) => assert_eq!(rating("passing"), 15),
+            KallstromPeak(_) => assert_eq!(rating("passing"), 17),
+            WestOriginal(_) | WestPeak(_) => {
+                assert_eq!(rating("defender"), 20);
+                assert_eq!(rating("left_side"), 17);
+                assert_eq!(rating("marking"), if ca == pa { 20 } else { 17 });
+                assert_eq!(rating("tackling"), if ca == pa { 19 } else { 16 });
+            }
+            _ => {}
+        }
+        for (key, expected) in [
+            ("finishing", finishing),
+            ("movement", movement),
+            ("pace", pace),
+            ("determination", determination),
+            (
+                "attacker",
+                match preset {
+                    KerrOriginal(_) | KerrPeak(_) | AimarOriginal(_) | AimarPeak(_) => 1,
+                    BakirciogluOriginal(_) | BakirciogluPeak(_) => 18,
+                    KallstromOriginal(_) | KallstromPeak(_) => 17,
+                    WestOriginal(_) | WestPeak(_) | FreyOriginal(_) | FreyPeak(_) => 1,
+                    SaidOriginal(_) | SaidPeak(_) => 10,
+                    ChiotisOriginal(_) | ChiotisPeak(_) => 0,
+                    _ => 20,
+                },
+            ),
+            (
+                "attacking_midfielder",
+                match preset {
+                    TsigalkoOriginal(_) | TsigalkoPeak(_) | SaidOriginal(_) | SaidPeak(_)
+                    | ChiotisOriginal(_) | ChiotisPeak(_) => 0,
+                    AimarOriginal(_)
+                    | AimarPeak(_)
+                    | BakirciogluOriginal(_)
+                    | BakirciogluPeak(_)
+                    | KallstromOriginal(_)
+                    | KallstromPeak(_) => 20,
+                    _ => 1,
+                },
+            ),
+            ("left_foot", foot),
+            ("home_reputation", reputation),
+        ] {
+            assert_eq!(rating(key), expected, "{key}");
+        }
+        save = Session::open(&path).unwrap();
+    }
+    save.stage(121, Abilities { ca: 150, pa: 175 }).unwrap();
+    let partial = TsigalkoOriginal(cm_save::LegendOptions {
+        physical: true,
+        ..Default::default()
+    });
+    let preview = save
+        .preview_player_transformation(121, partial, false)
+        .unwrap();
+    let summary = preview.transformation.unwrap();
+    assert_eq!((summary.ca, summary.pa), ((150, 150), (175, 175)));
+    assert!(summary.attributes.iter().all(|(key, _, _)| {
+        save.attributes(save.player(121).unwrap())
+            .any(|a| a.key == *key && a.group == "Físicos")
+    }));
+    save.stage_quick_squad(preview.id).unwrap();
+    save.undo_quick_squad(preview.id).unwrap();
+    assert_eq!(
+        save.pending(save.player(121).unwrap()),
+        Some(Abilities { ca: 150, pa: 175 })
+    );
+    assert_eq!(fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn legend_goalkeeping_can_be_copied_without_changing_position_or_ability() {
+    let dir = FixtureDir::new();
+    let path = dir.0.join("test.sav");
+    let mut bytes = fixture();
+    let index = Index::read(Cursor::new(&bytes), bytes.len() as u64).unwrap();
+    let offset = index.block("player.dat").unwrap().offset as usize;
+    bytes[offset + 15] = 1;
+    bytes[offset + 21] = 20;
+    fs::write(&path, bytes).unwrap();
+    let mut save = Session::open(&path).unwrap();
+    let options = cm_save::LegendOptions {
+        goalkeeping: true,
+        ..Default::default()
+    };
+    for (preset, reflexes, one_on_ones) in [
+        (cm_save::PlayerTransformation::ChiotisPeak(options), 18, 20),
+        (cm_save::PlayerTransformation::FreyPeak(options), 19, 18),
+    ] {
+        let preview = save
+            .preview_player_transformation(121, preset, false)
+            .unwrap();
+        save.stage_quick_squad(preview.id).unwrap();
+        let player = save.player(121).unwrap();
+        assert!(save.pending(player).is_none());
+        for field in save.attributes(player) {
+            match field.key {
+                "goalkeeper" => assert_eq!(field.value, 1),
+                "attacker" => assert_eq!(field.value, 20),
+                "handling" | "reflexes" => assert_eq!(field.value, reflexes),
+                "one_on_ones" => assert_eq!(field.value, one_on_ones),
+                _ => assert!(!field.edited, "{}", field.key),
+            }
+        }
+        save.undo_quick_squad(preview.id).unwrap();
+        assert!(
+            save.attributes(save.player(121).unwrap())
+                .all(|a| !a.edited)
+        );
+    }
 }
 
 #[test]
@@ -6621,6 +7328,7 @@ fn orders_squad_names_and_effective_positions_before_pagination() {
     let players = index.block("player.dat").unwrap().offset as usize;
     let staff = index.block("staff.dat").unwrap().offset as usize;
     put32(&mut bytes, staff + 110 + 57, 88);
+    bytes[players + 15] = 14; // Just below the goalkeeper threshold.
     bytes[players + 21] = 20; // Striker.
     bytes[players + 70 + 17] = 20; // Defender.
     fs::write(&path, bytes).unwrap();
@@ -6631,6 +7339,17 @@ fn orders_squad_names_and_effective_positions_before_pagination() {
         page.items[0].id
     };
 
+    let keeper_need = |save: &Session| {
+        let plan = save
+            .squad_plan(88, "442", cm_save::PlanSection::Advice, false, 0)
+            .unwrap();
+        plan.needs
+            .iter()
+            .find(|need| need.position == "goalkeeper")
+            .map(|need| need.reason)
+    };
+    assert_eq!(keeper_need(&save), Some("starter"));
+    assert!(!save.has_pending_changes());
     assert_eq!(player_at(&save, None, 0), 121);
     assert_eq!(player_at(&save, Some(PlayerOrder::NameDescending), 0), 322);
     assert_eq!(
@@ -6659,6 +7378,10 @@ fn orders_squad_names_and_effective_positions_before_pagination() {
         player_at(&save, Some(PlayerOrder::PositionAscending), 0),
         121
     );
+    assert_eq!(keeper_need(&save), Some("backup"));
+    save.undo_field(121, "attribute:goalkeeper").unwrap();
+    assert_eq!(keeper_need(&save), Some("starter"));
+    assert!(!save.has_pending_changes());
 }
 
 #[test]
@@ -7360,4 +8083,1488 @@ fn edits_four_preference_lists_without_touching_other_records() {
             .editable
     );
     assert!(stage(&mut session, changes, abilities).is_err());
+}
+
+#[test]
+fn competition_dates_check_both_clubs_and_preserve_every_other_byte() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let base = fixture();
+    let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
+    let mut blocks: Vec<_> = index
+        .blocks()
+        .filter(|(name, _)| *name != "club.dat")
+        .map(|(name, block)| (name, &base[block.offset as usize..][..block.size as usize]))
+        .collect();
+    let mut clubs = [0; 581 * 3];
+    for (id, row) in clubs.chunks_exact_mut(581).enumerate() {
+        put32(row, 0, id as i32);
+        put_text(row, 4, format!("Team {id}").as_bytes());
+    }
+    let mut general = [0; 3952];
+    put32(&mut general, 3944, 2001 << 16);
+    let mut competitions = [0; 214];
+    put_text(&mut competitions, 4, b"National League");
+    put32(&mut competitions, 107, 1);
+    put_text(&mut competitions, 111, b"National Cup");
+    let mut fixtures = [0; 4 + 79 * 5];
+    put32(&mut fixtures, 0, 5);
+    for (row, (competition, home, away, day)) in fixtures[4..].chunks_exact_mut(79).zip([
+        (0, 0, 1, 5),
+        (1, 2, 0, 6),
+        (1, 1, 2, 7),
+        (0, 1, 0, 8),
+        (0, 1, 0, 9),
+    ]) {
+        put32(row, 0, competition);
+        put32(row, 8, -1);
+        put32(row, 12, home);
+        put32(row, 16, away);
+        put_text(row, 40, &2001_i16.to_le_bytes());
+        put_text(row, 42, &[day, 0]);
+        put32(row, 44, 2001);
+        row[67..71].fill(255);
+    }
+    fixtures[4 + 3 * 79 + 67..][..2].copy_from_slice(&[2, 1]);
+    fixtures[4 + 4 * 79 + 67] = 254;
+    blocks.extend([
+        ("club.dat", &clubs[..]),
+        ("general.dat", &general),
+        ("club_comp.dat", &competitions),
+        ("fixtures_2001.tmp", &fixtures),
+    ]);
+    let bytes = container(&blocks);
+    fs::write(&source, &bytes).unwrap();
+    let mut session = Session::open(&source).unwrap();
+    assert_eq!(session.find_competitions("cup", 0).total, 1);
+    let calendar = session.competition_calendar(0, None, false, 0).unwrap();
+    assert_eq!((calendar.clubs, calendar.total), (2, 2));
+    let filter = |s: &mut Session, query: &str, future| {
+        s.filtered_competition_calendar(1, None, future, 0, query, None)
+            .unwrap()
+    };
+    assert_eq!(filter(&mut session, " TEAM 2 ", false).total, 2);
+    assert_eq!(filter(&mut session, "team 0", true).total, 1);
+    assert_eq!(filter(&mut session, "no such club", false).total, 0);
+    assert_eq!(calendar.games[1].score, Some([2, 1]));
+    assert!(!calendar.games[1].editable);
+    assert!(
+        session
+            .stage_fixture_date(0, "2001_3", 1, 0, "2001-01-15")
+            .is_err()
+    );
+    assert!(
+        session
+            .stage_fixture_date(0, "2001_0", 1, 0, "2001-01-15")
+            .is_err()
+    );
+    assert!(
+        session
+            .competition_edit_target(0, "fixture_date_2001_0")
+            .is_err()
+    );
+    for date in ["2001-01-01", "2001-01-07", "2001-01-08", "2002-01-10"] {
+        assert!(session.stage_fixture_date(0, "2001_0", 0, 1, date).is_err());
+    }
+    session
+        .stage_fixture_date(0, "2001_0", 0, 1, "2001-01-15")
+        .unwrap();
+    assert_eq!(
+        session
+            .competition_edit_target(0, "fixture_date_2001_0")
+            .unwrap()
+            .id,
+        0
+    );
+    assert!(
+        session
+            .competition_edit_target(1, "fixture_date_2001_0")
+            .is_err()
+    );
+    let focused = session
+        .filtered_competition_calendar(0, None, false, 20, "", Some("2001_0"))
+        .unwrap();
+    assert_eq!(focused.start, 0);
+    assert_eq!(focused.games[1].key, "2001_0");
+    assert!(focused.games[1].pending);
+    assert!(
+        session
+            .stage_fixture_date(1, "2001_1", 2, 0, "2001-01-15")
+            .is_err()
+    );
+    assert!(
+        session
+            .stage_fixture_date(1, "2001_1", 2, 0, "2001-01-06")
+            .is_err()
+    );
+    assert_eq!(session.club_changes().len(), 1);
+    assert!(session.export(&source).is_err());
+    assert!(session.has_pending_changes());
+    session.export(&copy).unwrap();
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+    let mut expected = bytes;
+    let offset = Index::open(&source)
+        .unwrap()
+        .block("fixtures_2001.tmp")
+        .unwrap()
+        .offset as usize;
+    expected[offset + 4 + 42] = 14;
+    assert_eq!(fs::read(&copy).unwrap(), expected);
+    let mut reopened = Session::open(&copy).unwrap();
+    assert_eq!(
+        reopened
+            .competition_calendar(0, None, true, 0)
+            .unwrap()
+            .games[0]
+            .date,
+        "2001-01-15"
+    );
+    assert!(!session.has_pending_changes());
+    session
+        .stage_fixture_date(0, "2001_0", 0, 1, "2001-01-15")
+        .unwrap();
+    session.stage(121, Abilities { ca: 150, pa: 180 }).unwrap();
+    session
+        .undo_club_field(0, "fixture_date_2001_0", None)
+        .unwrap();
+    assert!(session.has_pending_changes());
+    assert_eq!(
+        session
+            .competition_calendar(0, None, true, 0)
+            .unwrap()
+            .games[0]
+            .date,
+        "2001-01-06"
+    );
+    put32(&mut expected, offset, i32::MAX);
+    let malformed = dir.0.join("malformed.sav");
+    fs::write(&malformed, expected).unwrap();
+    let mut broken = Session::open(&malformed).unwrap();
+    assert!(broken.competition_calendar(0, None, false, 0).is_err());
+}
+
+fn english_leagues() -> Vec<u8> {
+    english_tiers(8)
+}
+
+fn english_tiers(last: usize) -> Vec<u8> {
+    let base = fixture();
+    let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
+    let mut blocks: Vec<_> = index
+        .blocks()
+        .filter(|(name, _)| *name != "club.dat")
+        .map(|(name, block)| (name, &base[block.offset as usize..][..block.size as usize]))
+        .collect();
+    let mut clubs = vec![0; 581 * (20 + 24 * (last - 7))];
+    let mut general = [0; 3952];
+    put32(&mut general, 3944, (2001 << 16) + 210);
+    put_text(&mut general, 2004, b"3.9.68");
+    let mut competitions = vec![0; 107 * (last + 1)];
+    for id in 0..=last {
+        put32(&mut competitions, id * 107, id as i32);
+    }
+    let mut matches = (380 + 552 * (last as u32 - 7)).to_le_bytes().to_vec();
+    let mut leagues = Vec::new();
+    for (division, first, count, name) in [
+        (7, 0, 20, "English Premier Division_7.tmp"),
+        (8, 20, 24, "English First Division_8.tmp"),
+        (9, 44, 24, "English Second Division_9.tmp"),
+        (10, 68, 24, "English Third Division_10.tmp"),
+    ]
+    .into_iter()
+    .take(last - 6)
+    {
+        put_text(
+            &mut competitions,
+            division as usize * 107 + 4,
+            name.split('_').next().unwrap().as_bytes(),
+        );
+        put32(&mut competitions, division as usize * 107 + 93, 61);
+        let state = 92 + count * 118 + 16 + 1440;
+        let table = state + 130 * count - 34;
+        let mut data = vec![0; table + count * 59 + 4];
+        put_text(&mut data, 0, name.as_bytes());
+        for (pos, value) in [
+            (80, 1),
+            (84, count as i32),
+            (88, count as i32),
+            (state + 55, division),
+        ] {
+            put32(&mut data, pos, value);
+        }
+        data[state + 45] = 2;
+        data[state + 47] = count as u8;
+        data[state + 51..state + 53].copy_from_slice(&[2, 1]);
+        data[state + 59] = 2 * (count as u8 - 1);
+        data[state + 61..state + 67].copy_from_slice(&[3, 1, 2, 1, 2, 3]);
+        if division > 7 {
+            data[state + 68] = if division == 10 { 3 } else { 2 };
+            data[state + 69] = 4;
+        }
+        data[state + 71] = match division {
+            9 => 4,
+            10 => 1,
+            _ => 3,
+        };
+        data[state + 72] = 3;
+        put_text(&mut data, state + 49, &2001_u16.to_le_bytes());
+
+        for (id, row) in clubs
+            .chunks_exact_mut(581)
+            .skip(first)
+            .take(count)
+            .enumerate()
+        {
+            put32(row, 0, (first + id) as i32);
+            put_text(row, 4, format!("Team {}", first + id).as_bytes());
+            put32(row, 83, 61);
+            put32(row, 87, division);
+            put32(&mut data, 92 + 118 * id, (first + id) as i32);
+            put32(&mut data, table + 59 * id, (first + id) as i32);
+            data[table + 59 * id + 4] = id as u8;
+            for other in 0..count {
+                if other == id {
+                    continue;
+                }
+                let mut game = [0; 79];
+                put32(&mut game, 0, division);
+                put32(&mut game, 8, -1);
+                put32(&mut game, 12, (first + id) as i32);
+                put32(&mut game, 16, (first + other) as i32);
+                put32(&mut game, 40, 2001 + (230 << 16));
+                put32(&mut game, 44, 2001);
+                game[67..71].fill(255);
+                matches.extend(game);
+            }
+        }
+
+        leagues.push((name, data));
+    }
+    blocks.extend(leagues.iter().map(|(name, data)| (*name, data.as_slice())));
+    blocks.extend([
+        ("club.dat", clubs.as_slice()),
+        ("general.dat", &general),
+        ("club_comp.dat", &competitions),
+        ("fixtures_2001.tmp", &matches),
+    ]);
+    container(&blocks)
+}
+
+#[test]
+fn linked_movement_simulation_blocks_export_and_allows_restoring_standard_places() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let bytes = english_leagues();
+    fs::write(&source, &bytes).unwrap();
+    let mut session = Session::open(&source).unwrap();
+    let rule = session
+        .competition_calendar(7, None, false, 0)
+        .unwrap()
+        .movement
+        .unwrap();
+    assert_eq!((rule.direct, rule.playoff, rule.pending), (2, 4, false));
+    let historical = session
+        .competition_calendar(7, Some("2000 · 0 / 255"), false, 0)
+        .unwrap();
+    assert!(historical.standings.is_empty() && historical.movement.is_none());
+    assert!(
+        session
+            .competition_calendar(7, Some("2001 · 0 / 0"), false, 0)
+            .unwrap()
+            .movement
+            .is_some()
+    );
+    for (id, count) in [(6, 2), (8, 3), (7, 0), (7, 5), (i32::MAX, 2)] {
+        assert!(session.stage_league_movement(id, count).is_err());
+    }
+    session.stage_points_deduction(7, 0, 4).unwrap();
+    assert_eq!(
+        session
+            .competition_edit_target(0, "points_deduction")
+            .unwrap()
+            .id,
+        7
+    );
+    assert_eq!(rule.restore_only, Some(2));
+    session.stage_league_movement(7, 1).unwrap();
+    assert!(session.export(&copy).is_err());
+    session.stage_league_movement(7, 4).unwrap();
+    let effects = session.league_impacts().unwrap();
+    assert_eq!(effects.len(), 2);
+    assert_eq!(effects[0].relegation, Some([3, 5]));
+    assert_eq!(effects[1].promotion, Some([2, 4]));
+    assert_eq!(effects[1].playoffs, Some(4));
+    let row = effects[0].standings.iter().find(|row| row.id == 0).unwrap();
+    assert_eq!(row.saved_points - row.points, 4);
+    assert_eq!(session.club_changes().len(), 2);
+    assert!(session.export(&copy).is_err());
+    assert!(!copy.exists());
+    assert_eq!(session.club_changes().len(), 2);
+    session
+        .undo_club_field(-7, "league_movement_preview", None)
+        .unwrap();
+    assert_eq!(session.club_changes().len(), 1);
+    let effects = session.league_impacts().unwrap();
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0].relegation, Some([3, 3]));
+    session.discard();
+    assert!(session.league_impacts().unwrap().is_empty());
+    assert!(!session.has_pending_changes());
+    session.stage_league_movement(7, 3).unwrap();
+    assert_eq!(session.club_changes()[0].field, "league_movement_preview");
+    assert!(
+        session
+            .export(&copy)
+            .unwrap_err()
+            .to_string()
+            .contains("3.9.68")
+    );
+    assert!(!copy.exists());
+    assert_eq!(session.club_changes().len(), 1);
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+    let mut expected = bytes.clone();
+    let index = Index::open(&source).unwrap();
+    let top = index
+        .block("English Premier Division_7.tmp")
+        .unwrap()
+        .offset as usize
+        + 92
+        + 20 * 118
+        + 16
+        + 1440;
+    let bottom = index.block("English First Division_8.tmp").unwrap().offset as usize
+        + 92
+        + 24 * 118
+        + 16
+        + 1440;
+    expected[top + 71] = 4;
+    expected[bottom + 68] = 3;
+    let altered = dir.0.join("linked.sav");
+    fs::write(&altered, &expected).unwrap();
+    let mut reopened = Session::open(&altered).unwrap();
+    let rule = reopened
+        .competition_calendar(7, None, false, 0)
+        .unwrap()
+        .movement
+        .unwrap();
+    assert_eq!((rule.direct, rule.playoff, rule.pending), (3, 4, false));
+    reopened.stage_league_movement(7, 1).unwrap();
+    reopened.stage_league_movement(7, 3).unwrap();
+    assert!(!reopened.has_pending_changes());
+    reopened.stage_league_movement(7, 2).unwrap();
+    assert_eq!(reopened.club_changes()[0].field, "league_movement");
+    reopened.export(&copy).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), bytes);
+    assert_eq!(fs::read(&altered).unwrap(), expected);
+    for field in [
+        top + 71,
+        bottom + 68,
+        bottom + 69,
+        bottom + 72,
+        top + 51,
+        bottom + 59,
+    ] {
+        let mut broken = expected.clone();
+        broken[field] = 0;
+        let bad = dir.0.join("malformed.sav");
+        fs::write(&bad, broken).unwrap();
+        let mut session = Session::open(&bad).unwrap();
+        assert!(session.stage_league_movement(7, 2).is_err());
+        assert!(!session.has_pending_changes());
+    }
+}
+
+#[test]
+fn league_edits_require_results_to_match_both_venue_records() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let mut bytes = english_leagues();
+    let index = Index::read(Cursor::new(&bytes), bytes.len() as u64).unwrap();
+    let game = index.block("fixtures_2001.tmp").unwrap().offset as usize + 4;
+    let table = index
+        .block("English Premier Division_7.tmp")
+        .unwrap()
+        .offset as usize
+        + 92
+        + 20 * 118
+        + 16
+        + 1440
+        + 130 * 20
+        - 34;
+    // Team 0 beat Team 1 at home. A legitimate deduction must not mask the score.
+    bytes[game + 67..game + 71].copy_from_slice(&[2, 1, 0, 0]);
+    let win = [1, 1, 0, 0, 2, 0, 1, 0, 3, 0];
+    let loss = [1, 0, 0, 1, 1, 0, 2, 0, 0, 0];
+    for (start, row) in [(17, win), (31, win), (59 + 17, loss), (59 + 45, loss)] {
+        put_text(&mut bytes, table + start, &row);
+    }
+    fs::write(&source, &bytes).unwrap();
+    let mut session = Session::open(&source).unwrap();
+    session.stage_points_deduction(7, 0, 1).unwrap();
+    let copy = dir.0.join("copy.sav");
+    session.export(&copy).unwrap();
+    let mut reopened = Session::open(&copy).unwrap();
+    assert_eq!(
+        reopened
+            .competition_calendar(7, None, false, 0)
+            .unwrap()
+            .standings[0]
+            .points,
+        2
+    );
+    reopened.stage_points_deduction(7, 0, 0).unwrap();
+    for (case, score) in [[3, 1], [1, 2], [2, 255], [2, 1]].into_iter().enumerate() {
+        let bad = dir.0.join("malformed.sav");
+        let mut inconsistent = bytes.clone();
+        inconsistent[game + 67..game + 69].copy_from_slice(&score);
+        if case == 3 {
+            // Preserve league totals and the score, but switch the home and away teams.
+            put32(&mut inconsistent, game + 12, 1);
+            put32(&mut inconsistent, game + 16, 0);
+            inconsistent[game + 67..game + 69].copy_from_slice(&[1, 2]);
+            let reverse = game + 19 * 79;
+            put32(&mut inconsistent, reverse + 12, 0);
+            put32(&mut inconsistent, reverse + 16, 1);
+        }
+        fs::write(&bad, inconsistent).unwrap();
+        let mut broken = Session::open(&bad).unwrap();
+        let calendar = broken.competition_calendar(7, None, false, 0).unwrap();
+        assert!(calendar.standings.is_empty());
+        if case != 2 {
+            assert_eq!(calendar.standings_conflict.as_deref(), Some("Team 0"));
+        }
+        assert!(!calendar.games.is_empty());
+        assert!(broken.stage_points_deduction(7, 0, 1).is_err());
+        assert!(broken.stage_league_ranking(7, vec![3, 1, 2]).is_err());
+        assert!(broken.stage_league_movement(7, 3).is_err());
+        assert!(!broken.has_pending_changes());
+    }
+}
+
+#[test]
+fn deductions_change_only_total_and_away_points_and_round_trip() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let bytes = english_leagues();
+    let name = "English Premier Division_7.tmp";
+    let table = 92 + 20 * 118 + 16 + 1440 + 130 * 20 - 34;
+    fs::write(&source, &bytes).unwrap();
+    let mut session = Session::open(&source).unwrap();
+    assert!(session.stage_points_deduction(7, 0, -1).is_err());
+    assert!(session.stage_points_deduction(7, 20, 4).is_err());
+    session.stage_points_deduction(7, 0, 6).unwrap();
+    session.stage_points_deduction(7, 0, 4).unwrap();
+    let preview = session.competition_calendar(7, None, false, 0).unwrap();
+    assert_eq!(preview.standings[0].points, -4);
+    assert!(preview.standings[0].pending);
+    assert_eq!(session.club_changes().len(), 1);
+    session.export(&copy).unwrap();
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+    let offset = Index::open(&source).unwrap().block(name).unwrap().offset as usize + table;
+    let mut expected = bytes;
+    for field in [25, 53] {
+        put_text(&mut expected, offset + field, &(-4_i16).to_le_bytes());
+    }
+    assert_eq!(fs::read(&copy).unwrap(), expected);
+    let mut reopened = Session::open(&copy).unwrap();
+    reopened.stage_points_deduction(7, 0, 0).unwrap();
+    assert_eq!(
+        reopened
+            .competition_calendar(7, None, false, 0)
+            .unwrap()
+            .standings[0]
+            .points,
+        0
+    );
+    reopened
+        .undo_club_field(0, "points_deduction", None)
+        .unwrap();
+    assert!(!reopened.has_pending_changes());
+    expected[offset + 39] = 1;
+    let malformed = dir.0.join("malformed.sav");
+    fs::write(&malformed, expected).unwrap();
+    let mut broken = Session::open(&malformed).unwrap();
+    assert!(broken.stage_points_deduction(7, 0, 0).is_err());
+}
+
+#[test]
+fn cup_replacements_follow_draw_order_and_preserve_unrelated_fields() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let base = fixture();
+    let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
+    let mut blocks: Vec<_> = index
+        .blocks()
+        .filter(|(name, _)| *name != "club.dat")
+        .map(|(name, block)| (name, &base[block.offset as usize..][..block.size as usize]))
+        .collect();
+    let mut clubs = [0; 581 * 6];
+    for (id, row) in clubs.chunks_exact_mut(581).enumerate() {
+        put32(row, 0, id as i32);
+        put_text(row, 4, format!("Club {id}").as_bytes());
+        put32(row, 83, 61);
+        put32(row, 87, if id == 5 { 8 } else { 7 });
+    }
+    let mut general = [0; 3952];
+    put32(&mut general, 3944, (2001 << 16) + 194);
+    put_text(&mut general, 2004, b"3.9.68");
+    let mut comps = vec![0; 354 * 107];
+    for id in 0..354 {
+        put32(&mut comps, id * 107, id as i32);
+    }
+    put_text(&mut comps, 7 * 107 + 4, b"English Premier Division");
+    put_text(&mut comps, 353 * 107 + 4, b"English Charity Shield");
+    let name = "English Charity Shield_353.tmp";
+    let mut cup = [0; 1781];
+    put_text(&mut cup, 0, name.as_bytes());
+    for (offset, value) in [
+        (80, 1),
+        (1570, 1 + (2 << 16)),
+        (1574, 2001),
+        (1595, 353),
+        (1602, 223),
+        (1627, 2),
+        (1703, 1),
+        (1709, 0),
+        (1715, 1),
+    ] {
+        put32(&mut cup, offset, value);
+    }
+    let mut fixtures = [0; 4 + 3 * 79];
+    put32(&mut fixtures, 0, 3);
+    for (row, (id, a, b, day)) in
+        fixtures[4..]
+            .chunks_exact_mut(79)
+            .zip([(353, 0, 1, 223), (7, 2, 5, 223), (7, 3, 4, 226)])
+    {
+        put32(row, 0, id);
+        put32(row, 8, -1);
+        put32(row, 12, a);
+        put32(row, 16, b);
+        put32(row, 40, 2001 + (day << 16));
+        put32(row, 44, 2001);
+        row[66..71].fill(255);
+    }
+    blocks.extend([
+        ("club.dat", &clubs[..]),
+        ("general.dat", &general),
+        ("club_comp.dat", &comps),
+        (name, &cup),
+        ("fixtures_2001.tmp", &fixtures),
+    ]);
+    let bytes = container(&blocks);
+    fs::write(&source, &bytes).unwrap();
+    let index = Index::open(&source).unwrap();
+    let f = index.block("fixtures_2001.tmp").unwrap().offset as usize + 4;
+    let c = index.block(name).unwrap().offset as usize;
+    let mut session = Session::open(&source).unwrap();
+    for pair in [[1, 1], [3, 3], [2, 1], [0, 5], [0, 999]] {
+        assert!(session.stage_cup_entries(353, pair).is_err());
+    }
+    session.stage_cup_entries(353, [3, 4]).unwrap();
+    let calendar = session.competition_calendar(353, None, false, 0).unwrap();
+    assert_eq!(calendar.entries.unwrap().selected, [3, 4]);
+    assert_eq!(
+        (calendar.games[0].home.id, calendar.games[0].away.id),
+        (3, 4)
+    );
+    assert!(calendar.games[0].pending && !calendar.games[0].editable);
+    assert!(
+        session
+            .stage_fixture_date(7, "2001_2", 3, 4, "2001-08-12")
+            .is_err()
+    );
+    assert!(
+        session
+            .stage_fixture_date(353, "2001_0", 0, 1, "2001-08-13")
+            .is_err()
+    );
+    session.undo_club_field(-353, "cup_entries", None).unwrap();
+    assert!(!session.has_pending_changes());
+    session
+        .stage_fixture_date(7, "2001_2", 3, 4, "2001-08-12")
+        .unwrap();
+    assert!(session.stage_cup_entries(353, [3, 4]).is_err());
+    session.discard();
+    session.stage_cup_entries(353, [3, 4]).unwrap();
+    session.export(&copy).unwrap();
+    let mut expected = bytes.clone();
+    for (offset, id) in [(c + 1709, 3), (c + 1703, 4), (f + 12, 3), (f + 16, 4)] {
+        put32(&mut expected, offset, id);
+    }
+    assert_eq!(fs::read(&copy).unwrap(), expected);
+    let mut reopened = Session::open(&copy).unwrap();
+    assert_eq!(
+        reopened
+            .competition_calendar(353, None, false, 0)
+            .unwrap()
+            .entries
+            .unwrap()
+            .selected,
+        [3, 4]
+    );
+    session.discard();
+    session
+        .stage_fixture_date(353, "2001_0", 0, 1, "2001-08-13")
+        .unwrap();
+    assert!(session.stage_cup_entries(353, [3, 4]).is_err());
+    let moved = dir.0.join("linked.sav");
+    session.export(&moved).unwrap();
+    let mut expected = bytes.clone();
+    expected[c + 1602] = 224;
+    expected[f + 42] = 224;
+    assert_eq!(fs::read(&moved).unwrap(), expected);
+    for (competition, nation, patched) in [
+        (91, 74, true),
+        (96, 70, true),
+        (99, 150, true),
+        (243, 8, true),
+        (270, 27, true),
+        (312, 201, true),
+        (205, 170, true),
+        (325, 27, false),
+        (428, 8, true),
+        (270, 8, true),
+        (270, 27, false),
+    ] {
+        let dir = FixtureDir::new();
+        let path = dir.0.join("test.sav");
+        let output = dir.0.join("copy.sav");
+        let mut data = blocks
+            .iter()
+            .copied()
+            .filter(|(key, _)| {
+                !matches!(
+                    *key,
+                    "club.dat" | "club_comp.dat" | "fixtures_2001.tmp" | "general.dat"
+                ) && *key != name
+            })
+            .collect::<Vec<_>>();
+        let mut new_clubs = clubs;
+        for row in new_clubs.chunks_exact_mut(581) {
+            put32(row, 83, nation);
+        }
+        let mut new_general = general;
+        if patched {
+            put_text(&mut new_general, 2004, b"26/27 V1.1");
+        }
+        let mut new_comp = comps.clone();
+        new_comp.resize(429 * 107, 0);
+        for i in 354..429 {
+            put32(&mut new_comp, 107 * i, i as i32);
+        }
+        put_text(&mut new_comp, competition * 107 + 4, b"Super Cup");
+        let mut new_cup = cup;
+        let file = format!("Super Cup_{competition}.tmp");
+        new_cup[..80].fill(0);
+        put_text(&mut new_cup, 0, file.as_bytes());
+        put32(&mut new_cup, 1595, competition as i32);
+        let mut schedule = fixtures;
+        put32(&mut schedule, 4, competition as i32);
+        data.extend([
+            ("club.dat", &new_clubs[..]),
+            ("club_comp.dat", &new_comp[..]),
+            ("general.dat", &new_general[..]),
+            ("fixtures_2001.tmp", &schedule[..]),
+            (file.as_str(), &new_cup[..]),
+        ]);
+        if competition == 325 {
+            let duplicate = dir.0.join("duplicate-final.sav");
+            let mut translated = new_cup;
+            let name = "Intercontinental Cup_325.tmp";
+            translated[..80].fill(0);
+            put_text(&mut translated, 0, name.as_bytes());
+            translated.swap(1715, 1717);
+            let mut ambiguous = data.clone();
+            ambiguous.push((name, &translated[..]));
+            fs::write(&duplicate, container(&ambiguous)).unwrap();
+            let mut blocked = Session::open(&duplicate).unwrap();
+            let calendar = blocked.competition_calendar(325, None, false, 0).unwrap();
+            assert!(!calendar.games[0].editable);
+            assert!(blocked.stage_cup_entries(325, [3, 4]).is_err());
+            assert!(
+                blocked
+                    .stage_fixture_date(325, "2001_0", 0, 1, "2001-08-13")
+                    .is_err()
+            );
+            assert!(!blocked.has_pending_changes());
+        }
+        let mut expected = container(&data);
+        fs::write(&path, &expected).unwrap();
+        let mut sample = Session::open(&path).unwrap();
+        let id = competition as i32;
+        let can_edit = competition != 428 && (competition != 270 || (nation == 27 && patched));
+        assert_eq!(
+            sample
+                .competition_calendar(id, None, false, 0)
+                .unwrap()
+                .games[0]
+                .editable,
+            can_edit
+        );
+        assert_eq!(sample.stage_cup_entries(id, [3, 4]).is_ok(), can_edit);
+        sample.discard();
+        assert_eq!(
+            sample
+                .stage_fixture_date(id, "2001_0", 0, 1, "2001-08-13")
+                .is_ok(),
+            can_edit
+        );
+        if can_edit {
+            sample.export(&output).unwrap();
+            let idx = Index::open(&path).unwrap();
+            expected[idx.block(&file).unwrap().offset as usize + 1602] = 224;
+            expected[idx.block("fixtures_2001.tmp").unwrap().offset as usize + 4 + 42] = 224;
+            assert_eq!(fs::read(&output).unwrap(), expected);
+        }
+    }
+    for (field, value) in [
+        (c + 1715, 0),
+        (c + 1703, 3),
+        (c + 1572, 3),
+        (f + 67, 2),
+        (f + 8, 0),
+        (c + 1602, 224),
+    ] {
+        let bad = dir.0.join("malformed.sav");
+        let mut invalid = bytes.clone();
+        invalid[field] = value;
+        fs::write(&bad, invalid).unwrap();
+        let mut broken = Session::open(&bad).unwrap();
+        assert!(broken.stage_cup_entries(353, [3, 4]).is_err());
+        assert!(!broken.has_pending_changes());
+    }
+    assert_eq!(fs::read(source).unwrap(), bytes);
+}
+
+#[test]
+fn ranking_edits_preserve_unknown_suffixes_and_other_rules() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let mut bytes = english_leagues();
+    fs::write(&source, &bytes).unwrap();
+    let index = Index::open(&source).unwrap();
+    let rank = index
+        .block("English Premier Division_7.tmp")
+        .unwrap()
+        .offset as usize
+        + 92
+        + 20 * 118
+        + 16
+        + 1440
+        + 64;
+    let mut session = Session::open(&source).unwrap();
+    for invalid in [
+        vec![],
+        vec![1, 2],
+        vec![1, 2, 2],
+        vec![1, 2, 4],
+        vec![1, 2, 3, 4],
+    ] {
+        assert!(session.stage_league_ranking(7, invalid).is_err());
+    }
+    assert!(!session.has_pending_changes());
+    session.stage_league_movement(7, 3).unwrap();
+    session.stage_league_ranking(7, vec![3, 2, 1]).unwrap();
+    let cal = session.competition_calendar(7, None, false, 0).unwrap();
+    assert!(cal.ranking_pending && cal.movement.unwrap().pending);
+    assert_eq!(cal.ranking, [3, 2, 1]);
+    let effects = session.league_impacts().unwrap();
+    assert_eq!(effects.len(), 2);
+    assert_eq!(effects[0].ranking, [vec![1, 2, 3], vec![3, 2, 1]]);
+    session.undo_club_field(-7, "league_ranking", None).unwrap();
+    assert_eq!(session.club_changes().len(), 1);
+    session.discard();
+    session.stage_league_ranking(7, vec![2, 1, 3]).unwrap();
+    session.stage_league_ranking(7, vec![3, 1, 2]).unwrap();
+    assert!(session.export(&source).is_err());
+    assert_eq!(session.club_changes().len(), 1);
+    session.export(&copy).unwrap();
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+    bytes[rank..rank + 3].copy_from_slice(&[3, 1, 2]);
+    assert_eq!(fs::read(&copy).unwrap(), bytes);
+    let mut reopened = Session::open(&copy).unwrap();
+    let cal = reopened.competition_calendar(7, None, false, 0).unwrap();
+    assert_eq!(cal.ranking, [3, 1, 2]);
+    assert!(!cal.ranking_pending && cal.movement.is_some());
+    let altered = dir.0.join("malformed.sav");
+    for rules in [[1, 1, 2, 0], [4, 1, 2, 0], [1, 2, 3, 9], [1, 4, 2, 5]] {
+        bytes[rank..rank + 4].copy_from_slice(&rules);
+        fs::write(&altered, &bytes).unwrap();
+        let mut broken = Session::open(&altered).unwrap();
+        assert!(broken.stage_league_ranking(7, vec![2, 1]).is_err());
+        assert!(
+            broken
+                .competition_calendar(7, None, false, 0)
+                .unwrap()
+                .ranking
+                .is_empty()
+        );
+    }
+    bytes[rank..rank + 4].copy_from_slice(&[1, 2, 4, 5]);
+    fs::write(&altered, &bytes).unwrap();
+    let mut partial = Session::open(&altered).unwrap();
+    assert!(partial.stage_league_ranking(7, vec![2, 1, 4]).is_err());
+    partial.stage_league_ranking(7, vec![2, 1]).unwrap();
+    let linked = dir.0.join("linked.sav");
+    partial.export(&linked).unwrap();
+    bytes.swap(rank, rank + 1);
+    assert_eq!(fs::read(linked).unwrap(), bytes);
+    partial.stage_league_ranking(7, vec![1, 2]).unwrap();
+    assert!(!partial.has_pending_changes());
+}
+
+#[test]
+fn uefa_pre_draw_swap_keeps_reserved_places_and_both_club_links() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let base = fixture();
+    let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
+    let mut blocks: Vec<_> = index
+        .blocks()
+        .filter(|(name, _)| *name != "club.dat")
+        .map(|(name, block)| (name, &base[block.offset as usize..][..block.size as usize]))
+        .collect();
+    let mut general = [0; 3952];
+    put32(&mut general, 3944, (2001 << 16) + 194);
+    put_text(&mut general, 2004, b"3.9.68");
+    let mut comps = vec![0; 329 * 107];
+    for id in 0..329 {
+        put32(&mut comps, id * 107, id as i32);
+    }
+    put_text(&mut comps, 328 * 107 + 4, b"UEFA Cup");
+    let name = "UEFA Cup_328.tmp";
+    let mut cup = vec![0; 25741];
+    put_text(&mut cup, 0, name.as_bytes());
+    let state = 15472;
+    let entries = state + 884;
+    let byes = state + 9399;
+    for (offset, value) in [
+        (80, 1),
+        (84, 118),
+        (88, 118),
+        (state + 23, 8 + (145 << 16)),
+        (state + 27, 2001),
+        (state + 48, 328),
+        (state + 52, 207),
+        (byes - 4, 145 + (35 << 16)),
+    ] {
+        put32(&mut cup, offset, value);
+    }
+    let mut clubs = vec![0; 581 * 118];
+    for (i, row) in clubs.chunks_exact_mut(581).enumerate() {
+        let id = i as i32;
+        put32(row, 0, id);
+        put_text(row, 4, format!("Club {i}").as_bytes());
+        put32(
+            row,
+            83,
+            match id {
+                0 | 1 | 82 | 83 => 61,
+                2 | 84 => 74,
+                _ => id + 100,
+            },
+        );
+        put32(row, 475, 328);
+        row[479] = if i < 83 { 2 } else { 1 };
+        put32(&mut cup, 92 + i * 118, id);
+        put32(&mut cup, entries + i * 6, id);
+        cup[entries + i * 6 + 4] = row[479];
+        if i >= 83 {
+            let slot = byes + (i - 83) * 6;
+            put32(&mut cup, slot, id);
+            cup[slot + 4] = 3;
+        }
+    }
+    for i in 118..145 {
+        put32(&mut cup, entries + i * 6, -1);
+    }
+    let mut fixtures = [0; 83];
+    put32(&mut fixtures, 0, 1);
+    put32(&mut fixtures, 4, 7);
+    put32(&mut fixtures, 48, 2001);
+    blocks.extend([
+        ("club.dat", &clubs[..]),
+        ("general.dat", &general),
+        ("club_comp.dat", &comps),
+        (name, &cup),
+        ("fixtures_2001.tmp", &fixtures),
+    ]);
+    let bytes = container(&blocks);
+    fs::write(&source, &bytes).unwrap();
+    let index = Index::open(&source).unwrap();
+    let c = index.block(name).unwrap().offset as usize;
+    let f = index.block("fixtures_2001.tmp").unwrap().offset as usize;
+    let team = index.block("club.dat").unwrap().offset as usize;
+    let mut session = Session::open(&source).unwrap();
+    let allocation = |session: &mut Session| {
+        let calendar = session.competition_calendar(328, None, false, 0).unwrap();
+        let row = calendar
+            .allocations
+            .iter()
+            .find(|row| row.country == "#61")
+            .unwrap();
+        assert_eq!(row.seeded, None);
+        assert_eq!((row.direct, row.qualifying, row.unconfirmed), (1, 2, 1));
+    };
+    allocation(&mut session);
+    for (comp, a, b) in [
+        (328, 83, 82),
+        (328, 83, 2),
+        (328, 83, 83),
+        (326, 83, 1),
+        (328, 1, 83),
+    ] {
+        assert!(session.stage_qualification_swap(comp, a, b).is_err());
+    }
+    session.stage_qualification_swap(328, 83, 1).unwrap();
+    allocation(&mut session);
+    assert!(session.stage_qualification_swap(328, 83, 0).is_err());
+    session.stage_qualification_swap(328, 84, 2).unwrap();
+    assert_eq!(session.club_changes().len(), 2);
+    session
+        .undo_club_field(-328, "qualification_84", None)
+        .unwrap();
+    assert_eq!(session.club_changes().len(), 1);
+    assert!(session.export(&source).is_err());
+    session.export(&copy).unwrap();
+    let mut expected = bytes.clone();
+    put32(&mut expected, c + entries + 6, 83);
+    put32(&mut expected, c + entries + 83 * 6, 1);
+    put32(&mut expected, c + byes, 1);
+    expected[team + 581 + 479] = 1;
+    expected[team + 83 * 581 + 479] = 2;
+    assert_eq!(fs::read(&copy).unwrap(), expected);
+    let mut reopened = Session::open(&copy).unwrap();
+    reopened.stage_qualification_swap(328, 1, 83).unwrap();
+    reopened.discard();
+    assert!(!reopened.has_pending_changes());
+    assert_eq!(fs::read(source).unwrap(), bytes);
+    // Keep entry changes independent of the 51 national place counts.
+    assert!(session.stage_uefa_quota(328, 61, 74).is_err());
+    {
+        let dir = FixtureDir::new();
+        let path = dir.0.join("test.sav");
+        let dest = dir.0.join("copy.sav");
+        let mut seed = [0u8; 1522];
+        seed[0] = 51;
+        seed[919..921].copy_from_slice(&2001u16.to_le_bytes());
+        for i in 0..51 {
+            put32(&mut seed, 1 + i * 18, i as i32);
+            seed[14 + i * 18] = match i {
+                0 => 0,
+                1 => 4,
+                2..=16 => 3,
+                _ => 2,
+            };
+        }
+        let mut roster = clubs.clone();
+        for (i, row) in roster.chunks_exact_mut(581).enumerate() {
+            let nation = if i < 83 {
+                i % 34
+            } else if i == 83 {
+                1
+            } else {
+                34 + (i - 84) % 17
+            };
+            put32(row, 83, nation as i32);
+        }
+        let mut data = blocks
+            .iter()
+            .copied()
+            .filter(|(k, _)| *k != "club.dat")
+            .collect::<Vec<_>>();
+        data.extend([("club.dat", &roster[..]), ("uefa_seeding.tmp", &seed[..])]);
+        let mut expected = container(&data);
+        fs::write(&path, &expected).unwrap();
+        let mut test = Session::open(&path).unwrap();
+        for (comp, donor, recipient) in [
+            (328, 1, 1),
+            (328, 0, 3),
+            (328, 3, 1),
+            (328, 3, 90),
+            (326, 1, 3),
+        ] {
+            assert!(test.stage_uefa_quota(comp, donor, recipient).is_err());
+            assert!(!test.has_pending_changes());
+        }
+        test.stage_qualification_swap(328, 83, 1).unwrap();
+        test.stage_uefa_quota(328, 1, 2).unwrap();
+        assert!(test.stage_uefa_quota(328, 3, 2).is_err());
+        assert_eq!(test.club_changes().len(), 2);
+        test.undo_club_field(-328, "qualification_quota", None)
+            .unwrap();
+        assert_eq!(test.club_changes().len(), 1);
+        test.undo_club_field(-328, "qualification_83", None)
+            .unwrap();
+        test.stage_uefa_quota(328, 1, 2).unwrap();
+        test.stage_uefa_quota(328, 2, 1).unwrap();
+        assert!(!test.has_pending_changes());
+        test.stage_uefa_quota(328, 1, 2).unwrap();
+        test.stage_uefa_quota(328, 1, 3).unwrap();
+        assert_eq!(test.club_changes().len(), 1);
+        let allocations = test
+            .competition_calendar(328, None, false, 0)
+            .unwrap()
+            .allocations;
+        assert_eq!(allocations.iter().filter_map(|r| r.seeded).sum::<u8>(), 117);
+        assert_eq!(
+            allocations.iter().find(|r| r.nation == 1).unwrap().seeded,
+            Some(2)
+        );
+        test.export(&dest).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        let off = Index::open(&path)
+            .unwrap()
+            .block("uefa_seeding.tmp")
+            .unwrap()
+            .offset as usize
+            + 14;
+        expected[off + 18] = 2;
+        expected[off + 36] = 4;
+        expected[off + 54] = 4;
+        assert_eq!(fs::read(&dest).unwrap(), expected);
+        let mut reread = Session::open(&dest).unwrap();
+        reread.stage_uefa_quota(328, 2, 1).unwrap();
+        reread.discard();
+        assert!(!reread.has_pending_changes());
+    }
+    // The 2002 cup coexists with a 2001 archive under another language.
+    for (stats, size, header) in [(116, 29565, 116), (117, 29683, 118)] {
+        let dir = FixtureDir::new();
+        let next = dir.0.join("localized.sav");
+        let output = dir.0.join("copy.sav");
+        let mut current = vec![0u8; size];
+        let current_name = "Cup_328.tmp";
+        put_text(&mut current, 0, current_name.as_bytes());
+        put32(&mut current, 80, 1);
+        put32(&mut current, 84, header);
+        put32(&mut current, 88, stats);
+        for (row, id) in (1..118).filter(|id| stats == 117 || *id != 8).enumerate() {
+            put32(&mut current, 92 + 118 * row, id);
+        }
+        let start = size - 10269;
+        current[start..].copy_from_slice(&cup[state..]);
+        put32(&mut current, start + 27, 2002);
+        put32(&mut current, start + 52, 206);
+        let mut today = general;
+        put32(&mut today, 3944, (2002 << 16) | 173);
+        let mut archive_games = fixtures;
+        put32(&mut archive_games, 4, 328);
+        put32(&mut archive_games, 44, 2001 | (240 << 16));
+        let mut data = blocks
+            .iter()
+            .copied()
+            .filter(|(k, _)| !matches!(*k, "general.dat" | "fixtures_2001.tmp"))
+            .collect::<Vec<_>>();
+        data.extend([
+            ("general.dat", &today[..]),
+            (current_name, &current[..]),
+            ("fixtures_2001.tmp", &archive_games[..]),
+            ("fixtures_2002.tmp", &[0u8; 4][..]),
+        ]);
+        let mut expected = container(&data);
+        fs::write(&next, &expected).unwrap();
+        let mut second = Session::open(&next).unwrap();
+        assert_eq!(
+            second
+                .competition_calendar(328, None, false, 0)
+                .unwrap()
+                .qualification_season,
+            Some(2002)
+        );
+        assert!(second.stage_qualification_swap(328, 83, 0).is_err());
+        second.stage_qualification_swap(328, 83, 1).unwrap();
+        second.export(&output).unwrap();
+        let idx = Index::open(&next).unwrap();
+        let current_base = idx.block(current_name).unwrap().offset as usize + start;
+        let club_start = idx.block("club.dat").unwrap().offset as usize;
+        put32(&mut expected, current_base + 884 + 6, 83);
+        put32(&mut expected, current_base + 884 + 83 * 6, 1);
+        put32(&mut expected, current_base + 9399, 1);
+        expected[club_start + 581 + 479] = 1;
+        expected[club_start + 581 * 83 + 479] = 2;
+        assert_eq!(fs::read(&output).unwrap(), expected);
+        Session::open(&output)
+            .unwrap()
+            .stage_qualification_swap(328, 1, 83)
+            .unwrap();
+    }
+    for (pos, value) in [
+        (c + byes, 84),
+        (c + entries + 118 * 6, 23),
+        (c + state + 29, 1),
+        (team + 581 + 479, 1),
+        (f + 4, 328),
+        (c + 92 + 118, 0),
+    ] {
+        let bad = dir.0.join("malformed.sav");
+        let mut invalid = bytes.clone();
+        put32(&mut invalid, pos, value);
+        fs::write(&bad, invalid).unwrap();
+        let mut broken = Session::open(&bad).unwrap();
+        assert!(broken.stage_qualification_swap(328, 83, 1).is_err());
+        assert!(!broken.has_pending_changes());
+    }
+}
+
+#[test]
+fn state_vacancies_require_all_historical_members_and_repair_only_missing_links() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let base = fixture();
+    let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
+    let mut blocks: Vec<_> = index
+        .blocks()
+        .filter(|(name, _)| *name != "club.dat")
+        .map(|(name, b)| (name, &base[b.offset as usize..][..b.size as usize]))
+        .collect();
+    let mut clubs = vec![0; 581 * 25];
+    for (i, row) in clubs.chunks_exact_mut(581).enumerate() {
+        put32(row, 0, i as i32);
+        put_text(row, 4, format!("Club {i}").as_bytes());
+        put32(row, 83, 27);
+        put32(row, 87, -1);
+        put32(
+            row,
+            96,
+            match i {
+                0 | 12 | 24 => -1,
+                1..=11 => 262,
+                _ => 266,
+            },
+        );
+    }
+    let mut general = [0; 3952];
+    put32(&mut general, 3944, (2027 << 16) | 340);
+    put_text(&mut general, 2004, b"26/27 V1.1");
+    let mut comps = vec![0; 267 * 107];
+    for i in 0..267 {
+        put32(&mut comps, 107 * i, i as i32);
+    }
+    let mut honours = [0; 52];
+    let mut games = vec![0; 4 + 12 * 79];
+    put32(&mut games, 0, 12);
+    let state = 92 + 12 * 118 + 1456;
+    let mut leagues = [vec![0; state + 59], vec![0; state + 59]];
+    let names = [
+        "Campeonato Mineiro_262.tmp",
+        "Campeonato Paranaense_266.tmp",
+    ];
+    for (side, id) in [262, 266].into_iter().enumerate() {
+        let start = 12 * side;
+        let league = &mut leagues[side];
+        put_text(
+            &mut comps,
+            id * 107 + 4,
+            names[side].split('_').next().unwrap().as_bytes(),
+        );
+        put32(&mut comps, id * 107 + 93, 27);
+        put_text(league, 0, names[side].as_bytes());
+        for (offset, value) in [
+            (80, 1),
+            (84, 12),
+            (88, 12),
+            (state + 49, 2027),
+            (state + 55, id as i32),
+        ] {
+            put32(league, offset, value);
+        }
+        for j in 0..12 {
+            put32(league, 92 + j * 118, (start + j) as i32);
+        }
+        let record = &mut honours[26 * side..];
+        put32(record, 0, side as i32);
+        put32(record, 4, id as i32);
+        put32(record, 8, 2027);
+        put32(record, 10, start as i32);
+        for j in 0..6 {
+            let game = &mut games[4 + 79 * (side * 6 + j)..];
+            for (offset, value) in [
+                (0, id as i32),
+                (12, (start + j * 2) as i32),
+                (16, (start + j * 2 + 1) as i32),
+                (40, 2027),
+                (44, 2027),
+            ] {
+                put32(game, offset, value);
+            }
+        }
+    }
+    blocks.extend([
+        ("club.dat", &clubs[..]),
+        ("general.dat", &general[..]),
+        ("club_comp.dat", &comps[..]),
+        ("club_comp_history.dat", &honours[..]),
+        ("fixtures_2027.tmp", &games[..]),
+        (names[0], &leagues[0][..]),
+        (names[1], &leagues[1][..]),
+    ]);
+    let bytes = container(&blocks);
+    fs::write(&source, &bytes).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    let sizes = |s: &mut Session| {
+        s.competition_calendar(262, None, false, 0)
+            .unwrap()
+            .state_entries
+            .unwrap()
+            .map(|r| r.len())
+    };
+    assert_eq!(sizes(&mut save), [11, 11, 2]);
+    assert!(save.stage_club_state_swap(1, 13).is_err());
+    let full = [(0..12).collect::<Vec<_>>(), (12..24).collect::<Vec<_>>()];
+    let mut outsider = full.clone();
+    outsider[0][0] = 24;
+    assert!(save.stage_state_entries(262, outsider).is_err());
+    assert!(!save.has_pending_changes());
+    save.stage_state_entries(266, full.clone()).unwrap();
+    assert_eq!(sizes(&mut save), [12, 12, 0]);
+    let changes = save.club_changes();
+    assert_eq!(changes.len(), 2);
+    assert!(changes.iter().all(|e| e.before == "—"));
+    save.undo_club_field(12, "state_swap", None).unwrap();
+    assert_eq!(sizes(&mut save), [11, 11, 2]);
+    save.stage_state_entries(262, full).unwrap();
+    save.export(&copy).unwrap();
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+    let start = Index::open(&source)
+        .unwrap()
+        .block("club.dat")
+        .unwrap()
+        .offset as usize;
+    let mut expected = bytes.clone();
+    put32(&mut expected, start + 96, 262);
+    put32(&mut expected, start + 12 * 581 + 96, 266);
+    assert_eq!(fs::read(&copy).unwrap(), expected);
+    assert_eq!(sizes(&mut Session::open(&copy).unwrap()), [12, 12, 0]);
+    for (i, other) in [(0, 99), (24, 262)] {
+        let path = dir.0.join("malformed.sav");
+        let mut bad = bytes.clone();
+        put32(&mut bad, start + 581 * i + 96, other);
+        fs::write(&path, bad).unwrap();
+        let mut broken = Session::open(&path).unwrap();
+        assert!(
+            broken
+                .competition_calendar(262, None, false, 0)
+                .unwrap()
+                .state_entries
+                .is_none()
+        );
+    }
+}
+
+fn completed_english_tiers() -> (Vec<u8>, Vec<usize>) {
+    let mut bytes = english_tiers(10);
+    let index = Index::read(Cursor::new(&bytes), bytes.len() as u64).unwrap();
+    let offset = |name: &str| index.block(name).unwrap().offset as usize;
+    put32(&mut bytes, offset("general.dat") + 3944, (2002 << 16) + 154);
+    let mut flags = vec![];
+    let divisions = [
+        ("English Premier Division_7.tmp", 20),
+        ("English First Division_8.tmp", 24),
+        ("English Second Division_9.tmp", 24),
+        ("English Third Division_10.tmp", 24),
+    ];
+    for (tier, (name, n)) in divisions.into_iter().enumerate() {
+        let state = offset(name) + 92 + n * 118 + 16 + 1440;
+        for i in 0..n {
+            let row = state + 130 * n - 34 + 59 * i;
+            for (side, games) in [(17, 2 * (n - 1)), (31, n - 1), (45, n - 1)] {
+                bytes[row + side] = games as u8;
+                bytes[row + side + 2] = games as u8;
+                bytes[row + side + 8] = games as u8;
+            }
+            let flag = match (tier, i) {
+                (_, 0) => 5,
+                (3, 1 | 2 | 4) | (1 | 2, 1 | 3) => 0,
+                (3, 3 | 5 | 6) | (1 | 2, 2 | 4 | 5) => 254,
+                _ if i >= n - [3, 3, 4, 1][tier] => 3,
+                _ => 255,
+            };
+            flags.push(row + 55);
+            bytes[row + 55..row + 59].copy_from_slice(&[flag, 0, i as u8 + 1, i as u8 + 1]);
+        }
+    }
+    let start = offset("fixtures_2001.tmp");
+    let mut calendar = bytes[start..start + 4 + 2036 * 79].to_vec();
+    for game in calendar[4..].chunks_exact_mut(79) {
+        game[66] = 255;
+        game[67..71].fill(0);
+    }
+    put32(&mut calendar, 0, 2051);
+    for (division, shift) in [(8, 0), (9, 24), (10, 49)] {
+        for (home, away, stage) in [
+            (25, 22, 133),
+            (23, 24, 133),
+            (22, 25, 134),
+            (24, 23, 134),
+            (23, 25, 150),
+        ] {
+            let mut game = [0; 79];
+            put32(&mut game, 0, division);
+            put32(&mut game, 12, home + shift);
+            put32(&mut game, 16, away + shift);
+            put32(&mut game, 40, 2001 + (330 << 16));
+            put32(&mut game, 44, 2001);
+            game[48] = stage;
+            game[50] = 160;
+            game[52] = u8::from(stage == 150);
+            game[67] = if stage == 133 { 2 } else { 1 };
+            calendar.extend(game);
+        }
+    }
+    let mut blocks: Vec<_> = index
+        .blocks()
+        .filter(|(name, _)| *name != "fixtures_2001.tmp")
+        .map(|(name, b)| (name, &bytes[b.offset as usize..][..b.size as usize]))
+        .collect();
+    blocks.push(("fixtures_2001.tmp", &calendar));
+    let input = container(&blocks);
+    let rebuilt = Index::read(Cursor::new(&input), input.len() as u64).unwrap();
+    for (i, flag) in flags.iter_mut().enumerate() {
+        let name = divisions[if i < 20 { 0 } else { 1 + (i - 20) / 24 }].0;
+        *flag = *flag - offset(name) + rebuilt.block(name).unwrap().offset as usize;
+    }
+    (input, flags)
+}
+
+#[test]
+fn english_lower_divisions_only_export_standard_direct_places() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    fs::write(&source, english_tiers(10)).unwrap();
+    for (upper, standard, proposed) in [(8, 2, 3), (9, 3, 2)] {
+        let mut save = Session::open(&source).unwrap();
+        let rule = save
+            .competition_calendar(upper, None, false, 0)
+            .unwrap()
+            .movement
+            .unwrap();
+        assert_eq!(rule.restore_only, Some(standard));
+        save.stage_league_movement(upper, proposed).unwrap();
+        assert!(save.export(&copy).is_err());
+        assert!(!copy.exists());
+        assert!(save.has_pending_changes());
+    }
+}
+
+#[test]
+fn english_rollover_preserves_adjacent_pairs_on_undo() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let (mut bytes, flags) = completed_english_tiers();
+    fs::write(&source, &bytes).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    save.stage_extra_promotion(22, 16).unwrap();
+    save.stage_extra_promotion(46, 40).unwrap();
+    save.stage_extra_promotion(71, 63).unwrap();
+    save.undo_club_field(-8, "extra_promotion", None).unwrap();
+    assert_eq!(save.club_changes().len(), 2);
+    for id in 7..=9 {
+        assert_eq!(
+            save.competition_calendar(id, None, false, 0)
+                .unwrap()
+                .extra_promotion_pending,
+            id != 8
+        );
+    }
+    save.stage_extra_promotion(46, 40).unwrap();
+    save.export(&copy).unwrap();
+    for (up, down) in [(22, 16), (46, 40), (71, 63)] {
+        bytes[flags[up]] = 0;
+        bytes[flags[down]] = 3;
+    }
+    assert_eq!(fs::read(copy).unwrap(), bytes);
+}
+
+#[test]
+fn fourth_promotion_requires_completed_playoffs_and_updates_both_flags_atomically() {
+    let dir = FixtureDir::new();
+    let source = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let (input, flags) = completed_english_tiers();
+    let rebuilt = Index::read(Cursor::new(&input), input.len() as u64).unwrap();
+    fs::write(&source, &input).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    assert!(save.stage_extra_promotion(23, 16).is_err());
+    assert!(save.stage_extra_promotion(22, 19).is_err());
+    save.stage_extra_promotion(22, 16).unwrap();
+    assert!(save.export(&source).is_err());
+    assert_eq!(save.club_changes().len(), 1);
+    save.undo_club_field(-7, "extra_promotion", None).unwrap();
+    assert!(!save.has_pending_changes());
+    save.stage_extra_promotion(22, 16).unwrap();
+    save.export(&copy).unwrap();
+    assert_eq!(fs::read(&source).unwrap(), input);
+    let mut expected = input.clone();
+    expected[flags[16]] = 3;
+    expected[flags[22]] = 0;
+    assert_eq!(fs::read(&copy).unwrap(), expected);
+    assert!(
+        Session::open(&copy)
+            .unwrap()
+            .stage_extra_promotion(22, 16)
+            .is_err()
+    );
+    let source = dir.0.join("malformed.sav");
+    let last = rebuilt.block("fixtures_2001.tmp").unwrap().offset as usize + 4 + 2040 * 79;
+    for (pos, value) in [
+        (flags[23], 254),
+        (flags[22], 0),
+        (last + 67, 0),
+        (last + 16, 24),
+        (last + 48, 134),
+        (last - 79 + 68, 255),
+    ] {
+        let mut bad = input.clone();
+        bad[pos] = value;
+        fs::write(&source, bad).unwrap();
+        assert!(
+            Session::open(&source)
+                .unwrap()
+                .stage_extra_promotion(22, 16)
+                .is_err(),
+            "{pos}"
+        );
+    }
+    // The old header edit marked four relegations but supplied only three promotions.
+    let mut repair = input;
+    let top = rebuilt
+        .block("English Premier Division_7.tmp")
+        .unwrap()
+        .offset as usize
+        + 92
+        + 20 * 118
+        + 16
+        + 1440;
+    let bottom = rebuilt
+        .block("English First Division_8.tmp")
+        .unwrap()
+        .offset as usize
+        + 92
+        + 24 * 118
+        + 16
+        + 1440;
+    repair[top + 71] = 4;
+    repair[bottom + 68] = 3;
+    repair[flags[16]] = 3;
+    repair[flags[26]] = 1;
+    fs::write(&source, &repair).unwrap();
+    let mut save = Session::open(&source).unwrap();
+    assert!(save.stage_extra_promotion(22, 16).is_err());
+    save.stage_extra_promotion(22, 19).unwrap();
+    let restored = dir.0.join("linked.sav");
+    save.export(&restored).unwrap();
+    assert_eq!(fs::read(source).unwrap(), repair);
+    repair[flags[22]] = 0;
+    assert_eq!(fs::read(restored).unwrap(), repair);
 }

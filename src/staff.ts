@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { clubTerm } from "./club-translation";
+import { clubReviewValue, clubTerm } from "./club-translation";
+import { mountCompactFilters } from "./compact-filters";
+import { mountSavedReferences, savedReference } from "./field-state";
 import { mountDateFields } from "./date-fields";
 import { directorySortHeading } from "./directory-sort";
 import { formatDate, readDate } from "./dates";
@@ -85,19 +87,21 @@ export function mountStaffList(
         <div class="directory-controls staff-filters">
           <div class="directory-search"><label for="staff-search">${t("searchName")}</label>
             <input id="staff-search" type="search" autocomplete="off" placeholder="${t("searchName")}" value="${escape(state.query)}"></div>
-          <div class="staff-select"><label for="staff-role">${copy("role")}</label>
-            <select id="staff-role"><option value="">${t("all")}</option>
-              ${roles.map(([job, role]) => `<option value="${job}"${selected(state.job === job)}>${clubTerm(role)}</option>`).join("")}
-            </select></div>
-          <div class="staff-select"><label for="staff-employment">${t("staffEmployment")}</label>
-            <select id="staff-employment">
-              <option value="">${t("all")}</option>
-              <option value="employed"${selected(state.unattached === false)}>${t("staffEmployed")}</option>
-              <option value="unattached"${selected(state.unattached === true)}>${t("staffUnattached")}</option>
-            </select></div>
-          <div class="directory-filter"><label for="staff-club">${t("club")}</label>
-            ${searchCombo("staff-club", { value: state.club?.label, placeholder: t("allClubs") })}
-            <button type="button" class="button" id="clear-staff-club" aria-label="${t("clearClubFilter")}" ${state.club ? "" : "hidden"}>×</button>
+          <div id="staff-extra-filters">
+            <div class="staff-select"><label for="staff-role">${copy("role")}</label>
+              <select id="staff-role"><option value="">${t("all")}</option>
+                ${roles.map(([job, role]) => `<option value="${job}"${selected(state.job === job)}>${clubTerm(role)}</option>`).join("")}
+              </select></div>
+            <div class="staff-select"><label for="staff-employment">${t("staffEmployment")}</label>
+              <select id="staff-employment">
+                <option value="">${t("all")}</option>
+                <option value="employed"${selected(state.unattached === false)}>${t("staffEmployed")}</option>
+                <option value="unattached"${selected(state.unattached === true)}>${t("staffUnattached")}</option>
+              </select></div>
+            <div class="directory-filter"><label for="staff-club">${t("club")}</label>
+              ${searchCombo("staff-club", { value: state.club?.label, placeholder: t("allClubs") })}
+              <button type="button" class="button" id="clear-staff-club" aria-label="${t("clearClubFilter")}" ${state.club ? "" : "hidden"}>×</button>
+            </div>
           </div>
         </div>
       </div>
@@ -109,6 +113,8 @@ export function mountStaffList(
   const employment = root.querySelector<HTMLSelectElement>("#staff-employment")!;
   const club = root.querySelector<HTMLInputElement>("#staff-club")!;
   const clear = root.querySelector<HTMLButtonElement>("#clear-staff-club")!;
+  const refreshFilterCount = mountCompactFilters(root.querySelector<HTMLElement>("#staff-extra-filters")!,
+    () => [role.value, employment.value, !clear.hidden].filter(Boolean).length);
   let revision = 0;
   let debounce: number | undefined;
 
@@ -121,6 +127,7 @@ export function mountStaffList(
   }
 
   async function load(focus?: string): Promise<void> {
+    refreshFilterCount();
     const request = ++revision;
     results.setAttribute("aria-busy", "true");
     try {
@@ -209,7 +216,7 @@ export function mountStaffList(
     state.start += button.dataset.staffPage === "next" ? staffPageSize : -staffPageSize;
     void load(`[data-staff-page="${button.dataset.staffPage}"]:enabled`);
   });
-  results.textContent = t("loadingList");
+  results.innerHTML = `<p class="loading-state" role="status">${t("loadingList")}</p>`;
   void load(focusItem);
 }
 
@@ -227,7 +234,8 @@ export function mountStaffProfile(
   escape: (value: string) => string,
   run: (action: () => Promise<void>) => Promise<void>,
   submit: (changes: Record<string, string>, attributes: Record<string, number>) => Promise<void>,
-  staged: () => ReadonlyMap<string, number>,
+  contractChanges: ClubChange[],
+  stagedAttributes: number,
   place: (changes: ClubChange[]) => void,
   section: StaffSection | undefined,
   onSectionChange: (section: StaffSection) => void,
@@ -236,6 +244,11 @@ export function mountStaffProfile(
 ) {
   const wage = `staff_wage_${person.id}`;
   const end = `staff_end_${person.id}`;
+  const counts = new Map([["contract", contractChanges.length], ["attributes", stagedAttributes]]);
+  function contractReference(key: string, value: string) {
+    const change = contractChanges.find(item => item.field === key);
+    return savedReference(key, change ? clubReviewValue(key, change.before, change.label) : value, !!change);
+  }
   const editable = contract.max_wage !== null || contract.can_edit_end || attributes.some((attribute) => attribute.editable);
   const sections = [
     ["contract", copy("contract")],
@@ -270,10 +283,12 @@ export function mountStaffProfile(
         <div class="staff-contract-fields">
           <div class="club-field"><label for="${wage}" id="staff-wage-label"></label>
             ${contract.max_wage === null ? `<output id="${wage}"></output>` : `<input type="number" data-money-input id="${wage}" name="${wage}"
-              required min="0" max="${contract.max_wage}" value="${contract.wage ?? ""}">`}
+              required min="0" max="${contract.max_wage}" value="${contract.wage ?? ""}" aria-describedby="${wage}-saved">
+              ${contractReference(wage, contract.wage === null ? "—" : displayMoney(contract.wage))}`}
           </div>
           <div class="club-field"><label for="${end}" id="staff-end-label"></label>
-            ${contract.can_edit_end ? `<input id="${end}" name="${end}" ${dateInputAttributes(contract.ends_on)} required>` : `<output id="${end}"></output>`}
+            ${contract.can_edit_end ? `<input id="${end}" name="${end}" ${dateInputAttributes(contract.ends_on)} required aria-describedby="${end}-saved">
+              ${contractReference(end, displayDate(contract.ends_on))}` : `<output id="${end}"></output>`}
           </div>
         </div>
       </fieldset>
@@ -284,11 +299,11 @@ export function mountStaffProfile(
         <div class="staff-contract-fields">
           ${attributes.map(({ key, original, value, minimum, maximum, editable, options }) => `<div class="club-field">
             <label for="${key}" data-staff-attribute-label="${key}"></label>
-            ${options.length && editable ? `<select id="${key}" name="${key}" aria-describedby="staff-saved-${key}">
+            ${options.length && editable ? `<select id="${key}" name="${key}" aria-describedby="${key}-saved">
               ${options.map(({ id, label }) => `<option value="${id}"${selected(value === id)}>${escape(clubTerm(label))}</option>`).join("")}
             </select>` : editable ? `<input type="number" required id="${key}" name="${key}" value="${value}" min="${minimum}" max="${maximum}" step="1"
-              aria-describedby="staff-saved-${key}">` : `<output id="${key}">${value >= minimum && value <= maximum ? escape(String(staffAttributeReviewValue(key, value))) : "—"}</output>`}
-            ${editable ? `<small id="staff-saved-${key}" class="muted"><span data-i18n="savedValue"></span> · ${escape(String(staffAttributeReviewValue(key, original)))}</small>`
+              aria-describedby="${key}-saved">` : `<output id="${key}">${value >= minimum && value <= maximum ? escape(String(staffAttributeReviewValue(key, value))) : "—"}</output>`}
+            ${editable ? savedReference(key, staffAttributeReviewValue(key, original), value !== original)
               : ""}
           </div>`).join("")}
         </div>
@@ -330,6 +345,7 @@ export function mountStaffProfile(
   });
   mountDateFields(form);
   mountMoneyInputs(form);
+  const syncReferences = mountSavedReferences(form);
   const originalWage = contract.wage?.toString() ?? "";
   const originalEnd = formatDate(contract.ends_on);
   const dirty = () => {
@@ -340,6 +356,7 @@ export function mountStaffProfile(
   };
   const refreshAppointments = mountStaffAppointments(root, actions, person.id, person.club?.id, run, place, dirty);
   const syncDraft = () => {
+    syncReferences();
     refreshAppointments();
     root.querySelector("#staff-overview")!.textContent = `${clubTerm(person.role)} · ${clubLabel(person)}`;
     if (pending) root.querySelector("#staff-pending-placement")!.textContent =
@@ -355,9 +372,10 @@ export function mountStaffProfile(
       label.textContent = staffAttributeLabel(label.dataset.staffAttributeLabel!);
     }
     const status = root.querySelector<HTMLElement>("[data-draft-status]");
-    if (status) syncProfileEditStatus(root, status, dirty(), staged());
+    const hasDraft = dirty();
+    if (status) syncProfileEditStatus(root, status, hasDraft, counts);
     const prepareButton = root.querySelector<HTMLButtonElement>("[data-prepare]");
-    if (prepareButton) prepareButton.disabled = !dirty();
+    if (prepareButton) prepareButton.disabled = !hasDraft;
   };
   const prepare = async () => {
     if (!editable || !dirty()) return true;

@@ -16,7 +16,8 @@ concurrency:
 jobs:
   checks:
     name: Windows CI
-    runs-on: windows-2025
+    # WebView2 debugging on Server 2025: https://github.com/actions/runner-images/issues/14738
+    runs-on: windows-2022
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -44,3 +45,8 @@ jobs:
           cargo test --locked --manifest-path crates/cm-save/Cargo.toml
       - name: Test Tauri bridge and updater
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+      - name: Test editor workflows in WebView2
+        run: |
+          npm run build:desktop-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:desktop

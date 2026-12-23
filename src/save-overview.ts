@@ -8,7 +8,8 @@ import { mountRivalEditor, rivalInputs, rivalPreview } from "./destroy-rival";
 import { icon } from "./icons";
 import { locale, t } from "./i18n";
 import { playerPositionFitBadge, type PlayerPositionFit } from "./player-position";
-import { resolveCopy } from "./profile-copy";
+import { displayMoney, resolveCopy } from "./profile-copy";
+import { moneyMarkup } from "./money-display";
 import { staffAttributeLabel } from "./staff";
 import { mountSearchCombo, searchCombo, type SearchOption } from "./search-combo";
 
@@ -54,12 +55,13 @@ const staffPresets = {
 } as const;
 type StaffPreset = keyof typeof staffPresets;
 type QuickStageTarget = "squad" | "staff" | "staff_renewal";
-export type QuickSquadBatch = { id: number; action: QuickAction | "world_class" | "wonderkid"; field: string; club: string };
+export type QuickSquadBatch = { id: number; action: QuickAction | import("./player-transformation").TransformationPreset; field: string; club: string };
 
 type QuickPlan = {
   id: number;
   has_changes: boolean;
   players: {
+    change_count: number;
     id: number;
     name: string;
     suggestion: PlayerPositionFit | null;
@@ -159,7 +161,7 @@ function quickInputs(state: OverviewState, escape: OverviewOptions["escape"]): s
 
 type OverviewOptions = {
   managedClubs: OverviewClub[];
-  careerDate: string;
+  summary?: Promise<ClubOverview>;
   escape: (text: string) => string;
   openClub: (club: OverviewClub, section: "identity" | "finance") => void;
   openRoster: (club: OverviewClub) => void;
@@ -171,6 +173,31 @@ type OverviewOptions = {
   loadRivals: (query: string, start: number) => Promise<{ items: SearchOption<OverviewClub>[]; total: number }>;
   rivalBalance: number;
 };
+
+type ClubOverview = {
+  players: number;
+  average_ca: number | null;
+  balance: string | null;
+  weekly_wages: number | null;
+  estimated_budget: number | null;
+};
+
+async function showMetrics(container: HTMLElement, summary: Promise<ClubOverview>) {
+  try {
+    const data = await summary;
+    if (!container.isConnected) return;
+    const money = (amount: string | number | null) => amount === null ? "—" : moneyMarkup(displayMoney(amount));
+    container.innerHTML = [
+      [t("overviewBalance"), money(data.balance)],
+      [t("overviewBudget"), money(data.estimated_budget)],
+      [t("overviewWages"), money(data.weekly_wages)],
+      [t("players"), data.players.toLocaleString(locale)],
+      [t("overviewAverage"), data.average_ca?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? "—"],
+    ].map(([label, value], index) => `<div><dt>${label}</dt><dd${index === 0 && Number(data.balance) < 0 ? ' class="error"' : ""}>${value}</dd></div>`).join("");
+  } catch {
+    container.outerHTML = `<p class="muted">${t("overviewUnavailable")}</p>`;
+  }
+}
 
 export function renderOverview(root: HTMLElement, state: OverviewState, options: OverviewOptions): void {
   const { managedClubs, escape } = options;
@@ -196,16 +223,16 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
       <section class="panel overview-club" aria-labelledby="overview-club-heading">
         <div class="overview-club-identity">
           <h2 id="overview-club-heading">${club ? escape(club.name) : t("club")}</h2>
-          ${club && options.careerDate ? `<p class="muted overview-career-date">${icon("calendar")}${escape(t("careerDate", { date: options.careerDate }))}</p>` : ""}
         </div>
         ${club ? `
           <div class="overview-actions">
-            <button id="overview-open-club" class="button" type="button">${icon("club")}${t("myClub")}</button>
+            <button id="overview-open-club" class="button" type="button">${icon("club")}${t("overviewClub")}</button>
             <button id="overview-national-offer" class="button" type="button">${icon("club")}${t("nationalManagerOffer")}</button>
             <button id="overview-roster" class="button" type="button">${icon("roster")}${t("roster")}</button>
             <button id="overview-finance" class="button" type="button">${icon("finance")}${t("clubFinanceShortcut")}</button>
           </div>` : managedClubs.length ? `<ul class="overview-managed-clubs">${managedClubs.map(({ name }) => `<li>${escape(name)}</li>`).join("")}</ul>`
             : `<p class="muted">${t("managedClubUnavailable")}</p>`}
+        ${club ? '<dl class="overview-metrics"></dl>' : ""}
       </section>
       <section class="panel overview-quick" aria-labelledby="overview-quick-heading">
         <h2 id="overview-quick-heading">${t("quickSquad")}</h2>
@@ -237,6 +264,7 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
                   ${selectable ? '<p class="muted overview-quick-hint" id="quick-selection-status" role="status" hidden></p>' : ""}
                   ${state.field === "abilities" ? `<p class="muted overview-quick-hint" id="quick-ability-hint">${t("quickAbilityHelp")}</p>` : ""}
                   ${state.field === "cash" ? `<p class="muted overview-quick-hint" id="quick-cash-hint">${t("quickCashHelp")}</p>` : ""}
+                  <p id="quick-impact" role="status" hidden></p>
                   <p id="overview-quick-error" role="alert" class="overview-quick-error" hidden></p>
                   <button class="button primary overview-quick-submit" type="submit"${previewRequired ? ' aria-haspopup="dialog"' : ""}>${icon("check")}${t(previewRequired ? "quickPreviewAttributes" : "stageChanges")}</button>
                 </section>
@@ -277,6 +305,8 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
     </section>`;
 
   if (!club) return;
+  options.summary ??= invoke<ClubOverview>("club_overview", { id: club.id });
+  void showMetrics(root.querySelector<HTMLElement>(".overview-metrics")!, options.summary);
   root.querySelector("#overview-open-club")!.addEventListener("click", () => options.openClub(club, "identity"));
   const nationalDialog = document.createElement("dialog");
   nationalDialog.className = "national-offer-dialog";
@@ -355,7 +385,7 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
     escape, run: runQuick, report,
   }) : undefined;
 
-  async function planQuick(includePlayers: boolean): Promise<QuickPlan | undefined> {
+  async function planQuick(includePlayers: boolean, quiet = false): Promise<QuickPlan | undefined> {
     if (staffRenewal) {
       const plan = await invoke<QuickPlan>("plan_quick_staff_renewal", {
         club: club!.id, years: Number(state.staffRenewalYears ?? 3),
@@ -388,13 +418,58 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
       club: club!.id, squad: kind === "cash" ? null : state.squad, action, includePlayers,
       suggestionSide: preset && widePresets.has(preset) ? state.suggestionSide ?? "both" : null,
     });
-    if (plan.has_changes) return plan;
+    if (plan.has_changes || quiet) return plan;
     report([
       t("quickNoChanges"),
       plan.skipped ? t("quickFieldUnavailable", { count: number.format(plan.skipped) }) : "",
       plan.already_staged ? t("quickAlreadyStagedCount", { count: number.format(plan.already_staged) }) : "",
     ].filter(Boolean).join(" "));
   }
+
+  const impact = form.querySelector<HTMLElement>("#quick-impact")!;
+  const submit = form.querySelector<HTMLButtonElement>(".overview-quick-submit")!;
+  function showImpact(plan: QuickPlan) {
+    const group = plan.players.filter(player => !selected || selected.includes(player.id));
+    const changes = group.reduce((total, player) => total + player.change_count, 0);
+    impact.textContent = [
+      changes ? `${t("batchPlayers")} · ${number.format(group.length)}` : t("quickNoChanges"),
+      changes ? `${t("batchFields")} · ${number.format(changes)}` : "",
+      plan.skipped ? t("quickFieldUnavailable", { count: number.format(plan.skipped) }) : "",
+      plan.already_staged ? t("quickAlreadyStagedCount", { count: number.format(plan.already_staged) }) : "",
+    ].filter(Boolean).join("\n");
+    impact.hidden = false;
+  }
+  let revision = 0;
+  let timer: number | undefined;
+  function updateImpact() {
+    if (previewRequired || state.field === "cash") return;
+    const request = ++revision;
+    window.clearTimeout(timer);
+    const valid = form.checkValidity();
+    impact.hidden = !valid;
+    impact.textContent = t("calculatingImpact");
+    submit.disabled = valid;
+    if (choosePlayers) choosePlayers.disabled = true;
+    if (!valid) return;
+    timer = window.setTimeout(async () => {
+      if (!form.isConnected) return;
+      try {
+        const plan = await planQuick(true, true);
+        if (!form.isConnected || request !== revision || !plan) return;
+        chosenPlan = plan;
+        showImpact(plan);
+        submit.disabled = !plan.has_changes;
+        if (choosePlayers) choosePlayers.disabled = !plan.has_changes;
+      } catch (reason) {
+        if (request === revision && form.isConnected) {
+          impact.hidden = true;
+          report(editorError(reason), true);
+          submit.disabled = false;
+        }
+      }
+    }, 180);
+  }
+  updateImpact();
 
   let openPicker: (() => void) | undefined;
   if (selectionStatus) {
@@ -412,6 +487,11 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
     function refreshCount(): void {
       const total = players.filter(({ input }) => input.checked).length;
       count.textContent = t(staffPicker ? "quickSelectedStaffCount" : "quickSelectedCount", { count: number.format(total), total: number.format(players.length) });
+      if (previewRequired && pickerPlan) {
+        const ids = new Set(players.filter(({ input }) => input.checked).map(({ id }) => id));
+        const changes = pickerPlan.players.reduce((sum, row) => sum + (ids.has(row.id) ? row.change_count : 0), 0);
+        count.textContent += ` · ${t("batchFields")} ${number.format(changes)}`;
+      }
       apply.disabled = total === 0;
     }
     function filterPlayers(): void {
@@ -444,6 +524,7 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
       }
       selected = ids.length === players.length ? null : ids;
       chosenPlan = pickerPlan;
+      if (chosenPlan) showImpact(chosenPlan);
       selectionStatus.hidden = selected === null;
       selectionStatus.textContent = count.textContent;
     });
@@ -499,11 +580,20 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
   form.querySelectorAll<HTMLButtonElement>("[data-quick-field]").forEach((button) => {
     button.addEventListener("click", () => {
       const field = button.dataset.quickField as QuickAction;
-      if (field === state.field) return;
-      state.field = field;
-      state.minimum = field === "fitness" ? "95" : "20";
-      renderOverview(root, state, options);
-      root.querySelector<HTMLButtonElement>(`[data-quick-field="${field}"]`)?.focus();
+      if (field !== state.field) {
+        state.field = field;
+        state.minimum = field === "fitness" ? "95" : "20";
+        renderOverview(root, state, options);
+      }
+      const selected = root.querySelector<HTMLButtonElement>(`[data-quick-field="${field}"]`)!;
+      const settings = root.querySelector<HTMLElement>(".overview-quick-settings")!;
+      const panel = settings.getBoundingClientRect();
+      if (panel.top >= selected.getBoundingClientRect().bottom && panel.bottom > root.getBoundingClientRect().bottom) {
+        settings.querySelector<HTMLElement>("select, input:not([type=hidden]), button")?.focus({ preventScroll: true });
+        settings.scrollIntoView({ block: "start" });
+      } else {
+        selected.focus();
+      }
     });
   });
   function readInputs(): void {
@@ -525,6 +615,7 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
     }
     selected = null;
     chosenPlan = undefined;
+    updateImpact();
     if (selectionStatus) {
       selectionStatus.hidden = true;
       selectionStatus.textContent = "";
@@ -545,6 +636,7 @@ export function renderOverview(root: HTMLElement, state: OverviewState, options:
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     if (openRival) {
       openRival();
       return;

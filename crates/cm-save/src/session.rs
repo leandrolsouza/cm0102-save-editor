@@ -68,19 +68,25 @@ pub use attribute_copy::{AttributeCopyDraft, AttributeCopyRow};
 pub(crate) use club_profile::financial_wealth_band;
 pub use club_profile::{
     ClubChange, ClubDirectoryEntry, ClubField, ClubFinancialNews, ClubHonour, ClubOption,
-    ClubPodium, ClubProfile, ClubStaffRow, StaffActions, StaffAttribute, StaffAttributeChange,
-    StaffDirectoryEntry, StaffImprovementPreset, StaffImprovementPreview, StaffOrder, StaffProfile,
-    StaffRenewalPreview, StaffSearch,
+    ClubOverview, ClubPodium, ClubProfile, ClubStaffRow, CompetitionCalendar, CompetitionGame,
+    CompetitionStanding, CupEntryOptions, LeagueImpact, MovementRule, QualificationAllocation,
+    QualificationPair, StaffActions, StaffAttribute, StaffAttributeChange, StaffDirectoryEntry,
+    StaffImprovementPreset, StaffImprovementPreview, StaffOrder, StaffProfile, StaffRenewalPreview,
+    StaffSearch,
 };
 pub use player_position::PlayerPosition;
 pub use player_search::{
     PlayerContractFilters, PlayerSearchField, PlayerStatRange, player_search_fields,
 };
 pub use quick_squad::{
-    PlayerTransformation, QuickAttributePreset, QuickPresetFit, QuickSquadAction, QuickSquadField,
-    QuickSquadPreview, QuickSquadRow, QuickSuggestionSide, TransformationSummary,
+    LegendOptions, PlayerTransformation, QuickAttributePreset, QuickPresetFit, QuickSquadAction,
+    QuickSquadField, QuickSquadPreview, QuickSquadRow, QuickSuggestionSide, TransformationSummary,
 };
-pub use recruitment::{RecruitmentCandidate, RecruitmentDepth, RecruitmentSelection};
+pub use recruitment::{
+    AvailabilityIssue, DepthPlayer, InternalCandidate, PlanPlayer, PlanSection,
+    RecruitmentCandidate, RecruitmentDepth, RecruitmentSelection, SquadNeed, SquadPlan,
+    SquadReport,
+};
 
 const CLUB_SIZE: usize = 581;
 const CLUB_NATION_OFFSET: usize = 83;
@@ -407,6 +413,7 @@ pub struct Session {
     vacant_injuries: Vec<VacantInjury>,
     suspension_edits: BTreeMap<i32, BTreeMap<u16, u16>>,
     new_suspensions: BTreeMap<i32, NewSuspension>,
+    discipline_decoded: bool,
     discipline_creation: Option<(DisciplineCreation, u64)>,
     contract_edits: BTreeMap<i32, [u8; TERMS_SIZE]>,
     loan_edits: BTreeMap<i32, LoanEdit>,
@@ -927,6 +934,7 @@ impl Session {
             vacant_injuries,
             suspension_edits: BTreeMap::new(),
             new_suspensions: BTreeMap::new(),
+            discipline_decoded: staff_in_order && discipline.decoded,
             discipline_creation: discipline
                 .creation
                 .filter(|_| staff_in_order)
@@ -2495,6 +2503,19 @@ impl Session {
                 .any(|record| record.id == *id && record.total != *value)
         });
         Ok(edits)
+    }
+
+    fn live_contract_bytes(&self, player: &Player) -> Option<[u8; TERMS_SIZE]> {
+        if self.release_edits.contains_key(&player.id) {
+            return None;
+        }
+        let record = player.contracts.primary?.terms?;
+        Some(
+            self.contract_edits
+                .get(&player.id)
+                .copied()
+                .unwrap_or(record.raw),
+        )
     }
 
     pub fn contract_terms(
@@ -4254,6 +4275,7 @@ impl Session {
         if !self.has_pending_changes() {
             return Err(invalid("Prepare ao menos uma alteração antes de exportar."));
         }
+        self.validate_movement_export()?;
         self.validate_completed_clause_edits()?;
         let filename = destination
             .file_name()
