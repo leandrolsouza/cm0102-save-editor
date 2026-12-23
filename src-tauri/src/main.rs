@@ -2190,15 +2190,18 @@ struct CompetitionCalendar {
     state_entries: Option<[Vec<ClubOptionItem>; 3]>,
     state_pending: bool,
     allocations: Vec<AllocationItem>,
+    uefa_repair: Option<(ClubOptionItem, bool)>,
     qualification_season: Option<i16>,
     qualification: Vec<QualificationItem>,
     ranking: Vec<u8>,
     ranking_pending: bool,
+    final_standings: bool,
     entries: Option<CupEntriesItem>,
     movement: Option<MovementItem>,
     extra_promotion: Option<[ClubOptionItem; 3]>,
     extra_promotion_pending: bool,
     standings: Vec<StandingItem>,
+    group_labels: Option<[&'static str; 2]>,
     groups: Option<[Vec<ClubOptionItem>; 2]>,
     phases: Vec<String>,
     clubs: usize,
@@ -2317,6 +2320,9 @@ async fn competition_calendar(
                         unconfirmed: row.unconfirmed,
                     })
                     .collect(),
+                uefa_repair: calendar
+                    .uefa_repair
+                    .map(|(club, pending)| (ClubOptionItem(club), pending)),
                 qualification_season: calendar.qualification_season,
                 qualification: calendar
                     .qualification
@@ -2330,6 +2336,7 @@ async fn competition_calendar(
                     .collect(),
                 ranking: calendar.ranking,
                 ranking_pending: calendar.ranking_pending,
+                final_standings: calendar.final_standings,
                 entries: calendar.entries.map(|r| CupEntriesItem {
                     selected: r.selected,
                     options: r
@@ -2370,6 +2377,7 @@ async fn competition_calendar(
                         pending: row.pending,
                     })
                     .collect(),
+                group_labels: calendar.group_labels,
                 groups: calendar
                     .groups
                     .map(|pair| pair.map(|group| group.into_iter().map(ClubOptionItem).collect())),
@@ -2397,6 +2405,23 @@ fn stage_uefa_quota(
 ) -> Result<Vec<ClubChangeItem>, String> {
     editor.use_session(|save| {
         save.stage_uefa_quota(competition, donor, recipient)
+            .map_err(|error| error.to_string())?;
+        Ok(save
+            .club_changes()
+            .into_iter()
+            .map(ClubChangeItem)
+            .collect())
+    })
+}
+
+#[tauri::command]
+fn stage_uefa_repair(
+    competition: i32,
+    entrant: i32,
+    editor: State<Editor>,
+) -> Result<Vec<ClubChangeItem>, String> {
+    editor.use_session(|save| {
+        save.stage_uefa_repair(competition, entrant)
             .map_err(|error| error.to_string())?;
         Ok(save
             .club_changes()
@@ -4379,6 +4404,7 @@ fn main() {
             league_impacts,
             stage_fixture_date,
             stage_uefa_quota,
+            stage_uefa_repair,
             stage_qualification_swap,
             stage_state_entries,
             stage_cup_entries,

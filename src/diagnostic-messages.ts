@@ -1,5 +1,6 @@
 // Diagnósticos do núcleo e da ponte Tauri. Os nomes e números capturados são parâmetros.
 export const diagnosticMessages: Readonly<Record<string, string>> = {
+  "A inscrição da Copa da UEFA não pode ser restaurada.": "This UEFA Cup entry cannot be restored.",
   "Escolha países diferentes e mantenha entre zero e quatro vagas por país.": "Choose different countries and keep each allocation between zero and four places.",
   "As vagas de classificação não estão disponíveis para esta troca.": "These qualification places are not available for exchange.",
   "Troca de classificação pendente indisponível.": "Pending qualification swap unavailable.",

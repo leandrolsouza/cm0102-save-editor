@@ -4,6 +4,7 @@ import { boundText, copy, displayDate, displayInteger, displayMoney, displayNumb
 // in the relevant fields. Names of clubs, people, places and competitions are save data.
 const english: Readonly<Record<string, string>> = {
   "Cotas por país nesta temporada": "Country quotas this season",
+  "Vaga na preliminar": "Qualifying place",
   "Vaga direta": "Direct entry",
   "Critérios de desempate": "Tiebreakers",
   "Saldo de gols": "Goal difference",

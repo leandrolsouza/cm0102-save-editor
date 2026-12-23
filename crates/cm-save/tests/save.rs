@@ -33,6 +33,9 @@ impl Drop for FixtureDir {
     fn drop(&mut self) {
         for name in [
             "test.sav",
+            "missing.sav",
+            "repaired.sav",
+            "bad.sav",
             "tsigalko_original.sav",
             "tsigalko_peak.sav",
             "madeira_original.sav",
@@ -9046,6 +9049,108 @@ fn uefa_pre_draw_swap_keeps_reserved_places_and_both_club_links() {
     reopened.discard();
     assert!(!reopened.has_pending_changes());
     assert_eq!(fs::read(source).unwrap(), bytes);
+    let check_repair = |valid: &[u8], slot: usize| {
+        let dir = FixtureDir::new();
+        let path = dir.0.join("missing.sav");
+        let repaired = dir.0.join("repaired.sav");
+        let mut missing = valid.to_vec();
+        put32(&mut missing, slot, -1);
+        fs::write(&path, &missing).unwrap();
+        let mut test = Session::open(&path).unwrap();
+        let candidate = |s: &mut Session| {
+            s.competition_calendar(328, None, false, 0)
+                .unwrap()
+                .uefa_repair
+                .map(|(c, p)| (c.id, p))
+        };
+        assert_eq!(candidate(&mut test), Some((83, false)));
+        assert!(test.stage_uefa_repair(328, 84).is_err());
+        assert!(test.stage_uefa_repair(327, 83).is_err());
+        assert!(test.stage_qualification_swap(328, 83, 1).is_err());
+        let before = test.player(121).unwrap().abilities;
+        test.stage(121, Abilities { ca: 153, ..before }).unwrap();
+        test.stage_uefa_repair(328, 83).unwrap();
+        assert_eq!(candidate(&mut test), Some((83, true)));
+        assert!(test.export(&path).is_err());
+        assert_eq!(test.club_changes()[0].field, "qualification_repair");
+        test.undo_club_field(-328, "qualification_repair", None)
+            .unwrap();
+        assert!(test.has_pending_changes());
+        assert_eq!(candidate(&mut test), Some((83, false)));
+        test.stage(121, before).unwrap();
+        assert!(!test.has_pending_changes());
+        test.stage_uefa_repair(328, 83).unwrap();
+        test.export(&repaired).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), missing);
+        assert_eq!(fs::read(&repaired).unwrap(), valid);
+        let mut reopened = Session::open(&repaired).unwrap();
+        assert_eq!(candidate(&mut reopened), None);
+        reopened.stage_qualification_swap(328, 83, 1).unwrap();
+        for (pos, value) in [(slot + 6, -1), (slot + 4, 0), (slot, 84), (slot + 6, 83)] {
+            let mut invalid = missing.clone();
+            put32(&mut invalid, pos, value);
+            let bad = dir.0.join("bad.sav");
+            fs::write(&bad, invalid).unwrap();
+            assert!(
+                Session::open(&bad)
+                    .unwrap()
+                    .stage_uefa_repair(328, 83)
+                    .is_err()
+            );
+        }
+    };
+    let check_main_entry = |valid: &[u8], entries: usize| {
+        let dir = FixtureDir::new();
+        let path = dir.0.join("missing.sav");
+        for (slot, permitted) in [(1, true), (82, false), (83, true), (117, true)] {
+            let mut missing = valid.to_vec();
+            put32(&mut missing, entries + slot * 6, -1);
+            fs::write(&path, &missing).unwrap();
+            let mut save = Session::open(&path).unwrap();
+            if !permitted {
+                assert!(save.stage_uefa_repair(328, slot as i32).is_err());
+                continue;
+            }
+            let repair = save
+                .competition_calendar(328, None, false, 0)
+                .unwrap()
+                .uefa_repair
+                .unwrap()
+                .0;
+            assert_eq!(repair.id, slot as i32);
+            assert_eq!(
+                repair.detail.as_deref(),
+                Some(if slot < 82 { "qualifying" } else { "direct" })
+            );
+            save.stage_uefa_repair(328, repair.id).unwrap();
+            let dest = dir.0.join(match slot {
+                1 => "test.sav",
+                83 => "copy.sav",
+                _ => "repaired.sav",
+            });
+            save.export(&dest).unwrap();
+            assert_eq!(fs::read(dest).unwrap(), valid);
+        }
+    };
+    check_main_entry(&bytes, c + entries);
+    check_repair(&bytes, c + byes);
+    for (pos, value) in [
+        (c + entries + 12, -1),
+        (c + byes, -1),
+        (c + entries + 118 * 6, 1),
+        (c + entries + 6 + 4, 1),
+        (team + 581 + 479, 1),
+        (f + 4, 328),
+    ] {
+        let mut invalid = bytes.clone();
+        put32(&mut invalid, c + entries + 6, -1);
+        put32(&mut invalid, pos, value);
+        let path = dir.0.join("malformed.sav");
+        fs::write(&path, invalid).unwrap();
+        let mut save = Session::open(&path).unwrap();
+        assert!(save.stage_uefa_repair(328, 1).is_err());
+        assert!(!save.has_pending_changes());
+    }
     // Keep entry changes independent of the 51 national place counts.
     assert!(session.stage_uefa_quota(328, 61, 74).is_err());
     {
@@ -9185,6 +9290,19 @@ fn uefa_pre_draw_swap_keeps_reserved_places_and_both_club_links() {
         let idx = Index::open(&next).unwrap();
         let current_base = idx.block(current_name).unwrap().offset as usize + start;
         let club_start = idx.block("club.dat").unwrap().offset as usize;
+        check_main_entry(&expected, current_base + 884);
+        check_repair(&expected, current_base + 9399);
+        for slot in [0, 8] {
+            if stats == 117 && slot == 8 {
+                continue;
+            }
+            let mut missing = expected.clone();
+            put32(&mut missing, current_base + 884 + slot * 6, -1);
+            let path = dir.0.join("missing.sav");
+            fs::write(&path, missing).unwrap();
+            let mut save = Session::open(&path).unwrap();
+            assert!(save.stage_uefa_repair(328, slot as i32).is_err());
+        }
         put32(&mut expected, current_base + 884 + 6, 83);
         put32(&mut expected, current_base + 884 + 83 * 6, 1);
         put32(&mut expected, current_base + 9399, 1);
@@ -9411,12 +9529,18 @@ fn completed_english_tiers() -> (Vec<u8>, Vec<usize>) {
             put32(&mut game, 0, division);
             put32(&mut game, 12, home + shift);
             put32(&mut game, 16, away + shift);
-            put32(&mut game, 40, 2001 + (330 << 16));
+            let day = match stage {
+                133 => 320,
+                134 => 325,
+                _ => 330,
+            };
+            put32(&mut game, 40, 2001 + (day << 16));
             put32(&mut game, 44, 2001);
             game[48] = stage;
             game[50] = 160;
             game[52] = u8::from(stage == 150);
             game[67] = if stage == 133 { 2 } else { 1 };
+            game[71..75].fill(255);
             calendar.extend(game);
         }
     }
@@ -9495,6 +9619,13 @@ fn fourth_promotion_requires_completed_playoffs_and_updates_both_flags_atomicall
     let rebuilt = Index::read(Cursor::new(&input), input.len() as u64).unwrap();
     fs::write(&source, &input).unwrap();
     let mut save = Session::open(&source).unwrap();
+    let calendar = save.competition_calendar(7, None, false, 0).unwrap();
+    assert!(calendar.final_standings);
+    assert_eq!(calendar.standings.len(), 20);
+    assert!(calendar.extra_promotion.is_some());
+    assert!(calendar.movement.is_none());
+    assert!(save.stage_points_deduction(7, 0, 4).is_err());
+    assert!(save.stage_league_ranking(7, vec![2, 1, 3]).is_err());
     assert!(save.stage_extra_promotion(23, 16).is_err());
     assert!(save.stage_extra_promotion(22, 19).is_err());
     save.stage_extra_promotion(22, 16).unwrap();
@@ -9524,6 +9655,9 @@ fn fourth_promotion_requires_completed_playoffs_and_updates_both_flags_atomicall
         (last + 16, 24),
         (last + 48, 134),
         (last - 79 + 68, 255),
+        (last - 79 + 67, 3),  // A losing semifinalist cannot play the final.
+        (last - 79 + 67, 2),  // Tied aggregate without a decider.
+        (last - 79 + 42, 75), // Return leg after the final.
     ] {
         let mut bad = input.clone();
         bad[pos] = value;
@@ -9534,6 +9668,28 @@ fn fourth_promotion_requires_completed_playoffs_and_updates_both_flags_atomicall
                 .stage_extra_promotion(22, 16)
                 .is_err(),
             "{pos}"
+        );
+    }
+    // Club 23 wins the first leg 2–0. A 2–0 return needs extra time,
+    // then penalties if the aggregate is still level.
+    let second = last - 79;
+    for (scores, eligible) in [
+        ([2, 1, 255, 255], true),
+        ([3, 0, 255, 255], false),
+        ([2, 0, 4, 5], true),
+        ([2, 0, 5, 4], false),
+        ([2, 0, 4, 4], false),
+        ([255, 255, 4, 5], false),
+    ] {
+        let mut tie = input.clone();
+        tie[second + 67] = 2;
+        tie[second + 71..second + 75].copy_from_slice(&scores);
+        fs::write(&source, tie).unwrap();
+        let mut save = Session::open(&source).unwrap();
+        assert_eq!(
+            save.stage_extra_promotion(22, 16).is_ok(),
+            eligible,
+            "{scores:?}"
         );
     }
     // The old header edit marked four relegations but supplied only three promotions.

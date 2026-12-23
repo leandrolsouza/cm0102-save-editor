@@ -1,5 +1,13 @@
 # Release Notes
 
+## 5.1.0
+
+- Swap clubs between groups in the Argentine top division in Restructures 26/27 V1.1. The editor updates both phases and the aggregate table together before play starts. Both phases must have the same two groups of 15 clubs.
+- Review the final English top-flight standings before rollover. Compare saved positions and projected rankings while points and tiebreakers are locked.
+- Check both English playoff semifinals before offering an extra promotion place. The editor now checks the aggregate score, extra time and penalties against the clubs that reached the final.
+- Restore a single missing UEFA Cup registration before the 2001 or 2002 draw in official CM 3.9.68. The editor checks the club, statistics and entry lists before offering a repair. Reopen the exported copy before changing allocations or swapping places.
+- See [compatibility notes](docs/compatibility.md) for the 2001 and 2002 UEFA Cup draws, rescheduled matches, state championship registrations and changes to legend ratings as a career progresses.
+
 ## 5.0.0
 
 - Open **Quick actions** from any player tab to transform a player, copy attributes or sign them for a managed club. Preview a next-day transfer at the club’s asking price with the current weekly wage and a five-year contract. Edit the terms before staging or open an existing agreement.

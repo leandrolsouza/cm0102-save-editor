@@ -219,6 +219,25 @@ The **Competitions** preview supports browsing, preseason group exchanges in Arg
 
 The compatibility matrix will identify which rules live in the save and which depend on the executable. Tests must include at least one league and one cup in the original 3.9.68, plus competitions advertised as supported in patches. Compressed save support can ship independently of v5.0.
 
+## v5.1.0 — Competition editing and in-game validation
+
+Version 5.0.0 shipped all five squad reports and a preview of Competitions. Keep unsupported rules read-only or available for simulation only. Track results separately for official CM 3.9.68 and Restructures 26/27 V1.1 in the [validation matrix](docs/release-validation.md).
+
+**5.1.0 scope.** The editor can restore a single missing qualifying or direct registration in the 2001 and 2002 UEFA Cup and checks English semifinal scores before offering an extra promotion. The [2001 game check](docs/release-validation.md#copa-da-uefa-e-supertaça-inglesa-em-2001) confirmed the draw, a restored direct place and both Charity Shield replacements. All [24 legend profiles](docs/release-validation.md#perfis-de-lendas-em-2001) retained potential ability and positions after 49 days. The [2002 draw](docs/release-validation.md#sorteio-da-copa-da-uefa-em-2002) confirmed a restored qualifying place and a direct entry swap. CM recalculated national quotas at rollover and played the Charity Shield on the revised date.
+
+In Restructures, CM played both Super Cups and the rescheduled league match. All 20 [final Premier League positions](docs/release-validation.md#premier-league-e-supertaças-no-restructures) matched the projection. Deductions and tiebreakers reset at rollover. The [Brazilian state tests](docs/release-validation.md#estaduais-de-2028-no-restructures) confirmed both new calendars. CM may reassign individual clubs when it builds next season's groups. The [Argentine swap](docs/release-validation.md#grupos-da-primeira-divisão-argentina) persisted in both schedules and the overall table after five matches per club. Second-phase results remain untested.
+
+| Priority | Scope | Acceptance criteria |
+| --- | --- | --- |
+| 1. Entrants and groups | Restore one missing qualifying or direct UEFA Cup entry before the draw. Swap Argentine top-flight clubs across both phases before play starts. | Require independent evidence of eligibility and capacity. Reject duplicates, conflicting records and played fixtures. Preserve reserved slots, unrelated edits and earlier seasons. Check byte differences, undo and export failure. |
+| 2. UEFA Cup | Validate direct and qualifying swaps, restored entries and national quota transfers in 2001 and 2002. | Check both rounds after the draw, the protected entrant and country totals. Compare the next annual allocation with a control career and document any reset. |
+| 3. Promotion and relegation | Keep regular-season changes to the fixed English playoff cutoff in simulation. Check both semifinal winners before exporting a post-final promotion. | Verify playoff participants, winner, relegations and next season’s full schedules across linked divisions before enabling changes. Retest post-final edits. |
+| 4. Finals and state championships | Validate Super Cup replacements and date changes, plus multiple Mineiro and Paranaense registration changes and vacancy repairs. | Confirm opponents, dates and results in CM. Verify both new 12-club schedules and unchanged national divisions after rollover. |
+| 5. Restructures | Test league and cup rescheduling, deductions and tiebreakers. | Compare played dates, tied positions and final standings with projections. Record which rules reset at rollover. |
+| 6. CM legends | Complete in-game tests for both profiles of all 12 legends. | Check selected attributes, positions and goalkeeper fields, preservation of excluded fields and career progression for each profile. |
+
+For each supported write, open the exported copy in the target game, confirm the change, advance the career, save again and reopen that save in the editor. Record pending checks separately from confirmed results.
+
 ## v6.0.0 — Batch editing and save comparison
 
 | Milestone | Deliverable | Acceptance criteria |

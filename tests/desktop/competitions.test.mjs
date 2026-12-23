@@ -3,7 +3,29 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openEditor, selectFiles } from "./editor.mjs";
-import { competitionSave } from "./save-fixture.mjs";
+import { competitionSave, uefaSave } from "./save-fixture.mjs";
+
+test("restoring a missing UEFA qualifier changes only the vacant registration", async t => {
+  const { page, directory } = await openEditor(t);
+  const source = join(directory, "vacancy.sav");
+  const copy = join(directory, "restored.sav");
+  const original = uefaSave();
+  await writeFile(source, original);
+  await selectFiles(page, source, [copy]);
+  await page.locator('[data-action="open"]').first().click();
+  await page.locator('[data-nav="competitions"]').click();
+  await page.locator("#comp-search").fill("UEFA");
+  await page.locator('[data-competition="328"]').click();
+  await page.getByText("Qualifying round · 2001 · Club 1", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Restore entry" }).click();
+  await page.locator('[data-review-club-field="qualification_repair"]').waitFor();
+  assert.equal(await page.locator("#review-count").textContent(), "1");
+  await page.getByRole("button", { name: "Export copy", exact: true }).click();
+  await page.getByRole("button", { name: "Open copy", exact: true }).click();
+  await page.getByText("restored.sav", { exact: true }).waitFor();
+  assert.deepEqual(await readFile(source), original);
+  assert.deepEqual(await readFile(copy), uefaSave(false));
+});
 
 test("rescheduling checks both clubs across competitions and follows the new date in review", async t => {
   const { page, directory } = await openEditor(t);

@@ -36,15 +36,18 @@ pub struct CompetitionCalendar {
     pub state_entries: Option<[Vec<ClubOption>; 3]>,
     pub state_pending: bool,
     pub allocations: Vec<QualificationAllocation>,
+    pub uefa_repair: Option<(ClubOption, bool)>,
     pub qualification_season: Option<i16>,
     pub qualification: Vec<QualificationPair>,
     pub ranking: Vec<u8>,
     pub ranking_pending: bool,
+    pub final_standings: bool,
     pub entries: Option<CupEntryOptions>,
     pub movement: Option<MovementRule>,
     pub extra_promotion: Option<[ClubOption; 3]>,
     pub extra_promotion_pending: bool,
     pub standings: Vec<CompetitionStanding>,
+    pub group_labels: Option<[&'static str; 2]>,
     pub groups: Option<[Vec<ClubOption>; 2]>,
     pub phases: Vec<String>,
     pub clubs: usize,
@@ -154,9 +157,17 @@ impl Session {
         }
     }
 
+    pub(super) fn group_labels(id: i32) -> Option<[&'static str; 2]> {
+        match id {
+            63 => Some(["1085 / 1093", "1086 / 1094"]),
+            64 | 106 => Some(["1055", "1056"]),
+            _ => None,
+        }
+    }
+
     pub(super) fn competition_groups(&mut self, id: i32) -> Result<Option<[Vec<ClubOption>; 2]>> {
         let profiles = &self.club_profiles;
-        if !matches!(id, 64 | 106)
+        if Self::group_labels(id).is_none()
             || profiles.division_swap.is_some()
             || profiles.state_swap.is_some()
             || !profiles.fixture_edits.is_empty()
@@ -205,13 +216,13 @@ impl Session {
         else {
             return Ok(None);
         };
-        let Ok(groups): std::result::Result<[BTreeSet<i32>; 2], _> = preseason.groups.try_into()
-        else {
+        let Some(groups) = preseason.swap_groups(id) else {
             return Ok(None);
         };
         let choices = groups.map(|group| {
             let mut entries: Vec<_> = group
-                .into_iter()
+                .iter()
+                .copied()
                 .filter(|id| preseason.eligible.contains(id))
                 .filter_map(|id| self.club(id))
                 .filter(|c| profiles.division_swap_tier(c).is_some())
@@ -386,14 +397,20 @@ impl Session {
                     .zip(today)
                     .is_some_and(|(format, date)| year == format.season_year(date))
             });
-        let CheckedStandings {
-            rows: standings,
-            conflict: standings_conflict,
-        } = if current {
+        let mut checked = if current {
             self.check_standings(id, false)?
         } else {
             CheckedStandings::default()
         };
+        // Display the completed English top flight without enabling regular-season edits.
+        let editable_count = checked.rows.len();
+        if current && id == 7 && editable_count == 0 && checked.conflict.is_none() {
+            checked = self.check_standings(id, true)?;
+        }
+        let CheckedStandings {
+            rows: standings,
+            conflict: standings_conflict,
+        } = checked;
         let mut ranking = self
             .verified_ranking(id, standings.len())?
             .map(|(_, keys)| keys)
@@ -420,19 +437,23 @@ impl Session {
                 None
             },
             state_pending: self.club_profiles.state_swap.is_some(),
+            uefa_repair: qualification
+                .repair
+                .map(|(club, _)| (club, self.club_profiles.uefa_repair.is_some())),
             qualification_season: qualification.season,
             qualification: qualification.pairs,
             allocations: qualification.allocations,
             ranking,
             ranking_pending,
+            final_standings: editable_count == 0 && !standings.is_empty(),
             entries: entries.filter(|cup| {
                 !self.club_profiles.fixture_edits.contains_key(&cup.key)
                     && phase.is_none_or(|_| selected_season == u16::try_from(cup.date.year()).ok())
             }),
-            movement: self.movement_rule(id, standings.len())?,
+            movement: self.movement_rule(id, editable_count)?,
             extra_promotion: if current
                 && (7..=9).contains(&id)
-                && standings.is_empty()
+                && editable_count == 0
                 && standings_conflict.is_none()
             {
                 self.extra_promotion_plan(id)?.map(|plan| plan.clubs)
@@ -441,6 +462,7 @@ impl Session {
             },
             standings_conflict,
             extra_promotion_pending: self.club_profiles.extra_promotions.contains_key(&id),
+            group_labels: Self::group_labels(id),
             groups: if current {
                 self.competition_groups(id)?
             } else {
@@ -1399,6 +1421,43 @@ struct FinalTable {
     winner: Option<usize>,
 }
 
+// Scores after extra time replace the second leg score. Penalties decide a
+// tied aggregate without adding goals to it. The final has no first leg.
+fn playoff_winner(game: &Fixture, first: Option<&Fixture>) -> Option<i32> {
+    let [mut home, mut away] = [0u16; 2];
+    if let Some(leg) = first {
+        if (leg.home, leg.away) != (game.away, game.home)
+            || leg.date? >= game.date?
+            || leg.result[..2].iter().any(|&v| v >= 254)
+        {
+            return None;
+        }
+        home = u16::from(leg.result[1]);
+        away = u16::from(leg.result[0]);
+    }
+    let decide = |a: u16, b: u16| match a.cmp(&b) {
+        std::cmp::Ordering::Greater => Some(game.home),
+        std::cmp::Ordering::Less => Some(game.away),
+        std::cmp::Ordering::Equal => None,
+    };
+    for [a, b] in [
+        [game.result[0], game.result[1]],
+        [game.tiebreak[0], game.tiebreak[1]],
+    ] {
+        if a >= 254 || b >= 254 {
+            return None;
+        }
+        if let Some(winner) = decide(home + u16::from(a), away + u16::from(b)) {
+            return Some(winner);
+        }
+    }
+    let [_, _, a, b] = game.tiebreak;
+    if a >= 254 || b >= 254 {
+        return None;
+    }
+    decide(u16::from(a), u16::from(b))
+}
+
 impl Session {
     fn english_final_table(&mut self, id: i32, repair: bool) -> Result<Option<FinalTable>> {
         use super::DivisionSwapFormat;
@@ -1415,8 +1474,9 @@ impl Session {
             return Ok(None);
         }
         let mut valid = true;
-        let mut semifinalists = BTreeSet::new();
-        let mut final_winner = None;
+        let mut first_legs = Vec::with_capacity(2);
+        let mut second_legs = Vec::with_capacity(2);
+        let mut final_game = None;
         visit_calendar(
             &mut self.source,
             &self.club_profiles.fixture_files,
@@ -1429,28 +1489,9 @@ impl Session {
                 }
                 match (game.stage, game.marker, game.round) {
                     (0, 255, _) => {}
-                    (160, 0, 133) if id > 7 => {
-                        semifinalists.insert((game.home.min(game.away), game.home.max(game.away)));
-                    }
-                    (160, 0, 134) if id > 7 => {}
-                    (160, 0, 150) if id > 7 => {
-                        let mut score = [game.result[0], game.result[1]];
-                        for pair in game.tiebreak.as_chunks::<2>().0 {
-                            if score[0] != score[1] {
-                                break;
-                            }
-                            if pair[0] < 254 && pair[1] < 254 {
-                                score = *pair;
-                            }
-                        }
-                        if score[0] != score[1] {
-                            final_winner = Some(if score[0] > score[1] {
-                                game.home
-                            } else {
-                                game.away
-                            });
-                        }
-                    }
+                    (160, 0, 133) if id > 7 && first_legs.len() < 2 => first_legs.push(game),
+                    (160, 0, 134) if id > 7 && second_legs.len() < 2 => second_legs.push(game),
+                    (160, 0, 150) if id > 7 && final_game.is_none() => final_game = Some(game),
                     _ => valid = false,
                 }
                 Ok(())
@@ -1461,13 +1502,31 @@ impl Session {
         }
         let mut expected = vec![255; size];
         let winner = if direct > 0 {
+            let Some(final_game) = final_game else {
+                return Ok(None);
+            };
+            let mut finalists = BTreeSet::new();
             for i in 0..2 {
                 let a = rows[direct + i].id;
                 let b = rows[direct + 3 - i].id;
-                if !semifinalists.contains(&(a.min(b), a.max(b))) {
+                let pair = |g: &&Fixture| (g.home, g.away) == (a, b) || (g.home, g.away) == (b, a);
+                let (Some(first), Some(second)) =
+                    (first_legs.iter().find(pair), second_legs.iter().find(pair))
+                else {
+                    return Ok(None);
+                };
+                if second.date >= final_game.date {
                     return Ok(None);
                 }
+                let Some(winner) = playoff_winner(second, Some(first)) else {
+                    return Ok(None);
+                };
+                finalists.insert(winner);
             }
+            if finalists != BTreeSet::from([final_game.home, final_game.away]) {
+                return Ok(None);
+            }
+            let final_winner = playoff_winner(&final_game, None);
             let Some(index) = (direct..direct + 4).find(|&i| Some(rows[i].id) == final_winner)
             else {
                 return Ok(None);

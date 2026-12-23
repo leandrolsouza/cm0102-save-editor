@@ -32,6 +32,7 @@ pub struct QualificationAllocation {
 #[derive(Default)]
 pub(super) struct Qualification {
     pub(super) season: Option<i16>,
+    pub(super) repair: Option<(ClubOption, u64)>,
     pub(super) pairs: Vec<QualificationPair>,
     pub(super) allocations: Vec<QualificationAllocation>,
 }
@@ -173,9 +174,16 @@ impl Session {
                 return Ok(Qualification::default());
             }
         }
+        // A missing main entry is recoverable only if exactly one statistics
+        // record is unmatched. Do not infer the ambiguous last code-2 place.
+        let mut unmatched = members.clone();
+        for i in 0..TOTAL {
+            unmatched.remove(&i32_at(&b, entries + i * 6));
+        }
         let mut registered = BTreeSet::new();
         let mut protected = BTreeSet::new();
         let mut slots = Vec::with_capacity(TOTAL);
+        let mut repair = None;
         for i in 0..145 {
             let entry = entries + i * 6;
             let id = i32_at(&b, entry);
@@ -185,6 +193,18 @@ impl Session {
                 }
                 continue;
             }
+            let id = if id == -1 {
+                if i == DRAWN || unmatched.len() != 1 || repair.is_some() {
+                    return Ok(Qualification::default());
+                }
+                let Some(candidate) = unmatched.pop_first().filter(|id| *id >= 0) else {
+                    return Ok(Qualification::default());
+                };
+                repair = Some((candidate, block.offset + entry as u64, i < DRAWN));
+                candidate
+            } else {
+                id
+            };
             let code = if i < DIRECT_START { 2 } else { 1 };
             if !members.remove(&id) {
                 protected.insert(i);
@@ -194,7 +214,13 @@ impl Session {
             }
             if i >= DIRECT_START {
                 let bye = byes + (i - DIRECT_START) * 6;
-                if i32_at(&b, bye) != id || b[bye + 4] != 3 {
+                let linked = i32_at(&b, bye);
+                if linked == -1 && repair.is_none() {
+                    repair = Some((id, block.offset + bye as u64, false));
+                } else if linked != id {
+                    return Ok(Qualification::default());
+                }
+                if b[bye + 4] != 3 {
                     return Ok(Qualification::default());
                 }
             }
@@ -228,6 +254,23 @@ impl Session {
                 .eq(expected_missing.iter().copied())
         {
             return Ok(Qualification::default());
+        }
+        // Offer a repair only after every registration, statistic and club link
+        // has been checked. Keep swaps and quota edits disabled until re-open.
+        if let Some((id, offset, preliminary)) = repair {
+            let club = &self.clubs[self.club_lookup[&id]];
+            return Ok(Qualification {
+                season: Some(year),
+                repair: Some((
+                    ClubOption {
+                        id,
+                        label: club.name.clone(),
+                        detail: Some(if preliminary { "qualifying" } else { "direct" }.into()),
+                    },
+                    offset,
+                )),
+                ..Default::default()
+            });
         }
         let country_name = |id| {
             self.countries
@@ -337,7 +380,25 @@ impl Session {
             season: Some(year),
             pairs,
             allocations,
+            repair: None,
         })
+    }
+
+    pub fn stage_uefa_repair(&mut self, competition: i32, entrant: i32) -> Result<()> {
+        let Some((club, offset)) = self
+            .qualification_pairs()?
+            .repair
+            .filter(|(club, _)| competition == UEFA_CUP && club.id == entrant)
+        else {
+            return Err(invalid(
+                "A inscrição da Copa da UEFA não pode ser restaurada.",
+            ));
+        };
+        self.club_profiles.uefa_repair = Some((
+            club,
+            Patch::bytes(offset, (-1i32).to_le_bytes(), entrant.to_le_bytes()),
+        ));
+        Ok(())
     }
 
     pub fn stage_uefa_quota(&mut self, competition: i32, donor: i32, recipient: i32) -> Result<()> {
@@ -483,6 +544,30 @@ impl Session {
                     rival_batch: None,
                 }
             })
+            .chain(self.club_profiles.uefa_repair.iter().map(|(club, _)| {
+                ClubChange {
+                    id: -UEFA_CUP,
+                    name: self.club_profiles.divisions[&UEFA_CUP].label.clone(),
+                    field: "qualification_repair".into(),
+                    label: if club.detail.as_deref() == Some("qualifying") {
+                        "Vaga na preliminar"
+                    } else {
+                        "Vaga direta"
+                    }
+                    .into(),
+                    section: HISTORY,
+                    before: "—".into(),
+                    after: club.label.clone(),
+                    ground_id: None,
+                    ground_name: None,
+                    ground_clubs: vec![],
+                    honour_id: None,
+                    honour_competition: None,
+                    honour_clubs: vec![],
+                    staff_renewal_batch: None,
+                    rival_batch: None,
+                }
+            }))
     }
 }
 

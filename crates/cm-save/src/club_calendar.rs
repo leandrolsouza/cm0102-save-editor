@@ -1759,6 +1759,18 @@ pub(super) struct GroupedPreseason {
     patches: Vec<Patch>,
 }
 
+impl GroupedPreseason {
+    // Both Argentine top-flight phases must preserve the same partition.
+    // The aggregate table is updated separately by grouped_preseason.
+    pub(super) fn swap_groups(&self, division: i32) -> Option<[&BTreeSet<i32>; 2]> {
+        match (division, self.groups.as_slice()) {
+            (63, [a, b, c, d]) if a == c && b == d => Some([a, b]),
+            (64 | 106, [a, b]) => Some([a, b]),
+            _ => None,
+        }
+    }
+}
+
 pub(super) fn grouped_preseason(
     input: &mut (impl Read + Seek),
     calendars: &[(u16, Block)],
@@ -1915,7 +1927,7 @@ pub(super) fn preseason_division_swap(
         .map(|side| format.uses_groups(side.division));
     let same_division = sides[0].division == sides[1].division;
     if same_division
-        && (!matches!(sides[0].division, 64 | 106)
+        && (!matches!(sides[0].division, 63 | 64 | 106)
             || sides[0].club == sides[1].club
             || !grouped[0]
             || reschedule.is_some())
@@ -1937,10 +1949,11 @@ pub(super) fn preseason_division_swap(
                 return Ok(None);
             };
             if same_division
-                && (preseason.groups.len() != 2
-                    || preseason.groups.iter().any(|members| {
+                && preseason.swap_groups(side.division).is_none_or(|groups| {
+                    groups.iter().any(|members| {
                         members.contains(&side.club) == members.contains(&sides[1 - i].club)
-                    }))
+                    })
+                })
             {
                 return Ok(None);
             }
@@ -2168,6 +2181,24 @@ fn read_field<const SIZE: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn argentine_group_swaps_require_both_phases_to_agree() {
+        let mut draw = GroupedPreseason {
+            groups: vec![BTreeSet::from([1, 2]), BTreeSet::from([3, 4])],
+            eligible: BTreeSet::new(),
+            patches: vec![],
+        };
+        assert!(draw.swap_groups(63).is_none());
+        assert!(draw.swap_groups(64).is_some());
+        assert!(draw.swap_groups(367).is_none());
+        draw.groups.extend_from_within(..);
+        assert!(draw.swap_groups(63).is_some());
+        assert!(draw.swap_groups(106).is_none());
+        draw.groups[2] = BTreeSet::from([1, 4]);
+        draw.groups[3] = BTreeSet::from([2, 3]);
+        assert!(draw.swap_groups(63).is_none());
+    }
     use crate::date::Date;
 
     #[test]
@@ -2967,6 +2998,97 @@ mod tests {
         let away = 4 + 15 * FIXTURE_SIZE as usize + 16;
         calendar[away..away + 4].copy_from_slice(&10_i32.to_le_bytes());
         assert!(read(&calendar, RoundRobin::BrazilianSecondTier).is_none());
+    }
+
+    #[test]
+    fn argentine_top_flight_moves_both_phases_and_the_aggregate_together() {
+        use std::io::Cursor;
+        let name = "Primera División Argentina_63.tmp";
+        let state = 92 + 30 * 118 + 16 + 1440;
+        let size = state + 23214 + 30 * 59 + 4 + 30 * 29 * 14;
+        let mut bytes = vec![0; size];
+        let encoded = b"Primera Divisi\xf3n Argentina_63.tmp";
+        bytes[..encoded.len()].copy_from_slice(encoded);
+        bytes[80] = 1;
+        bytes[84] = 30;
+        bytes[88] = 30;
+        bytes[state + LEAGUE_YEAR_OFFSET..][..2].copy_from_slice(&2027_u16.to_le_bytes());
+        bytes[state + LEAGUE_ID_OFFSET] = 63;
+        for club in 0..30 {
+            bytes[92 + 118 * club] = club as u8;
+        }
+        bytes.extend(420_u32.to_le_bytes());
+        for (start, first, count, tag, marker) in [
+            (1071, 0, 15, 1085_u16, 255),
+            (11250, 15, 15, 1086, 1),
+            (6165, 0, 15, 1093, 0),
+            (16335, 15, 15, 1094, 2),
+            (23214, 0, 30, 0, 0),
+        ] {
+            let opponents = state + start + count * 59;
+            bytes[opponents] = 1;
+            for i in 0..count {
+                let row = state + start + i * 59;
+                bytes[row] = (first + i) as u8;
+                bytes[row + 4] = i as u8;
+                for (k, j) in (0..count).filter(|&j| i != j).enumerate() {
+                    bytes[opponents + 4 + (i * (count - 1) + k) * 14] = (first + j) as u8;
+                    if tag == 0 || i > j {
+                        continue;
+                    }
+                    let mut game = [0; FIXTURE_SIZE as usize];
+                    game[0] = 63;
+                    game[8..12].fill(255);
+                    game[12] = (first + i) as u8;
+                    game[16] = (first + j) as u8;
+                    game[40..42].copy_from_slice(&2027_u16.to_le_bytes());
+                    game[42] = 30 + ((i + j) % 15) as u8 + 100 * u8::from(tag >= 1093);
+                    game[44..46].copy_from_slice(&2027_u16.to_le_bytes());
+                    game[50..52].copy_from_slice(&tag.to_le_bytes());
+                    game[66] = marker;
+                    game[67..71].fill(255);
+                    bytes.extend(game);
+                }
+            }
+        }
+        let swap = |data: &[u8], other| {
+            let sides = [0, other].map(|club| DivisionSwapSide {
+                division: 63,
+                club,
+                stadiums: [-1; 2],
+                name,
+                block: Block {
+                    offset: 0,
+                    size: size as u64,
+                },
+                members: (0..30).collect(),
+            });
+            preseason_division_swap(
+                &mut Cursor::new(data),
+                &[(
+                    2027,
+                    Block {
+                        offset: size as u64,
+                        size: (data.len() - size) as u64,
+                    },
+                )],
+                Date::parse("2027-01-03").unwrap(),
+                &sides,
+                DivisionSwapFormat::ArgentineRestructures,
+                None,
+            )
+            .unwrap()
+        };
+        assert!(swap(&bytes, 1).is_none());
+        assert_eq!(
+            swap(&bytes, 15).unwrap().patches.len(),
+            2 * (1 + 15 + 15 + 30 + 28)
+        );
+        for offset in [state + 23214, state + 6165, size + 4 + 210 * 79 + 67] {
+            let mut invalid = bytes.clone();
+            invalid[offset] = 1;
+            assert!(swap(&invalid, 15).is_none());
+        }
     }
 
     #[test]
