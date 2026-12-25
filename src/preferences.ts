@@ -1,3 +1,4 @@
+import { futureText } from "./future";
 import { copy } from "./profile-copy";
 import { invoke } from "@tauri-apps/api/core";
 import { mountSearchCombo, searchCombo } from "./search-combo";
@@ -46,6 +47,7 @@ export function mountPreferences(
   model: Preferences | null,
   escape: (text: string) => string,
   changed: () => void,
+  teammates: [number, string][] = [],
 ): () => PreferenceIds | null {
   if (!model) {
     container.textContent = copy("preferencesAreUnavailableForThisPlayer");
@@ -61,6 +63,50 @@ export function mountPreferences(
     <label for="preference-query">${copy("linkedName")}</label>
     ${searchCombo("preference-query")}
     <div class="actions preference-dialog-actions"><button type="button" class="button">${copy("cancel")}</button></div>`;
+  let refreshOpinion: (() => void) | undefined;
+  if (profile.editable && teammates.length) {
+    const controls = document.createElement("div");
+    controls.className = "retirement-controls";
+    controls.innerHTML = `<label>${futureText("Opinião sobre colega", "Teammate opinion")}
+      <select id="opinion-person">${teammates.map(([id, name]) => `<option value="${id}">${escape(name)} · #${id}</option>`).join("")}</select></label>
+      ${[futureText("Favorito", "Favourite"), futureText("Antipatia", "Dislike"), futureText("Neutro", "Neutral")].map((label, i) =>
+        `<button type="button" class="button" data-opinion="${i + 2}">${label}</button>`).join("")}
+      <small role="status"></small>`;
+    const person = controls.querySelector("select")!;
+    const status = controls.querySelector("small")!;
+    function updateOpinion() {
+      const id = Number(person.value);
+      const likes = draft[2].some(t => t?.id === id);
+      const dislikes = draft[3].some(t => t?.id === id);
+      status.textContent = [
+        likes && futureText("Favorito", "Favourite"),
+        dislikes && futureText("Antipatia", "Dislike"),
+        !likes && !dislikes && futureText("Neutro", "Neutral"),
+      ].filter(Boolean).join(" · ");
+    }
+    person.addEventListener("change", updateOpinion);
+    refreshOpinion = updateOpinion;
+    container.append(controls);
+    controls.addEventListener("click", event => {
+      const button = (event.target as Element).closest<HTMLButtonElement>("[data-opinion]");
+      if (!button) return;
+      const id = Number(person.value);
+      const list = Number(button.dataset.opinion);
+      const slot = list === 4 ? -1 : draft[list].findIndex(t => t?.id === id);
+      const index = list === 4 || slot >= 0 ? slot : draft[list].indexOf(null);
+      if (list !== 4 && index < 0) {
+        status.textContent = futureText("Lista cheia. Libere uma vaga abaixo.", "List full. Free a slot below.");
+        return;
+      }
+      for (const other of [2, 3]) {
+        if (other !== list) draft[other] = draft[other].map(t => t?.id === id ? null : t);
+      }
+      const name = teammates.find(t => t[0] === id)![1];
+      if (index >= 0) draft[list][index] = { id, name, club: null };
+      render();
+      changed();
+    });
+  }
   container.append(lists, dialog);
   const query = dialog.querySelector<HTMLInputElement>("input")!;
   let picker: { list: number; slot: number } | undefined;
@@ -93,6 +139,7 @@ export function mountPreferences(
   }
 
   function render(): void {
+    refreshOpinion?.();
     lists.innerHTML = `
       <div class="preference-pair">${renderList(0)}${renderList(1)}</div>
       <div class="preference-pair">${renderList(2)}${renderList(3)}</div>

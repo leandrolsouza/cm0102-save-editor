@@ -406,6 +406,8 @@ impl From<PlayerPosition> for PlayerPositionItem {
 
 #[derive(Serialize)]
 struct PlayerProfile {
+    concerns: Vec<(u8, Option<String>, bool)>,
+    teammates: Vec<(i32, String)>,
     club_id: Option<i32>,
     #[serde(flatten)]
     item: PlayerItem,
@@ -415,6 +417,9 @@ struct PlayerProfile {
     can_create_names: [bool; 3],
     identity: IdentityItem,
     pending_identity: Option<IdentityItem>,
+    retirement: (&'static str, Option<String>),
+    original_retirement: (&'static str, Option<String>),
+    can_edit_retirement: bool,
     academy_arrival: Option<String>,
     international: InternationalItem,
     pending_international: Option<InternationalItem>,
@@ -882,6 +887,8 @@ struct AttributeCopyItem {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ProfileInput {
+    concerns: Option<Vec<u8>>,
+    retirement: Option<String>,
     ca: i16,
     pa: i16,
     names: [String; 3],
@@ -1083,6 +1090,15 @@ impl PlayerProfile {
                 .map(|can_create| player.editable && can_create),
             identity: save.identity(player).into(),
             pending_identity: save.pending_identity(player).map(Into::into),
+            concerns: save.concerns(player),
+            teammates: if include_all_attributes {
+                save.teammates(player)
+            } else {
+                Vec::new()
+            },
+            retirement: save.retirement(player),
+            original_retirement: save.original_retirement(player),
+            can_edit_retirement: save.can_edit_retirement(player),
             academy_arrival: save.academy_arrival(player),
             international: InternationalItem(international),
             pending_international: pending_international.map(InternationalItem),
@@ -3575,6 +3591,7 @@ struct PlanPage {
 #[serde(tag = "section", rename_all = "camelCase")]
 enum PlanContent {
     Development {
+        retirements: [usize; 2],
         ages: [usize; 5],
         players: Vec<DevelopmentRow>,
     },
@@ -3605,6 +3622,7 @@ struct DevelopmentRow {
     starter: bool,
     underused: bool,
     prospect: bool,
+    retirement: (&'static str, Option<String>),
     successor: Option<(i32, String)>,
 }
 
@@ -3675,6 +3693,7 @@ fn squad_plan(
             .map_err(|error| error.to_string())?;
         let content = match section {
             cm_save::PlanSection::Development => PlanContent::Development {
+                retirements: plan.retirements,
                 ages: plan.ages,
                 players: plan
                     .players
@@ -3689,6 +3708,7 @@ fn squad_plan(
                         starter: p.starter,
                         underused: p.underused,
                         prospect: p.prospect,
+                        retirement: p.retirement,
                         successor: p.successor,
                     })
                     .collect(),
@@ -3852,8 +3872,10 @@ enum PlayerAffiliationItem {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PlayerFiltersItem {
-    role: Option<String>,
-    side: Option<String>,
+    #[serde(default)]
+    roles: Vec<String>,
+    #[serde(default)]
+    sides: Vec<String>,
     nationality: Option<i32>,
     age_min: Option<i16>,
     age_max: Option<i16>,
@@ -3861,6 +3883,7 @@ struct PlayerFiltersItem {
     ca_max: Option<i16>,
     pa_min: Option<i16>,
     pa_max: Option<i16>,
+    retirement: Option<String>,
     affiliation: Option<PlayerAffiliationItem>,
     contract_kind: Option<String>,
     contract_hours: Option<String>,
@@ -3927,12 +3950,13 @@ fn find_players(
                 club_id,
                 order,
                 PlayerFilters {
-                    role: filters.role.as_deref(),
-                    side: filters.side.as_deref(),
+                    roles: &filters.roles.iter().map(String::as_str).collect::<Vec<_>>(),
+                    sides: &filters.sides.iter().map(String::as_str).collect::<Vec<_>>(),
                     nationality: filters.nationality,
                     age: (filters.age_min, filters.age_max),
                     ca: (filters.ca_min, filters.ca_max),
                     pa: (filters.pa_min, filters.pa_max),
+                    retirement: filters.retirement.as_deref(),
                     affiliation: filters.affiliation.map(|affiliation| match affiliation {
                         PlayerAffiliationItem::AtClub => PlayerAffiliation::AtClub,
                         PlayerAffiliationItem::WithoutClub => PlayerAffiliation::WithoutClub,
@@ -4131,6 +4155,34 @@ fn stage_roster_team_move(
 }
 
 #[tauri::command]
+fn clear_squad_concerns(club: i32, editor: State<Editor>) -> Result<Vec<PlayerProfile>, String> {
+    editor.use_session(|save| {
+        save.clear_squad_concerns(club)
+            .map_err(|error| error.to_string())?;
+        Ok(save
+            .changed_players()
+            .map(|player| PlayerProfile::from_player(save, player, false))
+            .collect())
+    })
+}
+
+#[tauri::command]
+fn stage_squad_retirement(
+    club: i32,
+    years: u8,
+    editor: State<Editor>,
+) -> Result<Vec<PlayerProfile>, String> {
+    editor.use_session(|save| {
+        save.stage_squad_retirement(club, years)
+            .map_err(|error| error.to_string())?;
+        Ok(save
+            .changed_players()
+            .map(|player| PlayerProfile::from_player(save, player, false))
+            .collect())
+    })
+}
+
+#[tauri::command]
 fn stage_call_up(id: i32, team: i32, editor: State<Editor>) -> Result<Vec<PlayerProfile>, String> {
     editor.use_session(|save| {
         save.stage_call_up(id, team)
@@ -4262,18 +4314,23 @@ fn stage_player(
             release_compensation: profile.release_compensation,
             transfer: profile.transfer.as_ref().map(TransferInput::request),
         };
-        if let Some(scheduled) = &profile.scheduled_transfer {
-            let request = match scheduled {
+        let scheduled = profile
+            .scheduled_transfer
+            .as_ref()
+            .map(|scheduled| match scheduled {
                 ScheduledTransferInput::Keep => ScheduledTransferRequest::Keep,
                 ScheduledTransferInput::Update(transfer) => {
                     ScheduledTransferRequest::Update(transfer.request())
                 }
                 ScheduledTransferInput::Cancel => ScheduledTransferRequest::Cancel,
-            };
-            save.stage_player_profile_with_transfer(id, input, request)?;
-        } else {
-            save.stage_player_profile(id, input)?;
-        }
+            });
+        save.stage_player_profile_with_options(
+            id,
+            input,
+            scheduled,
+            profile.retirement.as_deref(),
+            profile.concerns.as_deref(),
+        )?;
         Ok(save
             .changed_players()
             .map(|player| PlayerProfile::from_player(save, player, false))
@@ -4470,6 +4527,8 @@ fn main() {
             find_countries,
             find_preference_targets,
             stage_player,
+            clear_squad_concerns,
+            stage_squad_retirement,
             undo_field,
             discard_changes,
             export_save,

@@ -1,3 +1,4 @@
+import { seasonOptions, retirementText, type Retirement } from "./retirement";
 import { formatDate } from "./dates";
 import { locale, t } from "./i18n";
 import { moneyMarkup } from "./money-display";
@@ -6,6 +7,7 @@ import type { FormationSlot } from "./recruitment";
 
 type Player = { id: number; name: string; ca: number | null };
 type Development = Player & {
+  retirement: Retirement;
   age: number | null; pa?: number; position: FormationSlot | null; starter: boolean;
   underused: boolean; prospect: boolean; successor: [number, string] | null;
 };
@@ -23,7 +25,7 @@ type Need = {
   minimum_ca: number | null; maximum_age: number | null;
 };
 export type Plan = { total: number; start: number } & (
-  | { section: "development"; ages: number[]; players: Development[] }
+  | { section: "development"; ages: number[]; retirements: [number, number]; players: Development[] }
   | { section: "contracts"; payroll: number; top_three: number; missing_wages: number;
       savings: number | null; missing_expiries: number; expiring: number | null; players: Contract[] }
   | { section: "advice"; needs: Need[]; players: Advice[] }
@@ -57,11 +59,19 @@ export function planMarkup(plan: Plan, reveal: boolean, label: (key: FormationSl
 
   if (plan.section === "development") {
     const bands = ["≤ 21", "22–26", "27–31", "32+", t("planUnknownAge")];
-    return metrics(bands.map((band, index) => [band, plan.ages[index]])) +
-      `<p class="recruitment-note">${t("planDevelopmentGuide")}</p>` +
+    const totals: [string, number][] = bands.map((band, index) => [band, plan.ages[index]]);
+    totals.push([t("retirementAnnounced"), plan.retirements[0]], [t("retirementForecast"), plan.retirements[1]]);
+    const action = plan.retirements.some(Boolean) ? `<div class="retirement-controls">
+      <select id="retirement-years" aria-label="${t("retirementBatch")}">${seasonOptions()}</select>
+      <button class="button" id="postpone-retirements" type="button">${t("retirementBatch")}</button>
+      <small class="muted">${t("retirementScope")} ${t("retirementWarning")}</small>
+    </div>` : "";
+    return metrics(totals) + `<button class="button" type="button" id="clear-concerns">${t("clearConcerns")}</button>` + action +
+      `<p class="recruitment-note">${t("planDevelopmentGuide")} ${t("retirementGuide")}</p>` +
       table([t("player"), t("recruitmentAge"), "CA", ...(reveal ? ["PA", "PA − CA"] : []),
         t("recruitmentPosition"), t("planAssessment"), t("planSuccessor")], plan.players.map(p => {
-        const tags = [p.underused && t("planUnderused"), p.prospect && t("planProspect"),
+        const tags = [p.retirement[0] !== "none" && retirementText(p.retirement),
+          p.underused && t("planUnderused"), p.prospect && t("planProspect"),
           p.age !== null && p.age >= 32 && t("planVeteran")].filter(Boolean);
         return [link(p.id, p.name), String(p.age ?? "—"), String(p.ca ?? "—"),
           ...(reveal ? [String(p.pa ?? "—"), p.pa !== undefined && p.ca !== null ? String(p.pa - p.ca) : "—"] : []),

@@ -439,7 +439,7 @@ impl Session {
             } else if (selection.role.is_some() || selection.side.is_some())
                 && !self
                     .player_position(player)
-                    .matches_filters(selection.role, selection.side)
+                    .matches_filters(selection.role.as_slice(), selection.side.as_slice())
             {
                 continue;
             }

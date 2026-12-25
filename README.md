@@ -30,6 +30,12 @@ Use **Take charge of a national team** on **Home** to stage an offer while keepi
 
 Use **Advanced filters** in **Players** to combine general, contract, reputation and attribute criteria. Sort the results by age or classic CM Scout rating. On a player profile, open **Quick actions** to transform the player, copy attributes or sign them for your club. The signing preview uses the next career day, a five-year contract, the asking price and the current weekly wage. You can edit the terms before staging. The **Contract** tab supports editing or cancelling eligible agreed transfers.
 
+In **Players → Advanced filters**, tick any number of positions and sides. For example, selecting Defender and Midfielder with Left and Right finds defenders or midfielders who play on either flank. Leave a group empty to allow all options. Type a country name under **Nationality** and choose a suggestion with the mouse or arrow keys and Enter.
+
+**Future and satisfaction (development preview)**. Open **Future and preferences** to remove individual concerns or select them all. Choose a teammate as a favourite, disliked or neutral using the existing preference lists. CM chooses the displayed opinion and may recalculate concerns. **Squad diagnostics → Development** prepares removal of recognised concerns across the squad. Review or undo each change before exporting a new file. In-game persistence is unverified.
+
+**Retirement editing (development preview)**. Use the retirement filter in **Players** to find forecasts and announcements. In **Identity**, set a future date, postpone by one to three seasons from the original date, cancel the retirement or restore the original entry. In **Squad diagnostics → Development**, postpone retirements across all pages. Existing retirement edits are preserved. Review and undo each player separately. This feature requires a recognised retirement record. The game may reschedule a retirement. In-game persistence is still under test.
+
 In **Transform player**, choose **World-class star**, **Wonderkid** or **CM legend**. Each legend has a profile from a CM 3.9.68 career and a simulated peak with current ability set to that career’s potential. Review the proposed ratings, including decreases. For Chiotis and Frey, select **Positions** to turn an outfield player into a goalkeeper. You can undo the entire transformation in Review.
 
 ![Advanced player filters with age, ability and Scout Rating ranges](docs/screenshots/player-filters.png)

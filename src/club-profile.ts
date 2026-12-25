@@ -8,7 +8,7 @@ import { mountSearchCombo, searchCombo } from "./search-combo";
 import { mountClubHonours, type PodiumEdit } from "./club-honours";
 import { mountClubClauses } from "./club-clauses";
 import { fieldHelp, fieldHelpLabel } from "./field-help";
-import { moneyFormData, moneyInPounds, moneyMarkup, mountMoneyInputs, setMoneyInputPounds } from "./money-display";
+import { maxWeeklyWage, moneyFormData, moneyInPounds, moneyMarkup, mountMoneyInputs, setMoneyInputPounds } from "./money-display";
 import { profileActionRow, syncProfileEditStatus } from "./profile-actions";
 import { setEditState } from "./field-state";
 
@@ -488,7 +488,7 @@ export function mountClubProfile(
               <div class="club-field">
                 <label for="staff_hire_wage">${copy("staffHireSavedWage")}</label>
                 <div class="field-body">
-                  <input id="staff_hire_wage" type="number" min="0" step="1">
+                  <input id="staff_hire_wage" type="number" min="0" max="${maxWeeklyWage}" step="1">
                 </div>
               </div>
               <div class="club-field">

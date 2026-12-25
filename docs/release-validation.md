@@ -1,5 +1,25 @@
 # Validação de versões
 
+## Futuro e satisfação em desenvolvimento
+
+No Tauri para Windows, `Cruzeiro.sav` de 27/05/2031 mostrou a venda de Kaiki na ficha de Gerson. Foram exercitados favorito, neutro e antipatia por André. Desfazer o motivo na revisão preservou a preferência. O lote em Desenvolvimento preparou nove motivos de seis jogadores e manteve a edição de André.
+
+O núcleo exportou e releu duas cópias separadas. Na individual, Gerson (jogador 21915, pessoa 28087) perdeu a queixa sobre Kaiki (32278) e passou a ter André (15168) na lista negativa. No lote, foram removidos os nove motivos com diferença de 23 bytes sobre 299.692.270. O teste sintético compara todos os bytes após desfazer um motivo e tentar sobrescrever o original.
+
+O CM 26/27 recusou uma segunda instância com “Already Running”. Estão pendentes a abertura das cópias no jogo, a comparação com a carreira de controle, o avanço, a regravação e a releitura. Sem confirmação de compatibilidade de escrita.
+
+## Seleção múltipla na busca avançada
+
+No Tauri para Windows, em `51en-2027-06-30.sav`, a seleção de Defesa e Médio com Direita e Esquerda e nacionalidade Brasil retornou 235 jogadores. Na segunda página, reabrir a janela manteve as quatro marcações e o país. Limpar apenas a nacionalidade retornou à primeira página com 10.193 jogadores. Limpar todos os filtros mostrou 46.706. A busca por `sao tome` sugeriu São Tomé e Príncipe e Enter selecionou o país. Em inglês, digitar `Brasil` ofereceu Brazil. Os testes sintéticos cobrem o jogador com duas posições, a paginação e a combinação de grupos vazios e preenchidos.
+
+## Aposentadoria de jogadores em desenvolvimento
+
+O Tauri no Windows abriu `51en-2027-06-30.sav` no WebView2. Na ficha de Moon Seon-min, os adiamentos resultaram em 29/06/2028, 29/06/2029 e 29/06/2030. Também foram conferidos 29/02/2028, cancelamento e restauração do anúncio de 29/06/2027. Na cópia de teste do Cruzeiro com duas previsões simuladas, Desenvolvimento mostrou duas previsões e zero anúncios. O lote de duas temporadas levou Cássio e Fagner a 30/06 e 01/07 de 2029. Desfazer Cássio manteve Fagner e a segunda reversão esvaziou a revisão.
+
+Na origem de 30/06/2027 (SHA-256 `e41cd763d96f7cfac8af6ed29d877601203ef3db53de46a32f509f46befcae72`), o núcleo adiou Moon, Bandile Shandu e Yong Lee em um ano, Stuart Beavon em dois e Michael Marrone em três, alterou Árni Frederiksberg para 10/08/2028 e cancelou o agendamento de Stefan Spirovski. Na cópia `00-00000000000000000000retv2.sav` (SHA-256 `9e18bbe3771772bdd702d2d6b0e823507ac25a9d3f3e8e4e6ca447e315f0172a`), a comparação independente encontrou apenas o bit do anúncio de Moon em `general.dat`, os registros previstos em `retire.dat` e a redução do tamanho no índice. As tabelas posteriores e os demais 149 blocos conferiram.
+
+Na gravação de controle de 14/07/2027, Moon, Beavon, Marrone, Frederiksberg e Lee já estavam aposentados. As vagas de Shandu e Spirovski pertenciam a outros jogadores. O CM impediu abrir outra instância com a partida do usuário em andamento. Faltam abrir a cópia editada no jogo, avançar além das datas originais e conferir as mesmas pessoas, os vínculos e os agendamentos após a regravação.
+
 ## Versão 5.1.0
 
 ### Conferência dos finalistas ingleses

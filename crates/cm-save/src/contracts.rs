@@ -477,6 +477,7 @@ pub struct LoanOptions {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ContractState {
+    pub concerns: u64,
     pub offset: u64,
     owner: i32,
     pub club: i32,
@@ -777,6 +778,8 @@ pub(crate) fn read_contract_links(
     input: &mut BufReader<File>,
     block: Block,
     staff_count: u64,
+    retirement_flags: &mut Vec<u8>,
+    concern_links: &mut Vec<[(i32, u32); 2]>,
 ) -> Result<Option<Vec<[i32; 2]>>> {
     let start = LINK_START;
     let Some(size) = staff_count.checked_mul(LINK_SIZE as u64).filter(|size| {
@@ -801,6 +804,8 @@ pub(crate) fn read_contract_links(
         },
         |_, row| {
             links.push([i32_at(row, 0), i32_at(row, 4)]);
+            retirement_flags.push(row[11]);
+            concern_links.push([39, 59].map(|at| (i32_at(row, at), u32_at(row, at + 16))));
             Ok(())
         },
     )?;
@@ -884,6 +889,7 @@ pub(crate) fn read_contracts(input: &mut BufReader<File>, block: Block) -> Resul
                 .or_insert(Some(ordinal));
             contracts.records.push(Some(ContractState {
                 offset,
+                concerns: u64::from(u32_at(row, 64)) | (u64::from(u32_at(row, 69)) << 32),
                 owner: key.0,
                 club: key.1,
                 shirt: row[SHIRT_OFFSET as usize] as i8,

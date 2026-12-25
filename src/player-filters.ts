@@ -1,4 +1,6 @@
-import { directoryCountry } from "./directory-countries";
+import { retirementLabel, retirementStates, type Retirement } from "./retirement";
+import { countrySearchText, directoryCountry } from "./directory-countries";
+import { mountSearchCombo, searchCombo } from "./search-combo";
 import { locale, t } from "./i18n";
 import { attributeGroupLabel, attributeLabel } from "./attribute-labels";
 import { clauseKeys, copy, resolveCopy } from "./profile-copy";
@@ -14,13 +16,14 @@ const ranges = [
 ] as const;
 
 export type PlayerFilters = {
-  role?: PlayerRole;
-  side?: PlayerSide;
+  roles?: PlayerRole[];
+  sides?: PlayerSide[];
   nationality?: number;
+  retirement?: Retirement[0];
   affiliation?: typeof affiliations[number];
 } & Partial<Record<`${typeof ranges[number]["key"]}${"Min" | "Max"}`, number>> & Partial<FilterValues>;
 export type SearchField = [key: string, group: string, min: number, max: number];
-type FilterValues = Record<string, string | number>;
+type FilterValues = Record<string, string | number | string[]>;
 type SearchRange = [number | null, number | null];
 
 const tabs = ["general", "contract", "reputation", "attributes"] as const;
@@ -55,6 +58,13 @@ function filterSelect<T extends string | number>(
     </select></label>`;
 }
 
+function multiChoice<T extends string>(name: string, title: string, values: T[], label: (value: T) => string, escape: (text: string) => string): string {
+  return `<fieldset class="player-filter-choices">
+    <legend>${title}</legend>
+    <div>${values.map(value => `<label><input type="checkbox" name="${name}" value="${value}">${escape(label(value))}</label>`).join("")}</div>
+  </fieldset>`;
+}
+
 function rangeMarkup(key: string, label: string, min: number, max: number): string {
   return `<fieldset class="player-filter-bounds" data-min="${min}" data-max="${max}">
     <legend>${label}</legend>
@@ -66,11 +76,8 @@ function rangeMarkup(key: string, label: string, min: number, max: number): stri
 }
 
 export function playerFiltersMarkup(
-  filters: PlayerFilters, nationalities: NationalityOption[], fields: SearchField[], escape: (value: string) => string,
+  filters: PlayerFilters, fields: SearchField[], escape: (value: string) => string,
 ): string {
-  const countries = nationalities.map(({ id, label }) => [id, directoryCountry(label, locale).label] as const)
-    .sort((a, b) => a[1].localeCompare(b[1], locale));
-  const countryLabels = new Map(countries);
   const tabLabels = { general: t("playerFiltersGeneral"), contract: copy("contract"), reputation: copy("attributeGroup_reputation"), attributes: copy("attributes") };
   const select = (name: string, label: string, choices: Record<string, string>) =>
     filterSelect(name, label, undefined, Object.keys(choices), (id) => resolveCopy(choices[id]), escape);
@@ -100,10 +107,16 @@ export function playerFiltersMarkup(
         <div class="player-filters-content">
           <section class="player-filter-panel" role="tabpanel" id="player-filter-panel-general" aria-labelledby="player-filter-tab-general">
           <div class="player-filter-grid">
-            ${filterSelect("role", t("playerFilterPosition"), filters.role, playerRoles, playerRoleLabel, escape)}
-            ${filterSelect("side", t("playerSide"), filters.side, playerSides, playerSideLabel, escape)}
-            ${filterSelect("nationality", t("playerNationality"), filters.nationality, [...countryLabels.keys()], (id) => countryLabels.get(id) ?? "", escape)}
+            <div class="player-filter-country">
+              <label for="filter-nationality">${t("playerNationality")}</label>
+              ${searchCombo("filter-nationality", { placeholder: t("allCountries") })}
+            </div>
             ${filterSelect("affiliation", t("playerAffiliation"), filters.affiliation, [...affiliations], (value) => t(affiliationLabels[value]), escape)}
+            ${filterSelect("retirement", t("retirement"), filters.retirement, [...retirementStates], retirementLabel, escape)}
+          </div>
+          <div class="player-filter-position">
+            ${multiChoice("roles", t("playerFilterPosition"), playerRoles, playerRoleLabel, escape)}
+            ${multiChoice("sides", t("playerSide"), playerSides, playerSideLabel, escape)}
           </div>
           <div class="player-filter-grid">
             ${ranges.map(({ key, label, min, max }) => rangeMarkup(key, t(label), min, max)).join("")}
@@ -149,13 +162,37 @@ export function playerFiltersMarkup(
 }
 
 export function mountPlayerFilters(
-  section: HTMLElement, initialFilters: PlayerFilters, apply: (filters: PlayerFilters) => void,
+  section: HTMLElement, initialFilters: PlayerFilters, nationalities: NationalityOption[], apply: (filters: PlayerFilters) => void,
 ): void {
   const dialog = section.querySelector<HTMLDialogElement>("#player-filters-dialog")!;
   const openButton = section.querySelector<HTMLButtonElement>("#open-player-filters")!;
   const form = section.querySelector<HTMLFormElement>("#player-filters-form")!;
   const count = section.querySelector<HTMLElement>("#player-filter-count")!;
-  const controls = form.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select");
+  const controls = form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input[name]:not([type="checkbox"]), select');
+  const choices = form.querySelectorAll<HTMLInputElement>(".player-filter-choices input");
+  const country = form.querySelector<HTMLInputElement>("#filter-nationality")!;
+  const countries = nationalities.map(({ id, label }) => ({ value: id, ...directoryCountry(label, locale) }))
+    .sort((a, b) => a.label.localeCompare(b.label, locale));
+  const countryLabels = new Map(countries.map(({ value, label }) => [value, label]));
+  let selectedCountry: number | undefined;
+  country.disabled = !countries.length;
+  const combo = mountSearchCombo<number>(country, {
+    minLength: 0,
+    selectFirstOnEnter: true,
+    onSelect(id) {
+      selectedCountry = id;
+      country.setCustomValidity("");
+    },
+    async load(query) {
+      const term = countrySearchText(query);
+      const items = countries.filter(({ search }) => search.some(name => name.includes(term)));
+      return { items, total: items.length };
+    },
+  });
+  country.addEventListener("input", () => {
+    selectedCountry = undefined;
+    country.setCustomValidity("");
+  });
   const content = form.querySelector<HTMLElement>(".player-filters-content")!;
   const buttons = [...form.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
   const panels = [...form.querySelectorAll<HTMLElement>('[role="tabpanel"]')];
@@ -182,6 +219,13 @@ export function mountPlayerFilters(
   let applied = initialFilters;
   const chips = section.querySelector<HTMLElement>(".applied-filters")!;
   const populate = (filters: PlayerFilters) => {
+    const id = filters.nationality;
+    combo.setSelection(String(id ?? ""), id === undefined ? "" : countryLabels.get(id) ?? "");
+    selectedCountry = id;
+    for (const choice of choices) {
+      const selected = filters[choice.name];
+      choice.checked = Array.isArray(selected) && selected.includes(choice.value);
+    }
     for (const control of controls) {
       control.value = String(filters[control.name] ?? "");
       control.setCustomValidity("");
@@ -195,7 +239,13 @@ export function mountPlayerFilters(
     for (const key of active) {
       const field = form.elements.namedItem(key);
       let label: string;
-      if (field instanceof HTMLSelectElement) {
+      if (key === "roles") {
+        label = `${t("playerFilterPosition")} · ${filters.roles!.map(role => resolveCopy(playerRoleLabel(role))).join(", ")}`;
+      } else if (key === "sides") {
+        label = `${t("playerSide")} · ${filters.sides!.map(side => resolveCopy(playerSideLabel(side))).join(", ")}`;
+      } else if (key === "nationality") {
+        label = `${t("playerNationality")} · ${countryLabels.get(filters.nationality!)}`;
+      } else if (field instanceof HTMLSelectElement) {
         const title = field.closest("label")!.firstChild!.textContent!.trim();
         const option = [...field.options].find(option => option.value === String(filters[key]));
         label = `${resolveCopy(title)} · ${option?.textContent ?? filters[key]}`;
@@ -267,9 +317,29 @@ export function mountPlayerFilters(
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const filters: PlayerFilters = {};
+    const selected = new FormData(form);
+    const selectedRoles = selected.getAll("roles");
+    const selectedSides = selected.getAll("sides");
+    const roles = playerRoles.filter(role => selectedRoles.includes(role));
+    const sides = playerSides.filter(side => selectedSides.includes(side));
+    if (roles.length) filters.roles = roles;
+    if (sides.length) filters.sides = sides;
+    if (selectedCountry !== undefined) {
+      filters.nationality = selectedCountry;
+    } else if (country.value.trim()) {
+      const term = countrySearchText(country.value);
+      const matches = countries.filter(({ label, search }) => countrySearchText(label) === term || search.includes(term));
+      if (matches.length !== 1) {
+        activate(0);
+        country.setCustomValidity(resolveCopy(copy("chooseAnOptionFromTheSearchResults")));
+        country.reportValidity();
+        return;
+      }
+      filters.nationality = matches[0].value;
+    }
     for (const control of controls) {
       if (control.value) {
-        const numeric = control instanceof HTMLInputElement || ["nationality", "squadStatus", "transferStatus"].includes(control.name);
+        const numeric = control instanceof HTMLInputElement || ["squadStatus", "transferStatus"].includes(control.name);
         filters[control.name] = numeric ? Number(control.value) : control.value;
       }
     }

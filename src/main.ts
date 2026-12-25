@@ -11,6 +11,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { setupAbout } from "./about";
 import { attributeGroupLabel, attributeLabel } from "./attribute-labels";
 import { clubReviewLabel, clubReviewValue } from "./club-translation";
+import { futureEditor, concernChanges, type Concern } from "./future";
 import { mountPreferences, preferenceChanges, type PreferenceIds, type Preferences } from "./preferences";
 import { historyChanges, mountCareerHistory, type CareerRow } from "./history";
 import { clearProfileErrors, revealProfileTarget, showProfileError, validateProfileForm } from "./profile-validation";
@@ -34,6 +35,7 @@ import { PlayerColumns, columnLabel, type ExtraColumn, type PlayerDetails } from
 import { findStaffPage, mountStaffList, mountStaffProfile, readStaffProfile, staffAttributeLabel, staffAttributeReviewValue, staffPageSize, type StaffChange, type StaffList, type StaffSection } from "./staff";
 import { directorySortHeading } from "./directory-sort";
 import { playerPositionBadge, type PlayerPosition } from "./player-position";
+import { retirementEditor, retirementText, wireRetirement, type Retirement } from "./retirement";
 import { mountPlayerFilters, playerFiltersMarkup, playerFiltersPayload, type NationalityOption, type PlayerFilters, type SearchField } from "./player-filters";
 import { isTransformation, mountPlayerTransformation, transformationDialog, transformationLabel } from "./player-transformation";
 
@@ -54,7 +56,7 @@ type CallUpEditor = { current: number; options: Club[] };
 const internationalFields = [["caps", copy("internationalCaps")], ["goals", copy("internationalGoals")]] as const;
 const eligibilityLabel = copy("restrictToPrimaryNationality");
 type Attribute = { key: string; group: string; original: number; value: number; raw: number | null; original_raw: number | null; minimum: number; maximum: number; edited: boolean };
-type PlayerProfile = Player & SquadAvailability & { club_id: number | null; playing_position: PlayerPosition | null; names: [string, string, string]; pending_names: [string, string, string] | null; can_create_names: [boolean, boolean, boolean]; identity: Identity; pending_identity: Identity | null; academy_arrival: string | null; international: InternationalRecord; pending_international: InternationalRecord | null; call_up: CallUp | null; call_up_editor: CallUpEditor | null; pending_call_up: Club | null; current_date: string | null; has_country_catalog: boolean; attributes: Attribute[]; preferences: Preferences | null; squad_state: SquadState | null; pending_squad_state: SquadState | null; quick_squad_batches: QuickSquadBatch[]; contract: Contract | null; contract_club: string | null; loan: Loan | null; release: Release | null; future_transfer: FutureTransfer | null; pending_transfer: FutureTransfer | null; scheduled_transfer: ScheduledTransfer | null; can_schedule_transfer: boolean; free_signing_date: string | null; pre_contract_date: string | null; can_create_loan: boolean; pending_new_loan: NewLoan | null; has_career_history: boolean; career_history_changes: CareerRow[] };
+type PlayerProfile = Player & SquadAvailability & { concerns: Concern[]; teammates: [number, string][]; club_id: number | null; playing_position: PlayerPosition | null; names: [string, string, string]; pending_names: [string, string, string] | null; can_create_names: [boolean, boolean, boolean]; identity: Identity; pending_identity: Identity | null; retirement: Retirement; original_retirement: Retirement; can_edit_retirement: boolean; academy_arrival: string | null; international: InternationalRecord; pending_international: InternationalRecord | null; call_up: CallUp | null; call_up_editor: CallUpEditor | null; pending_call_up: Club | null; current_date: string | null; has_country_catalog: boolean; attributes: Attribute[]; preferences: Preferences | null; squad_state: SquadState | null; pending_squad_state: SquadState | null; quick_squad_batches: QuickSquadBatch[]; contract: Contract | null; contract_club: string | null; loan: Loan | null; release: Release | null; future_transfer: FutureTransfer | null; pending_transfer: FutureTransfer | null; scheduled_transfer: ScheduledTransfer | null; can_schedule_transfer: boolean; free_signing_date: string | null; pre_contract_date: string | null; can_create_loan: boolean; pending_new_loan: NewLoan | null; has_career_history: boolean; career_history_changes: CareerRow[] };
 const nationalityLabels = [copy("primaryNationality"), copy("secondaryNationality")];
 const nameLabels = [copy("firstName"), copy("surname"), copy("commonName")];
 type Page<T> = { items: T[]; total: number };
@@ -502,7 +504,14 @@ function show(next: View, focus = true, focusListItem?: string): void {
       renderSquadDepth(main, next, active?.managed_clubs[0], escape, (filters) => navigate(() => {
         Object.assign(recruitment, filters);
         show(recruitment);
-      }), (id) => navigate(() => show({ kind: "detail", id, from: next })), focusListItem);
+      }), (id) => navigate(() => show({ kind: "detail", id, from: next })), (club, years) => void work(async () => {
+        changes = years === undefined
+          ? await invoke<PlayerProfile[]>("clear_squad_concerns", { club })
+          : await invoke<PlayerProfile[]>("stage_squad_retirement", { club, years });
+        resetReviewFilters();
+        show({ kind: "review" });
+        showSuccess(() => t("quickPrepared"));
+      }), focusListItem);
       break;
     case "staff":
       mountStaffList(main, next, escape, async (query, start) => {
@@ -857,7 +866,7 @@ function showList(list: ListView, focusListItem?: string): void {
         </div>
         ${directory ? directoryFilter + "</div>" : ""}
       </div>
-      ${list.kind === "players" ? playerFiltersMarkup(list.filters ?? {}, nationalities, playerSearchFields, escape) : ""}
+      ${list.kind === "players" ? playerFiltersMarkup(list.filters ?? {}, playerSearchFields, escape) : ""}
       </div>
       <div id="results" aria-busy="true"><p class="loading-state" role="status">${t("loadingList")}</p></div>
     </section>`;
@@ -875,7 +884,7 @@ function showList(list: ListView, focusListItem?: string): void {
   if (list.kind === "clubs") mountCountryFilter(list);
   else if (list.kind === "players") {
     mountClubFilter(list);
-    mountPlayerFilters(main, list.filters ?? {}, (filters) => {
+    mountPlayerFilters(main, list.filters ?? {}, nationalities, (filters) => {
       list.filters = filters;
       reloadList(list);
     });
@@ -1210,7 +1219,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
     const field = (key: keyof Abilities, label: string) => `
       <div class="ability-field attribute-ability">
         <label for="${key}">${label}</label>
-        <input id="${key}" name="${key}" type="number" step="1" required value="${player.pending?.[key] ?? player[key]}" aria-describedby="${key}-saved" ${player.editable ? "" : "readonly"}>
+        <input id="${key}" name="${key}" type="number" step="1" min="${Math.min(1, player[key])}" max="${Math.max(200, player[key])}" required value="${player.pending?.[key] ?? player[key]}" aria-describedby="${key}-saved" ${player.editable ? "" : "readonly"}>
         ${savedReference(key, player[key], player.pending != null && player.pending[key] !== player[key])}
       </div>`;
     const primaryOnly = player.pending_international?.primary_only ?? player.international.primary_only;
@@ -1249,6 +1258,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
             <h2 id="profile-identity-heading" tabindex="-1">${copy("identity")}</h2>
             ${player.editable ? `<p class="muted">${player.can_create_names.every(Boolean) ? copy("enterANameOrChooseASuggestion") : copy("typeToSearchNamesInThisSave")}</p>` : ""}
           </div>
+          ${retirementEditor(player.retirement, player.original_retirement, player.can_edit_retirement)}
           ${player.academy_arrival ? `<p class="muted">${copy("academyArrivalDate", displayDate(player.academy_arrival))}</p>` : ""}
           <div class="field-grid identity-grid identity-names">${nameLabels.map((label, index) => {
             const id = `name-${index}`;
@@ -1318,6 +1328,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
                 </div>`;
               }).join("")}
             </div>
+            <p class="muted" id="international-limit" role="status" hidden>${copy("internationalCounterLimit")}</p>
             ${primaryOnly === null ? "" : `<div class="ability-field national-eligibility">
               <label><input id="international-primary-only" name="international-primary-only" type="checkbox"
                 ${primaryOnly ? "checked" : ""} ${player.editable ? "" : "disabled"} aria-describedby="international-primary-only-saved">
@@ -1356,6 +1367,7 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
           <section id="profile-preferences" class="panel profile-section" aria-labelledby="profile-preferences-heading">
             <h2 id="profile-preferences-heading" tabindex="-1">${copy("preferences")}</h2>
             <div data-section-error></div>
+            ${futureEditor(player.concerns, escape)}
             <div class="preference-editor"></div>
           </section>
           <div data-form-error></div>
@@ -1391,13 +1403,18 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
     let preparedCallUp = callUp?.value;
     const historySection = sheet.querySelector<HTMLElement>("#profile-history");
     const history = historySection && mountCareerHistory(historySection, player.id, escape, syncDraft, detail.historyStart);
-    const preferences = mountPreferences(form.querySelector(".preference-editor")!, player.preferences, escape, syncDraft);
+    const preferences = mountPreferences(form.querySelector(".preference-editor")!, player.preferences, escape, syncDraft, player.teammates);
+    form.querySelector("#all-concerns")?.addEventListener("click", () => {
+      for (const input of form.querySelectorAll<HTMLInputElement>('input[name="concern"]')) input.checked = true;
+      syncDraft();
+    });
     const attributeUndos = new Set<string>();
     const attributeCopies = new Set<string>();
     const attributeControls = [...form.querySelectorAll<HTMLInputElement>("[data-attribute]")];
     const suspensionControls = [...form.querySelectorAll<HTMLInputElement>("[data-suspension]")];
     const attributeFields = new Map(player.attributes.map((field) => [field.key, field]));
 
+    wireRetirement(form);
     wireContract(form);
     const buyer = wireTransfers(form, player.id);
     wireAvailability(form);
@@ -1422,13 +1439,27 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
     }
     const caps = main.querySelector<HTMLInputElement>("#international-caps")!;
     const goals = main.querySelector<HTMLInputElement>("#international-goals")!;
+    const limit = main.querySelector<HTMLElement>("#international-limit")!;
+    const capTarget = form.querySelector<HTMLSelectElement>("#transfer-international-games");
+    const syncCapTargets = () => {
+      if (!capTarget) return;
+      for (const option of capTarget.options) {
+        option.disabled = !option.selected && caps.valueAsNumber + Number(option.value) > 255;
+      }
+      const hint = form.querySelector<HTMLElement>("#transfer-caps-limit")!;
+      hint.hidden = !(caps.valueAsNumber + Number(capTarget.value) > 255);
+    };
+    capTarget?.addEventListener("change", syncCapTargets);
     const validateInternational = () => {
+      syncCapTargets();
+      limit.hidden = caps.valueAsNumber !== 255 && goals.valueAsNumber !== 255;
       const changed = caps.valueAsNumber !== player.international.caps || goals.valueAsNumber !== player.international.goals;
       setCopyValidity(goals, changed && caps.valueAsNumber === 0 && goals.valueAsNumber > 0
         ? copy("enterAtLeastOneInternationalAppearanceTo") : "");
     };
     caps.addEventListener("input", validateInternational);
     goals.addEventListener("input", validateInternational);
+    validateInternational();
 
     function snapshot(): string {
       return JSON.stringify([
@@ -1591,6 +1622,11 @@ async function showDetail(detail: DetailView, focusMovements?: boolean): Promise
         }
         birthDate = parsed ?? "";
       }
+      const retirementDate = form.querySelector<HTMLInputElement>("#retirement-date");
+      if (retirementDate && !retirementDate.disabled && !parseDate(retirementDate.value)) {
+        showProfileError(form, copy("invalidDate"), retirementDate.id);
+        return false;
+      }
       if (profileDirty() && !validateProfileForm(form)) return false;
       if (history?.dirty() && !validateProfileForm(history.form)) return false;
       clearProfileErrors(form);
@@ -1699,6 +1735,8 @@ function reviewEntries(p: PlayerProfile): ReviewEntry[] {
   const pendingEligibility = p.pending_international?.primary_only;
   return ([
     ...(["firstName", "lastName", "commonName"] as const).map((label, index) => [t(label), p.names[index], p.pending_names?.[index] ?? p.names[index], `name:${index}`] as const),
+    ...concernChanges(p.concerns),
+    [t("retirement"), retirementText(p.original_retirement), retirementText(p.retirement), "retirement"],
     [t("birthDate"), formatDate(p.identity.birth_date), formatDate((p.pending_identity ?? p.identity).birth_date), "birth"],
     ...(["primaryNationality", "secondaryNationality"] as const).map((label, index) => [t(label), p.identity.nationalities[index], (p.pending_identity ?? p.identity).nationalities[index], `nation:${index}`] as const),
     ...internationalFields.map(([key]) => [t(key === "caps" ? "caps" : "internationalGoals"), p.international[key], p.pending_international?.[key] ?? p.international[key], `international:${key}`] as const),
@@ -1736,7 +1774,7 @@ function reviewSection(key: string | undefined): ProfileSection {
     case "ability": case "attribute": return "attributes";
     case "squad": case "suspension": case "new_suspension": return "squad";
     case "contract": case "loan": case "release": case "transfer": case "new_loan": return "contract";
-    case "preference": return "preferences";
+    case "concern": case "preference": return "preferences";
     case "history": return "history";
     default: return "identity";
   }
@@ -1745,6 +1783,8 @@ function reviewSection(key: string | undefined): ProfileSection {
 function playerReviewControl(key: string, player: PlayerProfile): string | undefined {
   const [kind, field, part] = key.split(":");
   switch (kind) {
+    case "concern": return `concern-${field}`;
+    case "retirement": return "retirement-action";
     case "birth": return "birth-date";
     case "name": case "nation": case "attribute": case "suspension": return `${kind}-${field}`;
     case "ability": return field;
@@ -2350,7 +2390,9 @@ function readProfile(form: HTMLFormElement, birthDate: string, preferences: Pref
   const nationalities = nationalityLabels.map((_, index) => String(data.get(`nation-${index}`) ?? ""));
   const restriction = form.querySelector<HTMLInputElement>("#international-primary-only");
   const international = { caps: Number(data.get("international-caps")), goals: Number(data.get("international-goals")), primary_only: restriction?.checked ?? null };
-  return { ca, pa, names, birthDate, nationalities, international, attributes, preferences, squadState, suspensions, newSuspension,
+  const action = data.get("retirement-action");
+  const retirement = action === "date" ? readDate(data, "retirement-date") : action || null;
+  return { ca, pa, names, birthDate, retirement, concerns: data.getAll("concern").map(Number), nationalities, international, attributes, preferences, squadState, suspensions, newSuspension,
     contract, trialEnd, loanEnd, loanRecall, loanWageShare, loanAllowCupMatches, loanAllowParentMatches,
     releaseCompensation, transfer, scheduledTransfer, newLoan };
 }

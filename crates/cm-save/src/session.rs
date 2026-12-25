@@ -52,6 +52,8 @@ mod attribute_copy;
 mod club_links;
 #[path = "club_profile.rs"]
 mod club_profile;
+#[path = "future.rs"]
+mod future;
 #[path = "player_interest.rs"]
 mod player_interest;
 #[path = "player_position.rs"]
@@ -62,6 +64,8 @@ mod player_search;
 mod quick_squad;
 #[path = "recruitment.rs"]
 mod recruitment;
+#[path = "retirement.rs"]
+mod retirement;
 #[path = "undo.rs"]
 mod undo;
 pub use attribute_copy::{AttributeCopyDraft, AttributeCopyRow};
@@ -148,12 +152,13 @@ pub struct Abilities {
 
 #[derive(Clone, Copy, Default)]
 pub struct PlayerFilters<'a> {
-    pub role: Option<&'a str>,
-    pub side: Option<&'a str>,
+    pub roles: &'a [&'a str],
+    pub sides: &'a [&'a str],
     pub nationality: Option<i32>,
     pub age: (Option<i16>, Option<i16>),
     pub ca: (Option<i16>, Option<i16>),
     pub pa: (Option<i16>, Option<i16>),
+    pub retirement: Option<&'a str>,
     pub affiliation: Option<PlayerAffiliation>,
     pub contract: PlayerContractFilters<'a>,
     pub stat_ranges: &'a [PlayerStatRange<'a>],
@@ -203,6 +208,7 @@ pub struct Player {
     pub club_id: Option<i32>,
     pub abilities: Abilities,
     pub editable: bool,
+    retirement: retirement::Retirement,
     academy_arrival: Option<Date>,
     offset: u64,
     staff_offset: u64,
@@ -424,6 +430,11 @@ pub struct Session {
     transfer_edits: BTreeMap<i32, PlannedTransfer>,
     pub(crate) scheduled_transfer_edits: BTreeMap<i32, ExistingTransferChange>,
     new_loan_edits: BTreeMap<i32, PlannedLoan>,
+    forecasts: Option<retirement::Forecasts>,
+    concern_links: Vec<[(i32, u32); 2]>,
+    concern_edits: BTreeMap<i32, u64>,
+    retirement_flags: Vec<u8>,
+    retirement_edits: BTreeMap<i32, Option<Date>>,
     general_links: Option<u64>,
     history: Option<History>,
     active_stats: Option<ActiveStats>,
@@ -603,10 +614,18 @@ impl Session {
             Ok(block) => read_contracts(&mut source, block)?,
             Err(_) => Contracts::default(),
         };
+        let staff_count = staff_block.size / STAFF_SIZE as u64;
+        let forecasts = retirement::read(&mut source, index.block("retire.dat").ok(), staff_count)?;
+        let mut retirement_flags = Vec::new();
+        let mut concern_links = Vec::new();
         let contract_links = match index.block("general.dat") {
-            Ok(block) => {
-                read_contract_links(&mut source, block, staff_block.size / STAFF_SIZE as u64)?
-            }
+            Ok(block) => read_contract_links(
+                &mut source,
+                block,
+                staff_count,
+                &mut retirement_flags,
+                &mut concern_links,
+            )?,
             Err(_) => None,
         };
         if english_loan_rules.is_some()
@@ -719,6 +738,12 @@ impl Session {
                 club_id,
                 abilities,
                 editable: true,
+                retirement: retirement::resolve(
+                    staff_id,
+                    ordinal,
+                    &retirement_flags,
+                    forecasts.as_ref(),
+                ),
                 academy_arrival: None,
                 offset,
                 staff_offset,
@@ -948,6 +973,15 @@ impl Session {
             transfer_edits: BTreeMap::new(),
             scheduled_transfer_edits: BTreeMap::new(),
             new_loan_edits: BTreeMap::new(),
+            forecasts,
+            concern_links: if staff_in_order {
+                concern_links
+            } else {
+                Vec::new()
+            },
+            concern_edits: BTreeMap::new(),
+            retirement_flags,
+            retirement_edits: BTreeMap::new(),
             general_links,
             history,
             active_stats,
@@ -1211,10 +1245,13 @@ impl Session {
                             new_loan.is_some() || player.contracts.loan.is_some()
                         }
                     })
-                && (filters.role.is_none() && filters.side.is_none()
+                && filters
+                    .retirement
+                    .is_none_or(|key| self.effective_retirement(player).key() == key)
+                && (filters.roles.is_empty() && filters.sides.is_empty()
                     || self
                         .player_position(player)
-                        .matches_filters(filters.role, filters.side))
+                        .matches_filters(filters.roles, filters.sides))
                 && filters.nationality.is_none_or(|id| {
                     self.identity_edits
                         .get(&player.id)
@@ -1457,6 +1494,10 @@ impl Session {
         Date::decode(birth[..8].try_into().unwrap())?.age_at(self.current_date?)
     }
 
+    pub fn retirement(&self, player: &Player) -> (&'static str, Option<String>) {
+        self.effective_retirement(player).display()
+    }
+
     pub fn academy_arrival(&self, player: &Player) -> Option<String> {
         player.academy_arrival.map(Date::iso)
     }
@@ -1510,16 +1551,15 @@ impl Session {
                     let appearances = editable
                         .then(|| self.transfer_clause_appearances(*row))
                         .flatten();
-                    let mut games_options: Vec<u8> = appearances
+                    let games_options: Vec<u8> = appearances
                         .into_iter()
-                        .flat_map(transfer_clause_milestones)
+                        .flat_map(|count| row.milestones(count))
                         .collect();
-                    if let Some(original) = row.terms.games()
-                        && (!games_options.is_empty() || terms.games() != Some(original))
-                        && !games_options.contains(&original)
-                    {
-                        games_options.insert(0, original);
-                    }
+                    let editable = editable
+                        && (!games_options.is_empty()
+                            || terms
+                                .games()
+                                .is_none_or(|games| row.allows_payment(games, appearances)));
                     ClubTransferClause {
                         id: row.offset,
                         player: person.name.clone(),
@@ -1580,17 +1620,101 @@ impl Session {
         row: crate::transfers::CompletedTransferClause,
         revised: crate::transfers::CompletedTransferTerms,
     ) -> Result<()> {
+        if matches!(
+            revised,
+            crate::transfers::CompletedTransferTerms::ResalePercent(_)
+        ) && revised != row.terms
+            && let Some(id) = self
+                .person(row.staff)
+                .and_then(|person| person.record_player)
+        {
+            let fee = if let Some(change) = self.scheduled_transfer_edits.get(&id) {
+                change.update.map(|deal| deal.fee)
+            } else if let Some(deal) = self.transfer_edits.get(&id) {
+                Some(deal.fee)
+            } else {
+                self.release_queue
+                    .as_ref()
+                    .and_then(|(queue, _)| queue.future_deal(row.staff))
+                    .map(|deal| deal.fee)
+            };
+            if let Some(fee) = fee {
+                revised.validate_resale(fee)?;
+            }
+        }
         if let Some(games) = revised.games()
-            && Some(games) != row.terms.games()
-            && !self
-                .transfer_clause_appearances(row)
-                .is_some_and(|appearances| {
-                    transfer_clause_milestones(appearances).any(|milestone| milestone == games)
-                })
+            && revised != row.terms
+            && !row.allows_payment(games, self.transfer_clause_appearances(row))
         {
             return Err(invalid(
                 "Escolha um marco disponível acima do número de partidas já disputadas.",
             ));
+        }
+        Ok(())
+    }
+
+    fn validate_deal_payments(
+        &self,
+        player: &Player,
+        caps: u8,
+        new: Option<&PlannedTransfer>,
+        change: Option<&ExistingTransferChange>,
+    ) -> Result<()> {
+        let Some((queue, _)) = &self.release_queue else {
+            return Ok(());
+        };
+        let original = queue.future_deal(player.staff_id);
+        let (fee, terms) = if let Some(deal) = new.or_else(|| change?.update.as_ref()) {
+            (deal.fee, deal.conditions)
+        } else if let Some(deal) = original.filter(|_| change.is_none()) {
+            (deal.fee, deal.conditions)
+        } else {
+            return Ok(());
+        };
+        if original.is_none_or(|deal| {
+            (terms.international_bonus, terms.international_games)
+                != (
+                    deal.conditions.international_bonus,
+                    deal.conditions.international_games,
+                )
+        }) || caps > player.international.caps
+        {
+            terms.validate_caps(caps)?;
+        }
+        if original.is_none_or(|deal| fee != deal.fee)
+            && let Some(row) = queue.completed_clauses().and_then(|rows| {
+                rows.iter().find(|row| {
+                    row.active
+                        && row.staff == player.staff_id
+                        && row.buyer == player.club_id
+                        && row.buyer.is_some()
+                })
+            })
+        {
+            self.club_profiles
+                .completed_clause_terms(row.offset)
+                .unwrap_or(row.terms)
+                .validate_resale(fee)
+                .map_err(|error| error.at("transfer-fee"))?;
+        }
+        Ok(())
+    }
+
+    fn validate_caps_payment(&self, player: &Player, caps: u8) -> Result<()> {
+        if caps != player.international.caps
+            && let Some(rows) = self
+                .release_queue
+                .as_ref()
+                .and_then(|(queue, _)| queue.completed_clauses())
+            && let Some(row) = rows
+                .iter()
+                .find(|row| row.staff == player.staff_id && row.international_baseline.is_some())
+        {
+            let terms = self
+                .club_profiles
+                .completed_clause_terms(row.offset)
+                .unwrap_or(row.terms);
+            row.validate_caps(terms, player.international.caps, caps)?;
         }
         Ok(())
     }
@@ -2989,7 +3113,7 @@ impl Session {
                 };
                 let mut conditions = input.conditions.unwrap_or(original.conditions);
                 if conditions != original.conditions || input.fee != original.fee {
-                    conditions = conditions.validate(input.fee)?;
+                    conditions = conditions.validate(input.fee, Some(original.conditions))?;
                 }
                 if input.club_id == original.destination
                     && input.fee == original.fee
@@ -3574,7 +3698,10 @@ impl Session {
             booked_on: today,
             date,
             fee: input.fee,
-            conditions: input.conditions.unwrap_or_default().validate(input.fee)?,
+            conditions: input
+                .conditions
+                .unwrap_or_default()
+                .validate(input.fee, None)?,
             exchange,
             wage: input.wage,
             contract_end,
@@ -3614,6 +3741,9 @@ impl Session {
             record.primary_only = record.primary_only.or(current_international.primary_only);
             record
         });
+        if let Some(record) = international {
+            self.validate_caps_payment(player, record.caps)?;
+        }
         if let Some(record) = international
             && (record.caps, record.goals)
                 != (original_international.caps, original_international.goals)
@@ -3788,6 +3918,14 @@ impl Session {
                     .map_err(|error| error.at("transfer-fields"))
             })
             .transpose()?;
+        self.validate_deal_payments(
+            player,
+            international.unwrap_or(current_international).caps,
+            transfer.as_ref(),
+            scheduled
+                .as_ref()
+                .map_or_else(|| self.scheduled_transfer_edits.get(&id), Option::as_ref),
+        )?;
         let loan = self.prepare_loan_edit(
             player,
             input.loan_end,
@@ -4007,6 +4145,8 @@ impl Session {
             .keys()
             .chain(self.name_edits.keys())
             .chain(self.identity_edits.keys())
+            .chain(self.concern_edits.keys())
+            .chain(self.retirement_edits.keys())
             .chain(self.international_edits.keys())
             .chain(self.call_up_edits.keys())
             .chain(self.attribute_edits.keys())
@@ -4070,6 +4210,8 @@ impl Session {
         self.edits.clear();
         self.name_edits.clear();
         self.identity_edits.clear();
+        self.concern_edits.clear();
+        self.retirement_edits.clear();
         self.international_edits.clear();
         self.call_up_edits.clear();
         self.attribute_edits.clear();
@@ -4277,6 +4419,26 @@ impl Session {
         }
         self.validate_movement_export()?;
         self.validate_completed_clause_edits()?;
+        for (&id, record) in &self.international_edits {
+            self.validate_caps_payment(self.player(id)?, record.caps)?;
+        }
+        for &id in self
+            .transfer_edits
+            .keys()
+            .chain(self.scheduled_transfer_edits.keys())
+            .chain(self.international_edits.keys())
+        {
+            let player = self.player(id)?;
+            self.validate_deal_payments(
+                player,
+                self.international_edits
+                    .get(&id)
+                    .unwrap_or(&player.international)
+                    .caps,
+                self.transfer_edits.get(&id),
+                self.scheduled_transfer_edits.get(&id),
+            )?;
+        }
         let filename = destination
             .file_name()
             .ok_or_else(|| invalid("Escolha um nome para a cópia."))?;
@@ -4355,6 +4517,7 @@ impl Session {
             })
             .collect();
         let call_ups = self.call_up_plan(&self.call_up_edits.clone())?;
+        self.export_concerns(&mut edits)?;
         edits.extend(self.club_profiles.patches());
         edits.extend(call_ups.patches);
         let mut roster_slots = HashSet::new();
@@ -4855,6 +5018,7 @@ impl Session {
             length = expanded.offset + expanded.size;
         }
         length = self.export_national_manager_change(&mut output, length, &mut edits)?;
+        self.export_retirements(&mut output, &mut edits)?;
         edits.sort_unstable_by_key(|edit| edit.offset);
         let mut buffer = vec![
             0;
@@ -4971,6 +5135,7 @@ impl Session {
             .ok_or_else(|| invalid("A verificação das estatísticas do empréstimo falhou."))?;
             export_loan_history(&mut output, &index, &active, self.history.as_ref(), &moves)?;
         }
+        self.verify_retirements(&output, &index)?;
         output.sync_all()?;
         drop(output);
         // Publish the complete file with a filesystem operation that does not replace a destination.
@@ -5363,12 +5528,6 @@ fn fold_search(value: &str) -> String {
 
 fn matches_query(text: &str, query: &str) -> bool {
     query.split_whitespace().all(|word| text.contains(word))
-}
-
-fn transfer_clause_milestones(appearances: i16) -> impl Iterator<Item = u8> {
-    [1, 10, 20, 30, 40, 50]
-        .into_iter()
-        .filter(move |&games| i16::from(games) > appearances)
 }
 
 fn page<T>(matches: impl Iterator<Item = T>, start: usize, limit: usize) -> Page<T> {

@@ -107,7 +107,7 @@ export function mountSearchCombo<T>(input: HTMLInputElement, {
     popup.hidden = false;
     input.setAttribute("aria-expanded", "true");
     const box = input.getBoundingClientRect();
-    const fields = input.closest(".profile-fields")?.getBoundingClientRect();
+    const fields = input.closest(".profile-fields, .player-filters-content")?.getBoundingClientRect();
     const bottom = fields?.bottom ?? input.closest("main")?.getBoundingClientRect().bottom ?? window.innerHeight;
     const below = bottom - box.bottom;
     const above = box.top - (fields?.top ?? 0);

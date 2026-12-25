@@ -59,7 +59,7 @@ export function adultPlayerSave() {
   return container([...blocks, ["general.dat", general]]);
 }
 
-export function scheduledTransferSave(managed = false) {
+export function scheduledTransferSave(managed = false, activePayments = false) {
   const blocks = new Map(playerBlocks(0));
   const origin = blocks.get("club.dat");
   const destination = Buffer.alloc(581);
@@ -111,8 +111,29 @@ export function scheduledTransferSave(managed = false) {
   blocks.set("contract.dat", contracts);
 
   // Empty offers and history tables, one staff flag row and two club info rows.
-  const transfer = Buffer.alloc(16 + 300 + 10 + 72 + 18 + 12 + 8 + 2 + 12 + 32 + 8);
-  blocks.set("transfer.dat", managed ? Buffer.concat([transfer, Buffer.alloc(16 * 8)]) : transfer);
+  const flags = 16 + 300 + 10 + 72 + 18 + 12;
+  const tables = flags + 8 * count + 2;
+  const transfer = Buffer.alloc(tables + 12 + (activePayments ? 39 : 0) + 32 + 8);
+  if (activePayments) {
+    current.writeInt16LE(14, 59);
+    blocks.get("staff.dat")[34] = 237;
+    transfer[flags] = 0x0e;
+    transfer[flags + 7] = 235;
+    transfer.writeInt32LE(1, tables);
+    transfer[tables + 4] = 50;
+    transfer.writeInt32LE(1, tables + 9);
+    const league = tables + 4 + 13;
+    transfer.writeInt32LE(1, league);
+    transfer.writeInt32LE(4_200_000, league + 8);
+    transfer[league + 12] = 5;
+    transfer.writeInt32LE(1, league + 13);
+    const caps = league + 4 + 13;
+    transfer.writeInt32LE(1, caps);
+    transfer.writeInt32LE(1000, caps + 8);
+    transfer[caps + 12] = 10;
+    transfer.writeInt32LE(1, caps + 13);
+  }
+  blocks.set("transfer.dat", transfer);
   return container([...blocks]);
 }
 

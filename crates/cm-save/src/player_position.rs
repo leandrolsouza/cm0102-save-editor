@@ -38,9 +38,9 @@ impl PlayerPosition {
         )
     }
 
-    pub(super) fn matches_filters(&self, role: Option<&str>, side: Option<&str>) -> bool {
-        role.is_none_or(|role| self.roles.contains(&role))
-            && side.is_none_or(|side| self.sides.contains(&side))
+    pub(super) fn matches_filters(&self, roles: &[&str], sides: &[&str]) -> bool {
+        (roles.is_empty() || roles.iter().any(|role| self.roles.contains(role)))
+            && (sides.is_empty() || sides.iter().any(|side| self.sides.contains(side)))
     }
 }
 
