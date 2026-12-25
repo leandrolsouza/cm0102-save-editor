@@ -379,6 +379,7 @@ export function renderSquadDepth(
   escape: (value: string) => string,
   openOpportunities: (filters: OpportunityFilters) => void,
   openPlayer: (id: number) => void,
+  stageSquadAction: (club: number, years?: number) => void,
   focusPlayer?: string,
 ): void {
   main.innerHTML = `
@@ -572,6 +573,11 @@ export function renderSquadDepth(
     void loadDepth();
   });
   depth.addEventListener("click", (event) => {
+    if ((event.target as Element).closest("#clear-concerns")) return stageSquadAction(clubId);
+    if ((event.target as Element).closest("#postpone-retirements")) {
+      const years = depth.querySelector<HTMLSelectElement>("#retirement-years")!;
+      return stageSquadAction(clubId, Number(years.value));
+    }
     const page = (event.target as Element).closest<HTMLButtonElement>("[data-plan-page]");
     if (page) {
       view.start = Number(page.dataset.planPage);

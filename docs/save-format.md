@@ -1,6 +1,47 @@
 # Formato e referências
 
+## Auditoria dos campos editáveis
+
+Revisão de 25/12/2026. O levantamento cobre os formulários que alteram o save, os comandos de preparação e as validações do núcleo. Filtros de busca, preferências do editor e cálculos de consulta não gravam campos da carreira. As faixas abaixo incluem limites de representação e de edição. A conferência de uma rotina não comprova a execução de todos os valores no jogo.
+
+| Área | Controles e limites verificados | Decisão |
+| --- | --- | --- |
+| Identidade, nacionalidades, preferências e convocação | Nomes, datas, referências de catálogo, vagas e elegibilidade em `session.rs` | Preservar as validações de vínculos e as datas da carreira. |
+| CA, PA, posições, atributos e reputações | CA e PA de 1 a 200. Escalas por atributo e conversão de valores intrínsecos em `attributes.rs` | Aplicar limites também aos controles de CA e PA. Manter o outro valor original, mesmo fora da faixa. |
+| Elenco e condição | Moral de 1 a 20, condição e ritmo de 0 a 100 em centésimos, camisa de 0 a 50 em `squad.rs` | Espelhar limites na ficha. Zero libera a camisa. A faixa com sinal do contrato não comprova exclusividade entre todos os elencos, equipes vinculadas e empréstimos. |
+| Lesões e suspensões | Treino leve até a recuperação completa. Suspensão por jogos até 127 e acima dos cumpridos, por prazo até 32.767 dias | Vincular o máximo do treino leve ao prazo total. Manter a leitura de prazos antigos já decorridos. |
+| Histórico e seleção | Contagens de um byte, soma de titulares e suplentes, totais derivados em `history.rs` e registros internacionais em `session.rs` | Avisar ao chegar a 255 pela seleção. Bloquear o salto de um pagamento ativo. Editar histórico de liga não equivale a disputar uma partida para o contador do contrato. |
+| Contratos, testes, empréstimos, dispensa e comissão | Datas, duração, cláusulas, salário e contribuição do empréstimo. Limite semanal de `i32::MAX / 52` | Aplicar o mesmo teto em libras nas duas entradas de contratação de comissão. Preservar o limite da contribuição pelo salário efetivo no núcleo. |
+| Negociações e pagamentos | Taxa, troca, parcelas, revenda, liga e seleção em `transfers.rs` e `session.rs` | [Regras de pagamento e limites de cálculo](#cláusulas-de-transferências-concluídas). |
+| Clubes, diretoria, estádio, finanças, recordes e títulos | Escalas por tipo em `Field::bounds` de `club_profile.rs`, opções de catálogo, capacidade, temporadas, pódios e vínculos | Manter limites específicos por registro, incluindo campos de 64 bits e valores derivados. |
+| Competições, inscrições, classificação e calendário | Participantes, vagas, datas, conflitos e deduções em `competitions.rs` e módulos associados | Manter as validações de conjunto e por competição. |
+| Ações rápidas, transformações, satisfação e aposentadoria | Escalas da ficha, operação por lote, máscaras conhecidas e datas vinculadas | Manter as opções próprias de cada ação e as verificações por jogador. |
+
+## Futuro e satisfação
+
+No executável local CM 26/27, a tela Transferência consulta duas máscaras de 32 bits do contrato atual de 80 bytes em `contract.dat`. A rotina `0x8676F0` lê +64 e `0x5D5A50` lê +69. O editor numera os bits da primeira de 0 a 31 e os da segunda de 32 a 63. Interpreta 0–12, 31 e 32–62, preservando os demais, o byte +68 e o indicador +73. Os rótulos agrupam variantes das mensagens. Um motivo pode estar gravado sem que o jogo o mostre naquele momento.
+
+Em `general.dat`, cada linha de 79 bytes a partir de 4007 tem dois pares (ID de pessoa, máscara) em (+39, +55) e (+59, +75). As rotinas `0x549CF0`, `0x549DD0` e `0x549D60` associam, consultam e removem esses vínculos. A remoção grava -1 nos dois inteiros do primeiro par correspondente e mantém os 12 bytes intermediários. As vendas usam 0x20000000 e 0x40000000 na segunda máscara. A contratação de rival usa 0x80000000 na primeira. Quando a segunda também tem o bit mais alto, o editor preserva a referência ambígua.
+
+A opinião sobre o colega é calculada. O trecho em `0x87F452` chama `0x548DA0`, que avalia os companheiros e consulta as três preferências positivas e três negativas de pessoas. A frase depende ainda do papel do colega na equipe. O atalho altera essas listas sem substituir uma vaga ocupada. Neutro remove o colega de ambas. Não há gravação de texto livre ou garantia de que o jogo escolha um nome específico.
+
+## Aposentadoria de jogadores
+
+No CM 3.9.68, a rotina em `0x7A7EB0` lê os bits 4 e 5 do byte 11 do registro de 79 bytes da pessoa em `general.dat` (contagem em 4003, início em 4007). A ficha em `0x87F01D` usa 1 para a saída anunciada e 2 para aposentadoria do futebol profissional. A aposentadoria da seleção é separada. O editor exige coincidência entre o ID da pessoa e a posição em `staff.dat`.
+
+Com estado 0, a previsão vem da primeira tabela de `retire.dat`. São uma contagem `u32` e registros de 26 bytes. O ID da pessoa fica em +0 e o ordinal de base zero e o ano em +16 e +18. Os quatro bytes seguintes variam, inclusive com valores diferentes de 0 e 1. O leitor usa o calendário do ano. Nas amostras, +24 contém 1 ou 8 para jogadores e 32 para funcionários. As tabelas posteriores ficam intactas. Dados ausentes, ambíguos ou inválidos não confirmam uma previsão. Os estados 1 e 2 têm prioridade sobre a tabela.
+
+Na sequência local do Restructures 26/27, Moon Seon-min (155) tinha previsão em 05/05/2027, referência de 29/06, estado 1 em 30/06 e estado 2 em 14/07. Ömer Bayram (715) tinha referência de 13/07 e estado 1 em 14/07. Youcef Belaïli (2051) tinha código 8 em maio e estado 2 em junho. A referência pode anteceder a saída efetiva. No Tauri, a busca por aposentadoria anunciada em 14/07 retornou cinco jogadores e a ficha de Bayram confirmou a referência. Falta determinar em que situações o jogo revê a previsão.
+
+### Alteração de aposentadorias
+
+No 3.9.68 e no Restructures local, os trechos em `0x7A5A07–0x7A5A72` e `0x7A64F4–0x7A659B` coincidem. O CM ordena a tabela com o comparador em `0x7AE2A0`. A rotina testa se a data corrente já passou da referência em +16. No outro ramo, compara a data de anúncio em +8 e verifica o byte +25. O anúncio coloca 1 nesse byte e o estado 1 nos bits 4 e 5 de `general.dat`. O dia de execução depende do processamento da fila.
+
+A edição exige uma única entrada reconhecida, anúncio coerente com o estado da pessoa e datas válidas em ordem. O tipo 8 exige datas iguais. A nova data deve ser posterior à carreira. Cada temporada acrescenta um ano civil à referência original, ajustando 29 de fevereiro para 28 quando necessário. A nova data do anúncio preserva o intervalo em dias até a saída, limitada pela data da carreira. A escrita altera só ordinal e ano em cada data, zera +25 e limpa a máscara `0x30` no registro da pessoa. Ao cancelar, o núcleo remove a linha, reduz a contagem e o tamanho no índice, desloca as linhas e tabelas seguintes dentro do bloco e confere os bytes deslocados. A validação final relê a tabela. A operação não impede o CM de agendar uma nova aposentadoria.
+
 ## Filtros avançados de jogadores
+
+A busca aceita várias posições e lados. Um jogador precisa corresponder a pelo menos uma opção de cada grupo preenchido. Um grupo vazio não restringe o resultado. O núcleo avalia cada jogador uma vez antes da paginação. O campo de nacionalidade pesquisa os nomes e variantes do catálogo de países sem distinguir acentos e envia o ID selecionado.
 
 Contrato usa os termos preparados ou gravados do vínculo principal. O salário semanal, a rescisão e o preço pedido são lidos em libras. O preço pedido vem do campo de negociação de `staff.dat` e pode divergir da avaliação calculada no jogo. Os quatro indicadores de rescisão de `contract.dat` ficam nos bytes 28 a 31. Zero indica ausência, 1 indica uma cláusula ainda não acionada e valores acima de 1 indicam acionamento. A consulta de transferências acertadas usa a fila de acordos reconhecida e os agendamentos preparados.
 
@@ -1164,7 +1205,7 @@ No Restructures 26/27 V1.1, usei a carreira inglesa `0-acad-on.sav` com a DLL de
 
 No registro de 65 bytes da proposta em `transfer.dat`, os inteiros de 4 bytes nos offsets 53 e 58 guardam os pagamentos condicionados a jogos na liga e internacionalizações, em libras. Os bytes 57 e 62 guardam os respectivos números de partidas. Os bytes 63 e 64 guardam o percentual da próxima venda e a quantidade total de parcelas mensais. Na rotina de conclusão `0x8ca8a0`, o jogo divide o valor no offset 27 pelo número de parcelas, aplica o resto na primeira e enfileira as demais. Nessa mesma rotina, os pagamentos e a revenda passam para tabelas de 13 bytes separadas da oferta. Os acessos aos campos coincidem no executável oficial 3.9.68 e no executável local do Restructures 26/27 V1.1. [Rotinas de conclusão e pagamento](https://github.com/maxevans60/cm0102-function-map/blob/main/map/transfer_manager.cpp.md)
 
-Na ficha, o parcelamento aceita de 2 a 127 parcelas ou campo vazio para pagamento à vista. A revenda aceita de 0 a 100%. Cada pagamento por jogos aceita de 1 a 127 partidas, com 10 por padrão. Valor vazio ou zero desativa a cláusula. O núcleo exige que uma parcela tenha pelo menos £1 e que a soma do valor da transferência com os pagamentos por jogos caiba em um inteiro de 32 bits. A revisão mostra as condições, e a exportação relê a proposta antes de publicar a cópia.
+Na ficha, o parcelamento aceita de 2 a 127 parcelas ou campo vazio para pagamento à vista. A revenda aceita de 0 a 100%. Cada pagamento por jogos aceita 1, 10, 20, 30, 40 ou 50 partidas, com 10 por padrão. Valor vazio ou zero desativa a cláusula. O núcleo exige que uma parcela tenha pelo menos £1 e que a soma do valor da transferência com os pagamentos por jogos caiba em um inteiro de 32 bits. A revisão mostra as condições, e a exportação relê a proposta antes de publicar a cópia.
 
 No Tauri, a abertura e a exportação de uma cópia do Arsenal confirmaram as quatro condições de um novo acordo. Outra cópia confirmou a edição das condições no acordo existente de Kaio Jorge com o Real Betis. A revisão mostrou a remoção do pagamento por jogos na liga e permitiu desfazê-la. Os dois saves de origem mantiveram o SHA-256.
 
@@ -1186,7 +1227,15 @@ O núcleo permite editar o percentual da revenda de 1 a 100 e substituir o valor
 
 O CM 3.9.68 verifica as cláusulas por liga e seleção em `0x8c33ec` na primeira partida e ao atingir 10, 20, 30, 40 e 50 partidas. O pagamento exige igualdade com o gatilho em `0x8cabc7`. A comparação dos executáveis locais confirmou as mesmas instruções no Restructures 26/27 V1.1. Para a liga, o contador é um `i16` no byte 59 do contrato principal. Para a seleção, o jogo subtrai o byte 7 da linha de status da pessoa em `transfer.dat` do total de internacionalizações em `staff.dat+34`.
 
-O editor oferece apenas marcos futuros e permite restaurar o gatilho original. A alteração do valor continua disponível para gatilhos antigos. A edição do gatilho de liga exige um contrato principal sem empréstimo ativo ou preparado. O núcleo revalida os marcos antes de exportar, inclusive quando a ficha do jogador também prepara uma edição de internacionalizações. [Rotina de pagamento](https://raw.githubusercontent.com/maxevans60/cm0102-function-map/main/map/transfer_manager.cpp.md)
+Em transferências concluídas, alterar o valor também exige um marco válido e, quando o contador é conhecido, futuro. Sem contador confirmado, só se mantém o marco original válido. A edição da meta de liga exige contrato principal sem empréstimo ativo ou preparado. Desfazer pela revisão restaura os bytes originais. A exportação confere novamente os vínculos entre metas e contadores. [Rotina de pagamento](https://raw.githubusercontent.com/maxevans60/cm0102-function-map/main/map/transfer_manager.cpp.md)
+
+Na seleção, o Restructures lê a base e o total sem sinal e subtrai em `0x8c3bca–0x8c3bd4`. A meta não pode exceder 255 menos a base. Com base 235 e total 237, as metas futuras disponíveis são 10 e 20. Se a meta ativa for 10, mudar o total para 245 ou mais pularia a chamada de pagamento. Uma edição tampouco pode fazer um contador válido recuar para antes da base. Em acordos futuros, usa-se o total atual como estimativa mínima na negociação de um novo prêmio. A seleção pode somar partidas entre a exportação e a transferência.
+
+Na rotina oficial de conclusão, `0x8ca129–0x8ca139` lê as parcelas como byte com sinal e divide a taxa. Em `0x8ca21f` o jogo lê a revenda. Não foi identificada uma lista de prazos ou percentuais discretos nessas rotinas. A revenda usa a taxa da venda seguinte, não a taxa da compra que criou a cláusula. Em `0x8caa23–0x8caa42` no executável oficial local e `0x8cb233–0x8cb252` no Restructures, o produto pelo percentual fica em 32 bits antes da divisão por 100. O ramo de pagamento exige pelo menos £1.000 após a divisão. Com revenda ativa de 50%, £42.949.672 ainda cabem na multiplicação e £42.949.673 excedem o limite. O núcleo confere a taxa conhecida ao alterar a venda ou a revenda vinculada. Não prevê o valor futuro atribuído pelo jogo a atletas de troca nem impede uma venda pequena que não gere repasse.
+
+Os testes sintéticos em `tests/desktop/player-transfer.test.mjs` reproduzem 14 partidas com meta 5, exigem uma meta futura e releem a cópia com meta 20 e contador 14. Com base 235, o Tauri rejeitou a 245ª internacionalização inserida diretamente para a meta 10. Após alterar a meta para 20, aceitou o total 245. Desfazer apenas a meta bloqueou a exportação, manteve a alteração do jogador na revisão e não criou o arquivo de saída. A venda por £42.949.673 com revenda de 50% foi recusada e a de £42.949.672 foi exportada. Falta avançar esses casos extremos no jogo, regravar e reler. A matriz de compatibilidade permanece inalterada por esta auditoria.
+
+Na negociação de transferências novas ou agendadas, os pagamentos por liga e seleção usam os mesmos seis marcos. A captura de Òscar Masqué no Grêmio (04/06/2031) mostra £4.200.000 ainda pendentes com meta 5 e contador 14. No executável local do Restructures, as verificações correspondentes ficam em `0x8c3bfc` e `0x8cb3d7`. Exibir a meta na ficha não confirma que o jogo processará o pagamento. O editor preserva uma condição antiga incompatível se o valor e a meta permanecerem intactos. É possível removê-la ou escolher um marco válido.
 
 #### Parcelas de transferências concluídas
 

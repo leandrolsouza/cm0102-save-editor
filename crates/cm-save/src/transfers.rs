@@ -18,6 +18,7 @@ const DATED_OFFER_SIZE: usize = 12;
 const WORK_PERMIT_SIZE: usize = 14;
 const LEAGUE_BONUS: usize = 53;
 const LEAGUE_GAMES: usize = 57;
+pub(crate) const PAYMENT_MILESTONES: [u8; 6] = [1, 10, 20, 30, 40, 50];
 const INTERNATIONAL_BONUS: usize = 58;
 const INTERNATIONAL_GAMES: usize = 62;
 const SELL_ON_PERCENT: usize = 63;
@@ -33,6 +34,17 @@ pub enum CompletedTransferTerms {
 }
 
 impl CompletedTransferTerms {
+    pub(crate) fn validate_resale(self, fee: i32) -> Result<()> {
+        if let Self::ResalePercent(percent) = self
+            && fee.checked_mul(i32::from(percent)).is_none()
+        {
+            return Err(invalid(
+                "O valor da venda multiplicado pelo percentual de revenda excede o limite de cálculo do jogo.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn games(self) -> Option<u8> {
         match self {
             Self::ResalePercent(_) => None,
@@ -97,6 +109,39 @@ pub(crate) struct CompletedTransferClause {
     pub international_baseline: Option<u8>,
 }
 
+impl CompletedTransferClause {
+    pub fn allows_payment(self, games: u8, appearances: Option<i16>) -> bool {
+        match appearances {
+            Some(count) => self.milestones(count).any(|goal| goal == games),
+            None => {
+                self.terms.games() == Some(games) && self.milestones(0).any(|goal| goal == games)
+            }
+        }
+    }
+
+    pub fn milestones(self, appearances: i16) -> impl Iterator<Item = u8> {
+        PAYMENT_MILESTONES.into_iter().filter(move |&games| {
+            i16::from(games) > appearances
+                && self
+                    .international_baseline
+                    .is_none_or(|base| base.checked_add(games).is_some())
+        })
+    }
+
+    pub fn validate_caps(self, terms: CompletedTransferTerms, before: u8, after: u8) -> Result<()> {
+        if let Some(base) = self.international_baseline
+            && let CompletedTransferTerms::InternationalAppearances { games, .. } = terms
+            && let Some(target) = base.checked_add(games)
+            && PAYMENT_MILESTONES.contains(&games)
+            && before != after
+            && ((before >= base && after < base) || (before < target && after >= target))
+        {
+            return Err(invalid("O total pela seleção não pode ficar abaixo do registrado na transferência nem atingir ou ultrapassar uma meta de pagamento pendente.").at("international-caps"));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransferConditions {
     pub installments: i32,
@@ -121,6 +166,16 @@ impl Default for TransferConditions {
 }
 
 impl TransferConditions {
+    pub(crate) fn validate_caps(self, caps: u8) -> Result<()> {
+        if self.international_bonus > 0 && self.international_games > i32::from(u8::MAX - caps) {
+            return Err(invalid(
+                "A meta pela seleção ultrapassa o limite de 255 partidas com o total atual.",
+            )
+            .at("transfer-international-games"));
+        }
+        Ok(())
+    }
+
     fn read(row: &[u8]) -> Self {
         let byte = |position: usize| i32::from(row[position] as i8).max(0);
         let league_bonus = i32_at(row, LEAGUE_BONUS).max(0);
@@ -143,7 +198,7 @@ impl TransferConditions {
         }
     }
 
-    pub(crate) fn validate(mut self, fee: i32) -> Result<Self> {
+    pub(crate) fn validate(mut self, fee: i32, original: Option<Self>) -> Result<Self> {
         let max_count = i32::from(i8::MAX);
         if self.installments != 0 && !(2..=max_count).contains(&self.installments) {
             return Err(invalid(
@@ -162,16 +217,18 @@ impl TransferConditions {
                 invalid("Informe um percentual de revenda entre 0 e 100.").at("transfer-sell-on")
             );
         }
-        for (bonus, games, bonus_field, games_field) in [
+        for (bonus, games, previous, bonus_field, games_field) in [
             (
                 self.league_bonus,
                 &mut self.league_games,
+                original.map(|terms| (terms.league_bonus, terms.league_games)),
                 "transfer-league-bonus",
                 "transfer-league-games",
             ),
             (
                 self.international_bonus,
                 &mut self.international_games,
+                original.map(|terms| (terms.international_bonus, terms.international_games)),
                 "transfer-international-bonus",
                 "transfer-international-games",
             ),
@@ -183,9 +240,12 @@ impl TransferConditions {
             }
             if bonus == 0 {
                 *games = 10;
-            } else if !(1..=max_count).contains(games) {
+            } else if previous != Some((bonus, *games))
+                && !PAYMENT_MILESTONES.map(i32::from).contains(games)
+            {
                 return Err(
-                    invalid("Informe de 1 a 127 partidas para o pagamento.").at(games_field)
+                    invalid("Escolha 1, 10, 20, 30, 40 ou 50 partidas para o pagamento.")
+                        .at(games_field),
                 );
             }
         }
@@ -1550,6 +1610,111 @@ impl<'a, R: Read + Seek> TransferCursor<'a, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn payments_respect_counter_and_resale_arithmetic_limits() {
+        let terms = TransferConditions {
+            international_bonus: 100,
+            international_games: 20,
+            ..Default::default()
+        };
+        assert!(terms.validate_caps(235).is_ok());
+        assert!(terms.validate_caps(236).is_err());
+        assert!(TransferConditions::default().validate_caps(255).is_ok());
+        let resale = CompletedTransferTerms::ResalePercent(50);
+        assert!(resale.validate_resale(42_949_672).is_ok());
+        assert!(resale.validate_resale(42_949_673).is_err());
+        assert!(
+            CompletedTransferTerms::ResalePercent(17)
+                .validate_resale(100_000_000)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn only_reachable_future_milestones_are_offered() {
+        let row = CompletedTransferClause {
+            offset: 0,
+            staff: 0,
+            recipient: 1,
+            buyer: None,
+            active: true,
+            terms: CompletedTransferTerms::InternationalAppearances {
+                amount: 10,
+                games: 10,
+            },
+            international_baseline: Some(235),
+        };
+        assert_eq!(row.milestones(1).collect::<Vec<_>>(), [10, 20]);
+        assert!(row.milestones(20).next().is_none());
+        assert!(row.validate_caps(row.terms, 237, 234).is_err());
+        assert!(row.validate_caps(row.terms, 237, 244).is_ok());
+        assert!(row.validate_caps(row.terms, 237, 245).is_err());
+        assert!(row.validate_caps(row.terms, 237, 246).is_err());
+        let revised = row.terms.with_value(10, Some(20)).unwrap();
+        assert!(row.validate_caps(revised, 237, 246).is_ok());
+        assert!(row.validate_caps(revised, 237, 255).is_err());
+        let league = CompletedTransferClause {
+            terms: CompletedTransferTerms::LeagueAppearances {
+                amount: 10,
+                games: 5,
+            },
+            international_baseline: None,
+            ..row
+        };
+        assert_eq!(league.milestones(14).collect::<Vec<_>>(), [20, 30, 40, 50]);
+        assert!(!league.allows_payment(5, None));
+        assert!(!league.allows_payment(10, Some(14)));
+        assert!(league.allows_payment(20, Some(14)));
+        assert!(row.allows_payment(10, None));
+        assert!(!row.allows_payment(20, None));
+        assert!(league.milestones(50).next().is_none());
+    }
+
+    #[test]
+    fn appearance_payments_require_game_milestones() {
+        for games in [i32::MIN, 0, 1, 5, 10, 15, 20, 30, 40, 50, 60, 127, 257] {
+            let valid = matches!(games, 1 | 10 | 20 | 30 | 40 | 50);
+            for league in [false, true] {
+                let terms = TransferConditions {
+                    league_bonus: if league { 100 } else { 0 },
+                    international_bonus: if league { 0 } else { 100 },
+                    league_games: games,
+                    international_games: games,
+                    ..Default::default()
+                };
+                assert_eq!(terms.validate(500, None).is_ok(), valid);
+                assert_eq!(
+                    terms
+                        .validate(500, Some(TransferConditions::default()))
+                        .is_ok(),
+                    valid
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_payment_can_be_preserved_corrected_or_removed() {
+        let original = TransferConditions {
+            league_bonus: 100,
+            league_games: 5,
+            ..Default::default()
+        };
+        let mut terms = original;
+        terms.sell_on_percent = 20;
+        assert_eq!(terms.validate(500, Some(original)).unwrap(), terms);
+        terms.league_bonus = 200;
+        assert!(terms.validate(500, Some(original)).is_err());
+        terms.league_games = 20;
+        assert_eq!(terms.validate(500, Some(original)).unwrap(), terms);
+        terms.league_games = 5;
+        terms.league_bonus = 0;
+        assert_eq!(
+            terms.validate(500, Some(original)).unwrap().league_games,
+            10
+        );
+    }
     use std::io::Cursor;
 
     #[test]

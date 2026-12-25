@@ -2,7 +2,7 @@ import { clauseKeys, copy, dateInputAttributes, displayDate, displayMoney, money
 import { formatDate, parseDate, readDate } from "./dates";
 import { fieldHelp, fieldHelpLabel } from "./field-help";
 import { savedReference } from "./field-state";
-import { moneyMarkup, resetMoneyInput, setMoneyInputPounds } from "./money-display";
+import { maxWeeklyWage, moneyMarkup, resetMoneyInput, setMoneyInputPounds } from "./money-display";
 type Terms = {
   wage: number;
   bonuses: [number, number, number];
@@ -45,7 +45,6 @@ const bonuses = [copy("goalBonus"), copy("assistBonus"), copy("cleanSheetBonus")
 const clauses = clauseKeys.map(key => copy(key));
 const money = (value: number, bonus = false) => bonus && value === -1 ? copy("noBonus") : displayMoney(value);
 const transferMoneyFields = new Set(["fee", "wage", "league-bonus", "international-bonus", "exchange-wage"]);
-const maxWeeklyWage = 41_297_762;
 const maxMoneyI32 = 2_147_483_647;
 const dateLabel = displayDate;
 const agreementLabels = { transfer: copy("agreedTransfer"), freeAgent: copy("agreedSigning"), preContract: copy("agreedPreContract") };
@@ -321,6 +320,14 @@ function transferFields(transfer: FutureTransfer | null, name: string, { disable
         ${key === "fee" && hasAskingPrice ? `<button type="button" class="button transfer-reference-action" data-use-asking-price="${askingPrice}">${copy("useAskingPrice")}</button>` : ""}
       </div></div>`;
   };
+  const gamesField = (key: string, label: string, value = 10) => {
+    const milestones = [1, 10, 20, 30, 40, 50];
+    return `<div class="ability-field"><label for="transfer-${key}">${label}</label>
+      <div class="field-body"><select id="transfer-${key}" name="transfer-${key}">
+        ${milestones.includes(value) ? "" : `<option value="${value}" selected>${value} (${copy("unsupportedPaymentMilestone")})</option>`}
+        ${milestones.map(games => `<option value="${games}"${games === value ? " selected" : ""}>${games}</option>`).join("")}
+      </select>${key === "international-games" ? `<small class="muted" id="transfer-caps-limit" hidden>${copy("internationalTargetLimit")}</small>` : ""}</div></div>`;
+  };
   const conditions = transfer?.conditions;
   const exchange = transfer?.exchanges[0];
   const kind = transfer?.kind ?? (fixedArrival ? "freeAgent" : "transfer");
@@ -349,9 +356,9 @@ function transferFields(transfer: FutureTransfer | null, name: string, { disable
         </div>
         <div class="field-grid contract-grid transfer-draft-grid">
           ${number("league-bonus", copy("paymentForLeagueAppearances"), conditions?.leagueBonus || null, maxMoneyI32, 0, false)}
-          ${number("league-games", copy("leagueAppearances2"), conditions?.leagueGames ?? 10, 127, 1, false)}
+          ${gamesField("league-games", copy("leagueAppearances2"), conditions?.leagueGames)}
           ${number("international-bonus", copy("paymentForInternationalAppearances"), conditions?.internationalBonus || null, maxMoneyI32, 0, false)}
-          ${number("international-games", copy("internationalAppearances2"), conditions?.internationalGames ?? 10, 127, 1, false)}
+          ${gamesField("international-games", copy("internationalAppearances2"), conditions?.internationalGames)}
         </div>
         <p class="muted">${copy("leaveTransferTermsBlankToRemove")}</p>
       </fieldset>`}

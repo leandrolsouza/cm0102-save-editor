@@ -1,5 +1,13 @@
 # Release Notes
 
+## 5.2.0
+
+- Combine multiple positions and sides in advanced player search. Type a country name to find a nationality.
+- Choose appearance payments at 1, 10, 20, 30, 40 or 50 matches. For completed deals with a known counter, choose a future target. If a player has made 14 league appearances and an old clause says 5, open the club's finances and select 20 or a later target. The editor keeps the 14 appearances and does not issue a retroactive payment.
+- Prevent manual changes to international appearances from skipping an active payment. Check the 255-cap limit and reject sale fees that would overflow the game's calculation for an existing sell-on clause.
+- Check ability, morale, fitness, shirt numbers, injury recovery and staff wages in the form before staging changes.
+- **Preview**. Review retirement forecasts and announcements, reschedule or cancel a recorded retirement, and manage squad concerns and teammate preferences. In-game persistence of these edits is still under review. Keep the original save and test changes in a separate copy.
+
 ## 5.1.0
 
 - Swap clubs between groups in the Argentine top division in Restructures 26/27 V1.1. The editor updates both phases and the aggregate table together before play starts. Both phases must have the same two groups of 15 clubs.

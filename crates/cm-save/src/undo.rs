@@ -45,6 +45,18 @@ impl Session {
                     self.name_edits.remove(&id);
                 }
             }
+            ["concern", bit] => {
+                let mask = 1u64.checked_shl(number(bit)?).ok_or_else(unknown)?;
+                let current = self
+                    .concern_edits
+                    .get(&id)
+                    .filter(|v| **v & mask != 0)
+                    .ok_or_else(unknown)?;
+                self.set_concerns(id, *current & !mask);
+            }
+            ["retirement"] => {
+                self.retirement_edits.remove(&id).ok_or_else(unknown)?;
+            }
             ["birth"] | ["nations"] | ["nation", _] => {
                 let original = IdentityEdit {
                     birth: player.birth,

@@ -3,7 +3,7 @@ import { clubTerm } from "./club-translation";
 import { mountDateFields } from "./date-fields";
 import { formatDate, readDate } from "./dates";
 import { t } from "./i18n";
-import { moneyFormData, mountMoneyInputs } from "./money-display";
+import { maxWeeklyWage, moneyFormData, mountMoneyInputs } from "./money-display";
 import { copy, dateInputAttributes, moneyInputLabel } from "./profile-copy";
 import { showProfileError, validateProfileForm } from "./profile-validation";
 import { mountSearchCombo, searchCombo } from "./search-combo";
@@ -33,7 +33,7 @@ export function staffAppointmentsMarkup(actions: StaffActions): string {
         ${searchCombo("staff-target-club")}
         ${actions.hire || actions.manager_appointment ? `<div class="staff-contract-fields">
           <div class="club-field"><label for="staff-hire-wage">${moneyInputLabel(copy("weeklyWage2"))}</label>
-            <input id="staff-hire-wage" name="wage" data-money-input type="number" min="0" step="1" required></div>
+            <input id="staff-hire-wage" name="wage" data-money-input type="number" min="0" max="${maxWeeklyWage}" step="1" required></div>
           <div class="club-field"><label for="staff-hire-end">${copy("contractEnd")}</label>
             <input id="staff-hire-end" name="end" ${dateInputAttributes()} required></div>
         </div>` : ""}

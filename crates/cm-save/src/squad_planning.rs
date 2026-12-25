@@ -31,6 +31,7 @@ pub struct SquadNeed {
 
 pub struct SquadPlan {
     pub needs: Vec<SquadNeed>,
+    pub retirements: [usize; 2],
     pub ages: [usize; 5],
     pub payroll: i64,
     pub top_three: i64,
@@ -52,6 +53,7 @@ pub struct PlanPlayer {
     pub position: Option<&'static str>,
     pub starter: bool,
     pub underused: bool,
+    pub retirement: (&'static str, Option<String>),
     pub successor: Option<(i32, String)>,
     pub prospect: bool,
     pub wage: Option<i32>,
@@ -174,6 +176,7 @@ impl Session {
                 position,
                 starter,
                 underused,
+                retirement: self.retirement(player),
                 successor: None,
                 prospect,
                 wage: None,
@@ -380,10 +383,15 @@ impl Session {
                         .any(|p| p.contract_kind == Some("fixed") && p.expiry.is_some())
             })
             .map(|_| players.iter().filter(|p| p.expiring).count());
+        let retirements = ["announced", "forecast"]
+            .map(|key| players.iter().filter(|p| p.retirement.0 == key).count());
         let missing_wages = players.len() - wages.len();
         match section {
             PlanSection::Development => players.sort_by_key(|row| {
                 (
+                    row.retirement.0 != "announced",
+                    row.retirement.0 != "forecast",
+                    row.retirement.1.clone(),
                     !row.underused,
                     !row.prospect,
                     row.age.is_none(),
@@ -417,6 +425,7 @@ impl Session {
         let start = (start / PAGE_SIZE).min(total.saturating_sub(1) / PAGE_SIZE) * PAGE_SIZE;
         Ok(SquadPlan {
             needs,
+            retirements,
             ages,
             payroll: wages.iter().sum(),
             top_three: wages.iter().take(3).sum(),

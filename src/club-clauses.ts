@@ -83,10 +83,11 @@ export function mountClubClauses(
     const gamesField = games !== null && clause.games_options.some((option) => option !== games)
       ? `<div class="club-field"><label for="clause-games">${terms.kind === "league_appearances"
         ? copy("leagueAppearancesRequired") : copy("internationalAppearancesRequired")}</label>
-        <select id="clause-games"${clause.appearances === null ? "" : ' aria-describedby="clause-progress"'}>
-          ${clause.games_options.includes(games) ? "" : `<option selected disabled>${games}</option>`}
+        <select id="clause-games" required${clause.appearances === null ? "" : ' aria-describedby="clause-progress"'}>
+          ${clause.games_options.includes(games) ? "" : `<option value="" selected disabled>${games}</option>`}
           ${clause.games_options.map((option) => `<option value="${option}"${option === games ? " selected" : ""}>${option}</option>`).join("")}
         </select>
+        ${clause.games_options.includes(games) ? "" : `<small class="muted">${copy("chooseFuturePayment")}</small>`}
       </div>`
       : "";
     const dialog = document.createElement("dialog");

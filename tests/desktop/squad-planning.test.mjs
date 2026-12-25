@@ -32,12 +32,13 @@ test("squad reports follow the current formation, staged CA and undo without cha
   assert.deepEqual(await metrics(), ["0", "—", "—", "—", "0/22", "8"]);
   await page.locator("#depth-scope").selectOption("full");
   await section("development");
-  assert.deepEqual(await metrics(), ["1", "0", "0", "1", "0"]);
+  // Five age bands, followed by announced and forecast retirements.
+  assert.deepEqual(await metrics(), ["1", "0", "0", "1", "0", "0", "0"]);
   const veteran = report.locator("tr").filter({ hasText: "Senior Keeper" });
   assert.match(await veteran.innerText(), /Junior Keeper/);
   assert.doesNotMatch(await report.locator("table").innerText(), /180|Prospect/);
   await page.locator("#plan-reveal").check();
-  await report.getByText("Prospect", { exact: true }).waitFor();
+  await report.locator("tr").filter({ hasText: "Junior Keeper" }).getByText(/\bProspect\b/).waitFor();
   assert.match(await report.locator("table").innerText(), /180/);
   await section("contracts");
   assert.deepEqual(await metrics(), ["—", "—", "—", "—"]);

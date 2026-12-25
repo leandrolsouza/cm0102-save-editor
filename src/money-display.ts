@@ -3,6 +3,7 @@ import { copy, exactPounds, moneyAmounts, setCopyValidity } from "./profile-copy
 import { locale } from "./i18n";
 import { displayCurrency, formatMoneyInput, hasCurrencyConversion, isMoneyInputText, parseMoneyInput, poundsAmount, roundToPounds, type CurrencyUnit, type MoneyAmount } from "./currency";
 
+export const maxWeeklyWage = Math.floor(2_147_483_647 / 52);
 let nextNote = 0;
 type Draft = { amount: MoneyAmount | null; entered?: { text: string; unit: CurrencyUnit; locale: string } };
 type MoneyInput = { draft: Draft; preview: HTMLElement };

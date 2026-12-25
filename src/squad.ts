@@ -51,15 +51,15 @@ export const playerSquadStatuses = {
   7: copy("notNeeded"),
 };
 export const playerTransferStatuses = { 0: copy("unavailable"), 1: copy("transferListed"), 2: copy("availableForLoan") };
-const fields: { key: keyof Omit<SquadState, "injury">; label: string; scale?: number; options?: Record<number, string> }[] = [
+const fields: { key: keyof Omit<SquadState, "injury">; label: string; scale?: number; options?: Record<number, string>; range?: [number, number] }[] = [
   { key: "club_team", label: copy("clubSquad"), options: { 1: copy("firstTeam"), 2: copy("reserves"), 3: copy("linkedTeam") } },
-  { key: "morale", label: copy("morale") },
-  { key: "fitness", label: copy("baseCondition"), scale: 100 },
-  { key: "match_fitness", label: copy("matchFitness"), scale: 100 },
-  { key: "shirt_number", label: copy("shirtNumber") },
+  { key: "morale", label: copy("morale"), range: [1, 20] },
+  { key: "fitness", label: copy("baseCondition"), scale: 100, range: [0, 100] },
+  { key: "match_fitness", label: copy("matchFitness"), scale: 100, range: [0, 100] },
+  { key: "shirt_number", label: copy("shirtNumber"), range: [0, 50] },
   { key: "squad_status", label: copy("squadStatus"), options: playerSquadStatuses },
   { key: "transfer_status", label: copy("availability"), options: playerTransferStatuses },
-  { key: "asking_price", label: copy("clubAskingPrice") },
+  { key: "asking_price", label: copy("clubAskingPrice"), range: [0, 2147483647] },
 ];
 function format(field: (typeof fields)[number], value: number | null): string {
   if (value === null) return copy("unavailableInThisSave");
@@ -106,8 +106,10 @@ export function showSquad(original: SquadState, pending: SquadState | null, edit
             ${Object.entries(choices).map(([code, text]) => `<option value="${code}"${Number(code) === value ? " selected" : ""}>${text}</option>`).join("")}
           </select>`;
         } else {
+          const [min, max] = field.range!;
+          const saved = (previous ?? value) / (scale ?? 1);
           control = `<input id="${id}" name="${id}" type="number" step="${scale ? "0.01" : "1"}"
-            ${key === "asking_price" ? `min="${Math.min(0, previous ?? 0)}" max="2147483647" data-money-input` : ""}
+            min="${Math.min(min, saved)}" max="${Math.max(max, saved)}" ${key === "asking_price" ? "data-money-input" : ""}
             value="${value / (scale ?? 1)}" required aria-describedby="${id}-saved${hint ? ` ${id}-note` : ""}">`;
         }
       }
@@ -233,6 +235,15 @@ export function readNewSuspension(data: FormData): NewSuspension | null {
 }
 
 export function wireAvailability(form: HTMLFormElement): void {
+  const full = form.querySelector<HTMLInputElement>("#injury-full_days");
+  const light = form.querySelector<HTMLInputElement>("#injury-light_days");
+  if (full && light) {
+    const syncRecovery = () => {
+      light.max = full.validity.valid ? full.value : "32767";
+    };
+    full.addEventListener("input", syncRecovery);
+    syncRecovery();
+  }
   const injuryKind = form.querySelector<HTMLInputElement>("#injury-kind");
   const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const injuryCombo = injuryKind && mountSearchCombo(injuryKind, {
