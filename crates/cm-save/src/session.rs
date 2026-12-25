@@ -54,6 +54,9 @@ mod club_links;
 mod club_profile;
 #[path = "future.rs"]
 mod future;
+#[path = "integrity.rs"]
+mod integrity;
+pub use integrity::{PreferenceFinding, PreferenceIssue};
 #[path = "player_interest.rs"]
 mod player_interest;
 #[path = "player_position.rs"]
@@ -412,8 +415,10 @@ pub struct Session {
     national_teams: Option<NationalTeams>,
     call_up_edits: BTreeMap<i32, i32>,
     attribute_edits: BTreeMap<i32, BTreeMap<usize, i32>>,
+    preference_audit: integrity::Audit,
     preferences: HashMap<i32, PreferenceRecord>,
     preference_edits: BTreeMap<i32, RawPreferences>,
+    preference_batch: BTreeSet<i32>,
     squad_edits: BTreeMap<i32, SquadState>,
     quick_squad: quick_squad::QuickSquad,
     vacant_injuries: Vec<VacantInjury>,
@@ -601,8 +606,9 @@ impl Session {
             Ok(())
         })?;
         let mut linked: HashMap<i32, Player> = HashMap::new();
-        let mut preferences = read_preferences(&mut source, &index)?;
-        let collect_people = !preferences.is_empty() || clubs.iter().any(|club| club.indexed);
+        let mut preference_audit = integrity::Audit::default();
+        let mut preferences = read_preferences(&mut source, &mut preference_audit, &index)?;
+        let collect_people = preference_audit.available || clubs.iter().any(|club| club.indexed);
         let mut people = Vec::new();
         let mut club_staff_contracts = BTreeMap::new();
         let staff_block = index.block("staff.dat")?;
@@ -675,6 +681,8 @@ impl Session {
             let preference_id = i32_at(row, STAFF_REFERENCE);
             if let Some(preference) = preferences.get_mut(&preference_id) {
                 preference.owners += 1;
+            } else if preference_id != EMPTY {
+                preference_audit.count_offset = None;
             }
             let club = i32_at(row, STAFF_CLUB_OFFSET);
             let club_id = club_lookup.contains_key(&club).then_some(club);
@@ -694,6 +702,7 @@ impl Session {
                     .map(|id| clubs[club_lookup[&id]].name.as_str())
                     .unwrap_or_default();
                 people.push(Person {
+                    preference_link: record.map(|_| (id, preference_id)),
                     id: staff_id,
                     search: fold_search(&format!("{search} {name} {club_name} #{staff_id}")),
                     name,
@@ -953,7 +962,9 @@ impl Session {
             call_up_edits: BTreeMap::new(),
             attribute_edits: BTreeMap::new(),
             preferences,
+            preference_audit,
             preference_edits: BTreeMap::new(),
+            preference_batch: BTreeSet::new(),
             squad_edits: BTreeMap::new(),
             quick_squad: Default::default(),
             vacant_injuries,
@@ -2158,7 +2169,7 @@ impl Session {
     }
 
     pub fn preferences(&self, player: &Player) -> Option<Preferences> {
-        let record = self.preferences.get(&player.preference_id)?;
+        let (original, editable) = self.preference_base(player)?;
         let targets = |lists: &RawPreferences| {
             std::array::from_fn(|list| lists[list].map(|id| self.preference_target(list, id)))
         };
@@ -2176,9 +2187,11 @@ impl Session {
                 .filter(|person| person.club == Some(club.id) && matches!(person.job, 5 | 12))
         });
         Some(Preferences {
-            original: targets(&record.lists),
+            creating: player.preference_id == EMPTY,
+            in_batch: self.preference_batch.contains(&player.id),
+            original: targets(&original),
             pending: self.preference_edits.get(&player.id).map(targets),
-            editable: player.editable && record.owners == 1,
+            editable,
             current_club: club.and_then(|club| self.preference_target(0, club.id)),
             manager: manager.and_then(|person| self.preference_target(2, person.id)),
         })
@@ -2189,21 +2202,21 @@ impl Session {
         player: &Player,
         lists: PreferenceIds,
     ) -> Result<Option<RawPreferences>> {
-        let record = self.preferences.get(&player.preference_id).ok_or_else(|| {
+        let (original, editable) = self.preference_base(player).ok_or_else(|| {
             invalid("Este jogador não tem um registro de preferências disponível.")
         })?;
         let lists = lists.map(|slots| slots.map(|id| id.unwrap_or(EMPTY)));
-        if record.lists == lists {
+        if original == lists {
             return Ok(None);
         }
-        if !player.editable || record.owners != 1 {
+        if !editable {
             return Err(invalid(
                 "O vínculo de preferências deste jogador é ambíguo.",
             ));
         }
         for (list, slots) in lists.iter().enumerate() {
             for (slot, &id) in slots.iter().enumerate() {
-                if id == record.lists[list][slot] || id == EMPTY {
+                if id == original[list][slot] || id == EMPTY {
                     continue;
                 }
                 let target_exists = if is_club_list(list) {
@@ -4060,8 +4073,12 @@ impl Session {
             }
         }
         if let Some(lists) = preferences {
-            let preference = self.player(id)?.preference_id;
-            let original = self.preferences[&preference].lists;
+            let original = self
+                .preference_base(self.player(id)?)
+                .ok_or_else(|| {
+                    invalid("Este jogador não tem um registro de preferências disponível.")
+                })?
+                .0;
             self.set_preference_edit(id, original, lists.unwrap_or(original));
         }
         if let Some(state) = input.squad_state {
@@ -4216,6 +4233,7 @@ impl Session {
         self.call_up_edits.clear();
         self.attribute_edits.clear();
         self.preference_edits.clear();
+        self.preference_batch.clear();
         self.squad_edits.clear();
         self.quick_squad.clear();
         self.suspension_edits.clear();
@@ -4410,7 +4428,9 @@ impl Session {
     }
 
     pub fn has_pending_changes(&self) -> bool {
-        self.club_profiles.has_changes() || self.changed_players().next().is_some()
+        !self.preference_batch.is_empty()
+            || self.club_profiles.has_changes()
+            || self.changed_players().next().is_some()
     }
 
     pub fn export(&mut self, destination: &Path) -> Result<()> {
@@ -4811,8 +4831,35 @@ impl Session {
                 }
             }
         }
-        for (&id, lists) in &self.preference_edits {
-            let preference_id = self.player(id)?.preference_id;
+        let mut new_preferences = Vec::new();
+        // A later individual choice replaces the empty row, never the batch membership.
+        let empty = [[EMPTY; 3]; 4];
+        let repairs = self
+            .preference_batch
+            .iter()
+            .filter(|id| !self.preference_edits.contains_key(id))
+            .map(|id| (id, &empty));
+        for (&id, lists) in self.preference_edits.iter().chain(repairs) {
+            let player = self.player(id)?;
+            if self.preference_batch.contains(&id) && !self.can_create_preferences(player) {
+                return Err(integrity::verification_error());
+            }
+            let preference_id = player.preference_id;
+            if self.can_create_preferences(player) {
+                let next = self
+                    .preferences
+                    .len()
+                    .checked_add(new_preferences.len())
+                    .and_then(|n| i32::try_from(n).ok())
+                    .ok_or_else(integrity::verification_error)?;
+                edits.push(Patch::number(
+                    player.staff_offset + STAFF_REFERENCE as u64,
+                    u32::MAX,
+                    next as u32,
+                ));
+                new_preferences.push(integrity::new_row(next, lists));
+                continue;
+            }
             let record = &self.preferences[&preference_id];
             for (list, slots) in lists.iter().enumerate() {
                 for (slot, &after) in slots.iter().enumerate() {
@@ -4828,6 +4875,20 @@ impl Session {
                     }
                 }
             }
+        }
+        if !new_preferences.is_empty() {
+            let offset = self
+                .preference_audit
+                .count_offset
+                .ok_or_else(integrity::verification_error)?;
+            let count = self.preferences.len() as u32;
+            edits.push(Patch::number(
+                offset,
+                count,
+                count
+                    .checked_add(new_preferences.len() as u32)
+                    .ok_or_else(integrity::verification_error)?,
+            ));
         }
         let mut new_names: [Vec<[u8; NAME_SIZE]>; 3] = std::array::from_fn(|_| Vec::new());
         for (&id, changes) in &self.name_edits {
@@ -5136,6 +5197,9 @@ impl Session {
             export_loan_history(&mut output, &index, &active, self.history.as_ref(), &moves)?;
         }
         self.verify_retirements(&output, &index)?;
+        if !new_preferences.is_empty() {
+            integrity::insert_rows(&mut output, &new_preferences)?;
+        }
         output.sync_all()?;
         drop(output);
         // Publish the complete file with a filesystem operation that does not replace a destination.
@@ -5233,12 +5297,13 @@ pub(crate) fn visit_rows<const SIZE: usize>(
 
 fn read_preferences(
     input: &mut BufReader<File>,
+    audit: &mut integrity::Audit,
     index: &Index,
 ) -> Result<HashMap<i32, PreferenceRecord>> {
     let Ok(block) = index.block("Preferences.dat") else {
         return Ok(HashMap::new());
     };
-    if !block.size.is_multiple_of(RECORD_SIZE as u64) {
+    if block.size == 0 || !block.size.is_multiple_of(RECORD_SIZE as u64) {
         return Ok(HashMap::new());
     }
     let mut records = HashMap::new();
@@ -5254,8 +5319,18 @@ fn read_preferences(
         }
         Ok(())
     })?;
-    for id in duplicate_ids {
-        records.remove(&id);
+    audit.available = true;
+    let count = block.size / RECORD_SIZE as u64;
+    if records.len() as u64 == count
+        && records
+            .iter()
+            .all(|(&id, row)| row.offset == block.offset + id as u64 * RECORD_SIZE as u64)
+    {
+        audit.count_offset = integrity::validated_count(input, index, count)?;
+    }
+    audit.duplicates = duplicate_ids;
+    for id in &audit.duplicates {
+        records.remove(id);
     }
     Ok(records)
 }

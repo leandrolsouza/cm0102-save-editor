@@ -1,5 +1,21 @@
 # Validação de versões
 
+## Integridade das preferências na v5.3.0
+
+No Windows, a tela **Integridade do save** no Tauri abriu o Cruzeiro de 03/08/2031 e mostrou 42 ocorrências. A busca por Guilherme Lara encontrou a pessoa 56227. O link abriu **Futuro e preferências** sem registro disponível. A volta pelo caminho de navegação preservou a busca. Na cópia experimental local `00-00000000000000000000000aLara.sav`, preparada fora do fluxo de exportação, a tela mostrou 41 ocorrências e a ficha de Guilherme exibiu Cruzeiro Esporte Clube na primeira vaga de clubes favoritos.
+
+A primeira cópia (`00-00LaraQA.sav`) mostrou um erro de Database.cpp na carga. Ela ampliava o bloco e mantinha a contagem antiga em `index.dat`. Não usar essa cópia. Na segunda (`00-00LaraIndex.sav`), apenas a contagem mudou de 56.565 para 56.566. O Restructures 26/27 V1.1 abriu a carreira sem o aviso. Em Transferência → Futuro, Guilherme Lara mostrou “Sente-se orgulhoso por estar no Cruzeiro”. A frase é uma observação da ficha. A confirmação do clube favorito vem da releitura.
+
+Após o avanço de 03/08 para 06/08/2031, o jogo gravou `00-00LaraIndexr.sav`. A pessoa 56227 manteve o jogador 12529 e o vínculo exclusivo 56565. O bloco e o índice interno indicaram 56.566 registros. O Tauri releu a ficha editável com Cruzeiro Esporte Clube (1902) na primeira vaga e as outras onze vazias. Restaram 41 ocorrências.
+
+No Tauri, a partir do original, **Integridade do save → Adicionar preferências → Clubes favoritos → Adicionar clube atual** preparou uma alteração. A revisão identificou o novo registro. Desfazer antes da exportação voltou a zero pendências. O comando de exportação do Tauri produziu uma cópia idêntica à segunda amostra (SHA-256 `5ADD956CABB8639D1F93BE93A1E5DBCD348C277FBAC9690FDBF5D47B4ABF98F7`). A evidência de escrita cobre a criação individual nesse patch. Não houve prova no CM 3.9.68.
+
+### Criação em lote de preferências
+
+O Restructures 26/27 V1.1 abriu `00-00Batch.sav` de 03/08/2031 sem aviso. A ficha de Guilherme Lara abriu em Transferência. O CM avançou até a noite de 06/08/2031 e gravou `00-00Batchr.sav`. O jogo não exibe diretamente as doze vagas. A releitura pelo núcleo confirmou os 41 registros editáveis e vazios. A comparação binária confirmou os mesmos 41 vínculos exclusivos após a regravação, inclusive a pessoa 56227 com o registro 56577. A contagem de 56.606 coincidiu no índice interno e no bloco. Nur Adam Suhaimi (pessoa 57901, vínculo ambíguo) permaneceu com -1. A nova análise mostrou uma ocorrência e nenhum candidato.
+
+No Tauri, o filtro por Guilherme Lara mostrou uma linha e **Corrigir em lote (41)**. A revisão listou uma operação com 41 registros. Desfazer o lote preservou o Cruzeiro como escolha individual preparada depois dele. Após desfazer também a escolha individual e reaplicar o lote, o comando de exportação do Tauri produziu a mesma cópia validada no jogo (SHA-256 `48C6625E60AC74F9466D10C3862C6BB20DED70C00AC0F9AE64A7FE9F6DFA81B1`). A comparação com a origem confirmou a preservação dos 56.565 registros preexistentes e dos demais blocos, exceto os vínculos e a contagem previstos. A prova cobre este patch e esta carreira.
+
 ## Futuro e satisfação em desenvolvimento
 
 No Tauri para Windows, `Cruzeiro.sav` de 27/05/2031 mostrou a venda de Kaiki na ficha de Gerson. Foram exercitados favorito, neutro e antipatia por André. Desfazer o motivo na revisão preservou a preferência. O lote em Desenvolvimento preparou nove motivos de seis jogadores e manteve a edição de André.

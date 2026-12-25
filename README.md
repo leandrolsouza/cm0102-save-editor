@@ -26,6 +26,12 @@ Use **Take charge of a national team** on **Home** to stage an offer while keepi
 
 ![Senior national team picker showing a vacancy for Brazil](docs/screenshots/national-team-offer.png)
 
+### Save integrity
+
+Open **Save integrity** to check player preference links. Search by player, club or person ID. A missing record can be normal. In supported Restructures 26/27 V1.1 saves, choose **Add preferences** to give one player a first preference, or **Repair in bulk** to create empty records for all eligible players across the save, including those outside the current search. The batch skips ambiguous profiles and individual creations already staged.
+
+Review the count before exporting a new copy. You can undo the whole batch without losing individual edits. [Compatibility and in-game tests](docs/compatibility.md#player-preference-records-in-530)
+
 ### Player search and transformations
 
 Use **Advanced filters** in **Players** to combine general, contract, reputation and attribute criteria. Sort the results by age or classic CM Scout rating. On a player profile, open **Quick actions** to transform the player, copy attributes or sign them for your club. The signing preview uses the next career day, a five-year contract, the asking price and the current weekly wage. You can edit the terms before staging. The **Contract** tab supports editing or cancelling eligible agreed transfers.

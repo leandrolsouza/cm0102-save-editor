@@ -8199,6 +8199,36 @@ fn stages_displayed_attributes_with_ability_and_goalkeeper_changes() {
     assert_eq!(fs::read(&copy).unwrap(), bytes);
 }
 
+fn stage_test_preferences(
+    save: &mut Session,
+    preferences: PreferenceIds,
+    abilities: Abilities,
+) -> cm_save::Result<()> {
+    save.stage_player_profile(
+        121,
+        ProfileEdit {
+            abilities,
+            names: ["João", "", ""],
+            birth_date: "",
+            nationalities: ["#0", "#0"],
+            international: None,
+            attributes: &[],
+            preferences: Some(preferences),
+            squad_state: None,
+            suspensions: None,
+            new_suspension: None,
+            contract: None,
+            trial_end: None,
+            loan_end: None,
+            loan_recall: false,
+            loan_options: Default::default(),
+            new_loan: None,
+            release_compensation: None,
+            transfer: None,
+        },
+    )
+}
+
 #[test]
 fn edits_four_preference_lists_without_touching_other_records() {
     let dir = FixtureDir::new();
@@ -8271,31 +8301,7 @@ fn edits_four_preference_lists_without_touching_other_records() {
         session.preference_options(1, "CLUBE", 1, 1).unwrap().items[0].id,
         99
     );
-    let stage = |save: &mut Session, preferences: PreferenceIds, abilities: Abilities| {
-        save.stage_player_profile(
-            121,
-            ProfileEdit {
-                abilities,
-                names: ["João", "", ""],
-                birth_date: "",
-                nationalities: ["#0", "#0"],
-                international: None,
-                attributes: &[],
-                preferences: Some(preferences),
-                squad_state: None,
-                suspensions: None,
-                new_suspension: None,
-                contract: None,
-                trial_end: None,
-                loan_end: None,
-                loan_recall: false,
-                loan_options: Default::default(),
-                new_loan: None,
-                release_compensation: None,
-                transfer: None,
-            },
-        )
-    };
+    let stage = stage_test_preferences;
     let changes = [
         [Some(88), Some(1234), None],
         [None, Some(88), None],
@@ -9983,4 +9989,277 @@ fn fourth_promotion_requires_completed_playoffs_and_updates_both_flags_atomicall
     assert_eq!(fs::read(source).unwrap(), repair);
     repair[flags[22]] = 0;
     assert_eq!(fs::read(restored).unwrap(), repair);
+}
+
+#[test]
+fn preference_integrity_distinguishes_missing_invalid_duplicate_and_shared_links() {
+    use cm_save::PreferenceIssue::*;
+    let dir = FixtureDir::new();
+    let path = dir.0.join("test.sav");
+    let base = fixture();
+    let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
+    let check = |ids: [i32; 2], prefs: &[u8]| {
+        let mut source = base.clone();
+        let staff = index.block("staff.dat").unwrap().offset as usize;
+        put32(&mut source, staff + 110, 1);
+        put32(&mut source, staff + 220, 2);
+        put32(&mut source, staff + 101, ids[0]);
+        put32(&mut source, staff + 211, ids[1]);
+        put32(&mut source, staff + 321, -1);
+        let mut blocks: Vec<_> = index
+            .blocks()
+            .map(|(name, b)| {
+                (
+                    name,
+                    &source[b.offset as usize..(b.offset + b.size) as usize],
+                )
+            })
+            .collect();
+        blocks.push(("Preferences.dat", prefs));
+        let bytes = container(&blocks);
+        fs::write(&path, &bytes).unwrap();
+        let session = Session::open(&path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        session
+    };
+    let mut rows = [255; 104];
+    put32(&mut rows, 0, 1);
+    put32(&mut rows, 52, 2);
+    let session = check([-1, 3], &rows);
+    let first = session.preference_integrity("joao", 0, 1).unwrap();
+    assert_eq!(first.total, 1);
+    assert_eq!(first.items[0].player, Some(121));
+    assert_eq!(first.items[0].issue, Missing);
+    let second = session.preference_integrity("", 1, 1).unwrap();
+    assert_eq!(second.total, 2);
+    assert_eq!(second.items[0].issue, Unknown);
+    drop(session);
+    assert_eq!(
+        check([1, 2], &rows)
+            .preference_integrity("", 0, 2)
+            .unwrap()
+            .total,
+        0
+    );
+    assert_eq!(
+        check([1, 1], &rows)
+            .preference_integrity("", 0, 2)
+            .unwrap()
+            .items[0]
+            .issue,
+        Shared
+    );
+    put32(&mut rows, 52, 1);
+    assert_eq!(
+        check([1, 2], &rows)
+            .preference_integrity("", 0, 2)
+            .unwrap()
+            .items[0]
+            .issue,
+        Duplicate
+    );
+    assert!(
+        check([1, 2], &rows[..51])
+            .preference_integrity("", 0, 2)
+            .is_none()
+    );
+}
+
+#[test]
+fn creates_a_private_preference_only_for_validated_missing_links() {
+    let dir = FixtureDir::new();
+    let path = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let mut base = fixture();
+    let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
+    let staff = index.block("staff.dat").unwrap().offset as usize;
+    for n in 0..3 {
+        put32(&mut base, staff + 110 * n, n as i32);
+        put32(
+            &mut base,
+            staff + 110 * n + 101,
+            if n == 1 { 0 } else { -1 },
+        );
+    }
+    let mut prefs = [255; 52];
+    put32(&mut prefs, 0, 0);
+    let mut general = [0; 2024];
+    put_text(&mut general, 2004, b"26/27 V1.1");
+    let pack = |count: i32, general: &[u8]| {
+        let mut db = [0; 1281];
+        put_text(&mut db, 1214, b"Preferences.dat");
+        put32(&mut db, 1265, 22);
+        put32(&mut db, 1269, count);
+        let mut blocks: Vec<_> = index
+            .blocks()
+            .map(|(name, b)| (name, &base[b.offset as usize..(b.offset + b.size) as usize]))
+            .collect();
+        blocks.extend([
+            ("Preferences.dat", &prefs[..]),
+            ("index.dat", &db),
+            ("general.dat", general),
+        ]);
+        container(&blocks)
+    };
+    for invalid in [pack(2, &general), pack(1, &[0; 2024])] {
+        fs::write(&path, invalid).unwrap();
+        let session = Session::open(&path).unwrap();
+        assert!(session.preferences(session.player(121).unwrap()).is_none());
+    }
+    let original = pack(1, &general);
+    fs::write(&path, &original).unwrap();
+    let mut session = Session::open(&path).unwrap();
+    assert!(session.preference_integrity("", 0, 1).unwrap().items[0].can_create);
+    let mut choices = [[None; 3]; 4];
+    choices[0][0] = Some(88);
+    let mut abilities = session.player(121).unwrap().abilities;
+    abilities.ca = 145;
+    stage_test_preferences(&mut session, choices, abilities).unwrap();
+    session.undo_field(121, "preference:0:0").unwrap();
+    assert_eq!(session.changed_players().count(), 1);
+    assert!(
+        session
+            .preferences(session.player(121).unwrap())
+            .unwrap()
+            .pending
+            .is_none()
+    );
+    stage_test_preferences(&mut session, choices, abilities).unwrap();
+    assert!(session.export(&path).is_err());
+    session.export(&copy).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let reopened = Session::open(&copy).unwrap();
+    let player = reopened.player(121).unwrap();
+    assert_eq!(player.abilities.ca, 145);
+    let info = reopened.preferences(player).unwrap();
+    assert!(info.editable && !info.creating);
+    assert_eq!(
+        info.original.map(|row| row.map(|t| t.map(|v| v.id))),
+        choices
+    );
+    assert_eq!(reopened.preference_integrity("", 0, 1).unwrap().total, 0);
+    let output = fs::read(copy).unwrap();
+    let idx = Index::read(Cursor::new(&output), output.len() as u64).unwrap();
+    assert_eq!(idx.block("Preferences.dat").unwrap().size, 104);
+    assert_eq!(
+        &output[idx.block("index.dat").unwrap().offset as usize + 1269..][..4],
+        &2i32.to_le_bytes()
+    );
+    assert_eq!(output.len(), original.len() + 52);
+}
+
+#[test]
+fn preference_batch_skips_ambiguous_players_and_preserves_individual_edits() {
+    let dir = FixtureDir::new();
+    let path = dir.0.join("test.sav");
+    let copy = dir.0.join("copy.sav");
+    let base = fixture();
+    let index = Index::read(Cursor::new(&base), base.len() as u64).unwrap();
+    let source = |name| {
+        let b = index.block(name).unwrap();
+        &base[b.offset as usize..(b.offset + b.size) as usize]
+    };
+    let mut staff = source("staff.dat").to_vec();
+    staff.resize(5 * 110, 0);
+    for (i, id) in [121, 322, 910, 910, -1].into_iter().enumerate() {
+        put32(&mut staff, 110 * i, i as i32);
+        put32(&mut staff, 110 * i + 97, id);
+        put32(&mut staff, 110 * i + 101, if i == 4 { 0 } else { -1 });
+    }
+    let mut players = source("player.dat").to_vec();
+    players.resize(210, 0);
+    put32(&mut players, 140, 910);
+    let mut prefs = [255; 52];
+    put32(&mut prefs, 0, 0);
+    put32(&mut prefs, 4, 88);
+    let mut general = [0; 2024];
+    put_text(&mut general, 2004, b"26/27 V1.1");
+    let mut db = [0; 1281];
+    put_text(&mut db, 1214, b"Preferences.dat");
+    put32(&mut db, 1265, 22);
+    put32(&mut db, 1269, 1);
+    let mut blocks: Vec<_> = index
+        .blocks()
+        .filter(|(name, _)| !matches!(*name, "staff.dat" | "player.dat"))
+        .map(|(name, _)| (name, source(name)))
+        .collect();
+    blocks.extend([
+        ("staff.dat", &staff[..]),
+        ("player.dat", &players),
+        ("Preferences.dat", &prefs),
+        ("index.dat", &db),
+        ("general.dat", &general),
+    ]);
+    let original = container(&blocks);
+    fs::write(&path, &original).unwrap();
+    let mut s = Session::open(&path).unwrap();
+    assert_eq!(s.preference_integrity("", 0, 1).unwrap().total, 4);
+    assert_eq!(s.preference_batch_candidates(), 2);
+    assert_eq!(s.stage_preference_batch(), 2);
+    assert_eq!(s.stage_preference_batch(), 2);
+    assert!(s.has_pending_changes());
+    assert_eq!(
+        s.preference_integrity("", 0, 10)
+            .unwrap()
+            .items
+            .iter()
+            .filter(|r| r.in_batch)
+            .count(),
+        2
+    );
+    let mut choices = [[None; 3]; 4];
+    choices[0][0] = Some(88);
+    let mut abilities = s.player(121).unwrap().abilities;
+    abilities.ca = 145;
+    stage_test_preferences(&mut s, choices, abilities).unwrap();
+    s.undo_preference_batch();
+    assert!(s.has_pending_changes());
+    assert!(
+        s.preferences(s.player(121).unwrap())
+            .unwrap()
+            .pending
+            .is_some()
+    );
+    assert_eq!(s.stage_preference_batch(), 1);
+    s.discard();
+    assert!(!s.has_pending_changes());
+    assert_eq!(s.stage_preference_batch(), 2);
+    stage_test_preferences(&mut s, choices, abilities).unwrap();
+    assert!(s.export(&path).is_err());
+    assert_eq!(s.preference_batch_size(), 2);
+    s.export(&copy).unwrap();
+    assert!(!s.has_pending_changes());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let out = Session::open(&copy).unwrap();
+    assert_eq!(out.preference_batch_candidates(), 0);
+    let remaining = out.preference_integrity("", 0, 10).unwrap();
+    assert_eq!(remaining.total, 2);
+    assert!(
+        remaining
+            .items
+            .iter()
+            .all(|r| r.player.is_none() && r.reference == -1)
+    );
+    let first = out.player(121).unwrap();
+    assert_eq!(first.abilities.ca, 145);
+    assert_eq!(
+        out.preferences(first).unwrap().original[0][0]
+            .as_ref()
+            .unwrap()
+            .id,
+        88
+    );
+    let second = out.preferences(out.player(322).unwrap()).unwrap();
+    assert!(
+        second.editable
+            && !second.creating
+            && second.original.iter().flatten().all(Option::is_none)
+    );
+    let bytes = fs::read(copy).unwrap();
+    let table = Index::read(Cursor::new(&bytes), bytes.len() as u64)
+        .unwrap()
+        .block("Preferences.dat")
+        .unwrap();
+    assert_eq!(table.size, 156);
+    assert_eq!(&bytes[table.offset as usize..][..52], &prefs);
 }

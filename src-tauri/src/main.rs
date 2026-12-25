@@ -789,6 +789,8 @@ impl From<PreferenceTarget> for TargetItem {
 
 #[derive(Serialize)]
 struct PreferenceItem {
+    creating: bool,
+    in_batch: bool,
     original: [[Option<TargetItem>; 3]; 4],
     pending: Option<[[Option<TargetItem>; 3]; 4]>,
     editable: bool,
@@ -802,6 +804,8 @@ impl From<Preferences> for PreferenceItem {
             lists.map(|slots| slots.map(|target| target.map(Into::into)))
         };
         Self {
+            creating: preferences.creating,
+            in_batch: preferences.in_batch,
             original: map(preferences.original),
             pending: preferences.pending.map(map),
             editable: preferences.editable,
@@ -3909,6 +3913,73 @@ fn player_filter_fields() -> Vec<(&'static str, &'static str, i32, i32)> {
         .collect()
 }
 
+#[derive(Serialize)]
+struct PreferenceReport {
+    candidates: usize,
+    total: usize,
+    items: Vec<PreferenceFinding>,
+}
+
+#[derive(Serialize)]
+struct PreferenceFinding {
+    can_create: bool,
+    in_batch: bool,
+    player: Option<i32>,
+    staff: i32,
+    name: String,
+    club: Option<String>,
+    reference: i32,
+    issue: &'static str,
+}
+
+#[tauri::command]
+fn preference_integrity(
+    query: String,
+    start: usize,
+    editor: State<Editor>,
+) -> Result<Option<PreferenceReport>, String> {
+    use cm_save::PreferenceIssue;
+    editor.use_session(|save| {
+        Ok(save
+            .preference_integrity(&query, start, 50)
+            .map(|page| PreferenceReport {
+                candidates: save.preference_batch_candidates(),
+                total: page.total,
+                items: page
+                    .items
+                    .into_iter()
+                    .map(|row| PreferenceFinding {
+                        can_create: row.can_create,
+                        in_batch: row.in_batch,
+                        player: row.player,
+                        staff: row.staff,
+                        name: row.name.to_owned(),
+                        club: row.club.map(str::to_owned),
+                        reference: row.reference,
+                        issue: match row.issue {
+                            PreferenceIssue::Missing => "missing",
+                            PreferenceIssue::Unknown => "unknown",
+                            PreferenceIssue::Duplicate => "duplicate",
+                            PreferenceIssue::Shared => "shared",
+                        },
+                    })
+                    .collect(),
+            }))
+    })
+}
+
+#[tauri::command]
+fn set_preference_batch(enabled: bool, editor: State<Editor>) -> Result<usize, String> {
+    editor.use_session(|save| {
+        if enabled {
+            Ok(save.stage_preference_batch())
+        } else {
+            save.undo_preference_batch();
+            Ok(0)
+        }
+    })
+}
+
 #[tauri::command]
 fn find_players(
     query: String,
@@ -4512,6 +4583,8 @@ fn main() {
             stage_club_chairman_swap,
             stage_club_transfer_clause,
             stage_club_manager_swap,
+            preference_integrity,
+            set_preference_batch,
             find_players,
             recruitment_depth,
             squad_plan,
