@@ -1825,6 +1825,9 @@ dialog.transformation-dialog {
   .profile-nav .button { font-size: calc(1rem - 1px); }
   .profile-header .button:focus-visible { outline-offset: -2px; }
 }
+@media (max-height: 520px) and (max-width: 850px) {
+  .nav-button { padding-block: 4px; line-height: 1.2; }
+}
 @media (max-width: 780px) {
   .top-search { flex: 0 0 auto; }
   .button.top-search-toggle { display: grid; width: 36px; padding: 0; place-items: center; }
