@@ -39,7 +39,7 @@ test("both palettes remain readable and the main screens fit with large text", a
         assert.ok((high + .05) / (low + .05) >= 4.5, [theme, fg, bg].join(" "));
       }
     }
-    for (const area of ["overview", "players", "staff", "clubs", "recruitment", "squad-depth", "competitions", "review"]) {
+    for (const area of ["overview", "players", "staff", "clubs", "recruitment", "squad-depth", "competitions", "integrity", "review"]) {
       await page.locator(`[data-nav="${area}"]`).click();
       await page.locator('main [aria-busy="true"], main .loading-state').first().waitFor({ state: "hidden" });
       for (const [width, height] of [[640, 480], [1024, 768], [1120, 780]]) {

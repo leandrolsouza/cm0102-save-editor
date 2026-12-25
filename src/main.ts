@@ -67,13 +67,14 @@ type ListView = { kind: ListKind; query: string; start: number; club?: Club; clu
   countryId?: number; clubFilter?: Club; order?: PlayerOrder; filters?: PlayerFilters };
 type ReviewOrigin = { id: string; scrollTop: number };
 type OverviewView = { kind: "overview" };
-type ProfileOrigin = StaffView | StaffList | ListView | OverviewView | RecruitmentView | SquadDepthView | CompetitionsView | "review";
+type IntegrityView = { kind: "integrity"; search: string; start: number };
+type ProfileOrigin = IntegrityView | StaffView | StaffList | ListView | OverviewView | RecruitmentView | SquadDepthView | CompetitionsView | "review";
 type ClubView = { kind: "club"; id: number; from: ProfileOrigin; section: ClubSection; name?: string; honour?: number; field?: string; groundId?: number; financePeriod?: FinancePeriod; installmentStart?: number; reviewOrigin?: ReviewOrigin; openGroups?: Set<string> };
 type ProfileSection = "identity" | "national" | "attributes" | "squad" | "contract" | "preferences" | "history";
 type DetailView = { kind: "detail"; id: number; from: ProfileOrigin; section?: ProfileSection;
   listPosition?: ProfileListPosition; historyStart?: number; attributeGroup?: string; reviewField?: string; reviewOrigin?: ReviewOrigin; fromMovements?: boolean };
 type StaffView = { kind: "staff-profile"; id: number; from: StaffList | ClubView | "review"; name?: string; section?: StaffSection; field?: string; reviewOrigin?: ReviewOrigin; listPosition?: ProfileListPosition };
-type View = StaffList | StaffView | ListView | OverviewView | RecruitmentView | SquadDepthView | CompetitionsView | { kind: "welcome" } | DetailView | ClubView | { kind: "review" };
+type View = IntegrityView | StaffList | StaffView | ListView | OverviewView | RecruitmentView | SquadDepthView | CompetitionsView | { kind: "welcome" } | DetailView | ClubView | { kind: "review" };
 
 const main = document.querySelector<HTMLElement>("#main")!;
 const welcome = main.querySelector<HTMLElement>(".welcome")!;
@@ -124,6 +125,7 @@ let failedRecent: SaveInfo | undefined;
 let removedRecent: { entry: SaveInfo; index: number } | undefined;
 let view: View = { kind: "welcome" };
 let changes: PlayerProfile[] = [];
+let preferenceBatchCount = 0;
 let clubChanges: ClubChange[] = [];
 let staffChanges: StaffChange[] = [];
 let busy = false;
@@ -481,6 +483,9 @@ function show(next: View, focus = true, focusListItem?: string): void {
       welcome.querySelector(".welcome-recent")?.remove();
       welcome.insertAdjacentHTML("beforeend", renderRecentSaves());
       break;
+    case "integrity":
+      showIntegrity(next, focusListItem);
+      break;
     case "review":
       showReview();
       break;
@@ -532,6 +537,85 @@ function show(next: View, focus = true, focusListItem?: string): void {
       showList(next, focusListItem);
   }
   if (focus) main.focus();
+}
+
+function showIntegrity(current: IntegrityView, focus?: string): void {
+  const labels = {
+    missing: t("integrityMissing"), unknown: t("integrityUnknown"),
+    duplicate: t("integrityDuplicate"), shared: t("integrityShared"),
+  };
+  type Finding = {
+    player: number | null; staff: number; name: string; club: string | null;
+    reference: number; issue: keyof typeof labels; can_create: boolean; in_batch: boolean;
+  };
+  main.innerHTML = `<section class="roster-list" aria-labelledby="list-heading">
+    <div class="list-title"><h1 id="list-heading">${t("integrity")}</h1></div>
+    <p class="muted">${t("integrityIntro")}</p>
+    <div class="integrity-batch" hidden></div>
+    <div class="toolbar"><label for="audit-search">${t("integritySearch")}</label>
+      <input type="search" id="audit-search" value="${escape(current.search)}" autocomplete="off"></div>
+    <div id="results" aria-busy="true"><p role="status">${t("loadingList")}</p></div>
+  </section>`;
+  const results = main.querySelector<HTMLElement>("#results")!;
+  const batch = main.querySelector<HTMLElement>(".integrity-batch")!;
+  const input = main.querySelector<HTMLInputElement>("#audit-search")!;
+  async function load(): Promise<void> {
+    const request = ++ticket;
+    results.setAttribute("aria-busy", "true");
+    try {
+      const page = await invoke<(Page<Finding> & { candidates: number }) | null>("preference_integrity", {
+        query: current.search, start: current.start,
+      });
+      if (request !== ticket) return;
+      batch.hidden = !page?.candidates && !preferenceBatchCount;
+      if (!batch.hidden) {
+        batch.innerHTML = preferenceBatchCount
+          ? `<strong>${t("integrityBatchCount", { count: formatNumber(preferenceBatchCount) })}</strong>
+             <button type="button" class="button" data-preference-batch="undo">${t("quickUndoBatch")}</button>`
+          : `<span id="batch-description">${t("integrityBatchDescription")}</span>
+             <button type="button" class="button primary" data-preference-batch="stage" aria-describedby="batch-description">${t("integrityBatch")} (${formatNumber(page!.candidates)})</button>`;
+      }
+      if (!page?.total) {
+        results.innerHTML = `<p role="status">${!page ? t("integrityUnavailable")
+          : current.search.trim() ? t("integrityNoMatch") : t("integrityClear")}</p>`;
+        return;
+      }
+      const end = current.start + page.items.length;
+      const range = t("range", { start: formatNumber(current.start + 1), end: formatNumber(end), total: formatNumber(page.total) });
+      results.innerHTML = `<div class="pager"><span role="status">${range}</span>
+        <div class="actions" ${page.total <= pageSize ? "hidden" : ""}>
+          <button type="button" class="button" data-offset="-1" ${!current.start ? "disabled" : ""}>${t("previous")}</button>
+          <button type="button" class="button" data-offset="1" ${end >= page.total ? "disabled" : ""}>${t("next")}</button>
+        </div></div>
+        <div class="table-frame"><table aria-labelledby="list-heading"><thead><tr>
+          <th>${t("player")}</th><th>${t("club")}</th><th>staff.dat</th><th>Preferences.dat</th><th>${t("integrityIssue")}</th>
+        </tr></thead><tbody>${page.items.map(row => `<tr><td>${row.player === null
+          ? escape(row.name) : `<button type="button" class="row-link" data-player="${row.player}">${escape(row.name)}</button>`}</td>
+          <td>${escape(row.club ?? "—")}</td><td>#${row.staff}</td><td>${row.reference}</td>
+          <td>${row.in_batch ? t("integrityBatchReady") : labels[row.issue]}${row.can_create && !row.in_batch ? ` · <button type="button" class="row-link" data-player="${row.player}">${t("integrityCreate")}</button>` : ""}${row.player === null ? " · " + t("integrityAmbiguous") : ""}</td></tr>`).join("")}</tbody></table></div>`;
+      results.querySelectorAll<HTMLButtonElement>("[data-offset]").forEach(button => {
+        button.onclick = () => {
+          current.start += Number(button.dataset.offset) * pageSize;
+          show(current);
+        };
+      });
+      if (focus) results.querySelector<HTMLElement>(focus)?.focus();
+      focus = undefined;
+    } catch (error) {
+      if (request === ticket) results.textContent = editorError(error);
+    } finally {
+      if (request === ticket) results.removeAttribute("aria-busy");
+    }
+  }
+  input.oninput = () => {
+    current.search = input.value;
+    current.start = 0;
+    window.clearTimeout(timer);
+    ++ticket;
+    results.replaceChildren();
+    timer = window.setTimeout(load, 150);
+  };
+  void load();
 }
 
 function showOverview(): void {
@@ -624,7 +708,7 @@ function breadcrumbSteps(current: View): BreadcrumbStep[] {
   if (origin === "review") return [{ label: t("review"), open: () => returnToReview(current) }];
   const labels = {
     clubs: t("clubs"), players: t("players"), roster: rosterBreadcrumb(origin.kind === "roster" ? origin : undefined),
-    competitions: t("competitions"), overview: t("overviewNav"), recruitment: t("recruitment"), "squad-depth": t("recruitmentDepth"),
+    integrity: t("integrity"), competitions: t("competitions"), overview: t("overviewNav"), recruitment: t("recruitment"), "squad-depth": t("recruitmentDepth"),
     staff: t("staff"), "staff-profile": origin.kind === "staff-profile" ? origin.name ?? t("staff") : t("staff"),
     club: origin.kind === "club" ? origin.name ?? t("clubProfile") : t("clubProfile"),
   };
@@ -1812,7 +1896,7 @@ function reviewValue(value: ReviewValue): string {
 }
 
 function reviewChangeCount(): number {
-  return changes.reduce((total, player) => total + reviewEntries(player).length, clubChanges.length + staffChanges.length);
+  return changes.reduce((total, player) => total + reviewEntries(player).length, clubChanges.length + staffChanges.length + Number(preferenceBatchCount > 0));
 }
 
 function reviewChangesLabel(count: number): string {
@@ -1823,7 +1907,7 @@ function reviewSearchText(value: string): string {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase(locale).trim();
 }
 
-function reviewGroupMarkup(kind: "club" | "player" | "staff", id: number, name: string, context: string, rows: string): string {
+function reviewGroupMarkup(kind: "club" | "player" | "staff" | "integrity", id: number, name: string, context: string, rows: string): string {
   const key = `${kind}-${id}`;
   return `<tbody data-review-group="${key}" data-review-name="${escape(name)}"
     data-review-text="${escape(reviewSearchText(`${name} ${context}`))}">
@@ -1858,7 +1942,7 @@ function focusReviewItem(item: HTMLElement): void {
 }
 
 function reviewUndoButtons(): HTMLButtonElement[] {
-  return [...main.querySelectorAll<HTMLButtonElement>("[data-undo-club], [data-undo], [data-undo-batch], [data-undo-staff]")]
+  return [...main.querySelectorAll<HTMLButtonElement>("[data-undo-club], [data-undo], [data-undo-batch], [data-undo-staff], [data-preference-batch]")]
     .filter((button) => !button.closest("[hidden], .review-totals"));
 }
 
@@ -2050,7 +2134,15 @@ function showReview(): void {
     }).join("");
     return reviewGroupMarkup("staff", id, name, t("staff"), rows);
   });
-  const hasChanges = groupsByPlayer.length > 0 || groupsByClub.length > 0 || groupsByStaff.length > 0;
+  const batchLabel = t("integrityBatchField");
+  const preferenceGroup = preferenceBatchCount ? reviewGroupMarkup("integrity", 0, t("integrity"),
+    t("integrityBatchCount", { count: formatNumber(preferenceBatchCount) }),
+    `<tr data-review-criterion="${criterion("player", batchLabel)}" data-review-field-text="${escape(reviewSearchText(batchLabel))}">
+      <th class="review-field" scope="row">${batchLabel}</th>
+      <td class="review-value">${t("integrityMissing")}</td>
+      <td class="review-value pending">${t("integrityBatchResult")}</td>
+      <td class="review-undo"><button type="button" class="button review-undo-button" data-preference-batch="undo">${t("quickUndoBatch")}</button></td></tr>`) : "";
+  const hasChanges = preferenceBatchCount > 0 || groupsByPlayer.length > 0 || groupsByClub.length > 0 || groupsByStaff.length > 0;
   if (!hasChanges) resetReviewFilters();
   if (reviewField && !fields.has(reviewField)) {
     reviewField = "";
@@ -2107,7 +2199,7 @@ function showReview(): void {
           <table class="review-table" aria-label="${t("pendingChanges")}">
           <colgroup><col class="review-field-column"><col span="2"><col class="review-undo-column"></colgroup>
           <thead><tr><th scope="col">${t("field")}</th><th scope="col">${t("savedValue")}</th><th scope="col">${t("newValue")}</th><th scope="col">${t("actions")}</th></tr></thead>
-          ${groupsByClub.join("")}${groupsByPlayer.join("")}${groupsByStaff.join("")}</table></div>
+          ${preferenceGroup}${groupsByClub.join("")}${groupsByPlayer.join("")}${groupsByStaff.join("")}</table></div>
         <footer class="review-actions">
           <p id="export-copy-hint" class="muted review-export-note">${t("exportCopyHint")}</p>
           <button class="button primary" type="button" data-action="export" ${hasMovementSimulation() ? "disabled" : ""} aria-describedby="export-copy-hint">${t("exportCopy")}</button>
@@ -2231,6 +2323,7 @@ async function exportCopy(): Promise<boolean> {
     return false;
   }
   changes = [];
+  preferenceBatchCount = 0;
   clubChanges = [];
   staffChanges = [];
   resetReviewFilters();
@@ -2251,7 +2344,7 @@ async function openSave(selection?: { path: string; recent?: SaveInfo }): Promis
     }
     if (typeof path !== "string") return;
     if (!(await mayLeaveProfile())) return;
-    if (changes.length || clubChanges.length) {
+    if (changes.length || clubChanges.length || staffChanges.length || preferenceBatchCount) {
       const choice = await dialogChoice(replaceDialog);
       if (choice === "cancel" || (choice === "export" && !(await exportCopy()))) return;
     }
@@ -2286,6 +2379,7 @@ async function openSave(selection?: { path: string; recent?: SaveInfo }): Promis
     nationalities = playerCountries.status === "fulfilled" ? playerCountries.value : [];
     playerSearchFields = fields.status === "fulfilled" ? fields.value : [];
     changes = [];
+    preferenceBatchCount = 0;
     clubChanges = [];
     staffChanges = [];
     resetReviewFilters();
@@ -2314,6 +2408,7 @@ for (const button of navigation) {
     if (button.dataset.nav === "players") show(players);
     if (button.dataset.nav === "staff") show(staff);
     if (button.dataset.nav === "recruitment" && active && view.kind !== "recruitment") show(recruitment);
+    if (button.dataset.nav === "integrity" && active) show({ kind: "integrity", search: "", start: 0 });
     if (button.dataset.nav === "competitions" && active) show(competitions);
     if (button.dataset.nav === "squad-depth" && active && view.kind !== "squad-depth") show(squadDepth);
     if (button.dataset.nav === "review") {
@@ -2400,6 +2495,20 @@ function readProfile(form: HTMLFormElement, birthDate: string, preferences: Pref
 main.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
   if (!button || busy || button.closest('[aria-busy="true"]')) return;
+  if (button.hasAttribute("data-integrity")) {
+    show({ kind: "integrity", search: "", start: 0 });
+    return;
+  }
+  if (button.dataset.preferenceBatch) {
+    const enabled = button.dataset.preferenceBatch === "stage";
+    void work(async () => {
+      preferenceBatchCount = await invoke<number>("set_preference_batch", { enabled });
+      resetReviewFilters();
+      if (enabled) exported = "";
+      show(enabled ? { kind: "review" } : view);
+    });
+    return;
+  }
   if (view.kind === "review" && button.hasAttribute("data-league-impacts")) {
     void showLeagueImpacts(escape);
     return;
@@ -2630,7 +2739,9 @@ main.addEventListener("click", (event) => {
   }
   if (button.dataset.player !== undefined && view.kind !== "welcome" && view.kind !== "detail") {
     const id = Number(button.dataset.player);
-    if (view.kind === "review") {
+    if (view.kind === "integrity") {
+      show({ kind: "detail", id, from: view, section: "preferences" });
+    } else if (view.kind === "review") {
       show({ kind: "detail", id, from: "review", section: button.dataset.reviewSection as ProfileSection | undefined,
         reviewField: button.dataset.reviewField,
         reviewOrigin: { id: button.id, scrollTop: reviewScrollTop() } });
@@ -2723,6 +2834,7 @@ main.addEventListener("click", (event) => {
           return;
         }
         changes = [];
+        preferenceBatchCount = 0;
         clubChanges = [];
         staffChanges = [];
         resetReviewFilters();
@@ -2849,7 +2961,7 @@ setupWindowControls();
 show(view);
 setupAbout(() => {
   if (busy) return copy("waitForEditorBeforeUpdate");
-  if (profileEditor?.dirty() || changes.length || clubChanges.length) {
+  if (profileEditor?.dirty() || changes.length || clubChanges.length || staffChanges.length || preferenceBatchCount) {
     return copy("finishEditsBeforeUpdate");
   }
   return null;

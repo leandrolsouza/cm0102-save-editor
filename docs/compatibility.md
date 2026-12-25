@@ -4,6 +4,12 @@ The editor runs on Windows 10/11 x64 and opens uncompressed Championship Manager
 
 The original CM 3.9.68 and Restructures 26/27 V1.1 are the primary validation targets. Editing availability depends on the save format, the field and the related records. In-game write validation covers the documented cases where CM loaded the export, advanced and re-saved the career, and the editor read back the result.
 
+## Player preference records in 5.3.0
+
+**Save integrity** checks player links when the preference table is readable. A missing link can occur in a working career. Creating records requires a Restructures 26/27 V1.1 save with a consistent table and an unambiguous player link. Record creation is unavailable in official CM 3.9.68.
+
+In a Cruzeiro career, CM retained an individually added favourite club after three days. In a separate test on the original save, all 41 empty records survived a three-day advance and re-save. The ambiguous profile remained unchanged. [Validation details](release-validation.md#criação-em-lote-de-preferências)
+
 ## Competition preview in 5.1.0
 
 In official CM 3.9.68, AEK played both qualifying legs and PAOK entered the first round after a UEFA Cup place swap. Anzhi retained its restored direct entry. Chelsea and Leeds replaced both Charity Shield finalists and the game retained the 0–4 score. These checks cover the 2001 draw and final. The national allocation change survived a September re-save. CM recalculated places at rollover. The two edited countries matched the control career, while six other allocations differed. [Test details](release-validation.md#copa-da-uefa-e-supertaça-inglesa-em-2001)

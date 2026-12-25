@@ -14,6 +14,8 @@ pub struct PreferenceTarget {
 }
 
 pub struct Preferences {
+    pub creating: bool,
+    pub in_batch: bool,
     pub original: [[Option<PreferenceTarget>; 3]; 4],
     pub pending: Option<[[Option<PreferenceTarget>; 3]; 4]>,
     pub editable: bool,
@@ -29,6 +31,7 @@ pub(crate) struct Person {
     pub job: u8,
     pub unattached: bool,
     pub record_player: Option<i32>,
+    pub preference_link: Option<(i32, i32)>,
 }
 
 pub(crate) struct PreferenceRecord {

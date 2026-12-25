@@ -307,6 +307,14 @@ Windows CI runs desktop regressions with synthetic saves. The tests cover player
 
 For each real save tested, record the known executable version, patch and database, and the results for reading, writing and loading in CM.
 
+## v5.3.0 — Save integrity
+
+| Stage | Scope | Acceptance criteria |
+| --- | --- | --- |
+| Player preference links | Check the original save for missing links, unknown references, duplicate preference IDs and shared records. | Search by person ID, name or club. Page through findings and open only unambiguous profiles. Distinguish unavailable data from a clean result. Leave staged changes untouched. |
+| Create a missing record in Restructures 26/27 V1.1 | Stage a private record when the first preference is added to an eligible player. Removing the last choice cancels creation. | Check the descriptor and player links, review and undo the change, then export a new copy. Verify all four lists after advancing and re-saving in CM. Keep ambiguous links and unverified versions blocked. [Guilherme Lara validation (Portuguese)](docs/release-validation.md#integridade-das-preferências-na-v530) |
+| Bulk preference repair in Restructures 26/27 V1.1 | Stage one empty record for each eligible player across the save. Show the count independently of search and pagination. | Exclude ambiguous links and individual creations already staged. Review and undo as one batch, preserving individual edits. Check all new links and empty lists after advancing and re-saving in CM. [Batch validation (Portuguese)](docs/release-validation.md#criação-em-lote-de-preferências) |
+
 ## Editor localisation
 
 | Milestone | Deliverable | Acceptance criteria |

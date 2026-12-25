@@ -138,11 +138,7 @@ impl Session {
             ["preference", list, slot] => {
                 let list: usize = number(list)?;
                 let slot: usize = number(slot)?;
-                let original = self
-                    .preferences
-                    .get(&player.preference_id)
-                    .ok_or_else(unknown)?
-                    .lists;
+                let original = self.preference_base(player).ok_or_else(unknown)?.0;
                 let mut pending = *self.preference_edits.get(&id).ok_or_else(unknown)?;
                 *pending
                     .get_mut(list)
@@ -156,11 +152,7 @@ impl Session {
             }
             ["preferences", list] => {
                 let list: usize = number(list)?;
-                let original = self
-                    .preferences
-                    .get(&player.preference_id)
-                    .ok_or_else(unknown)?
-                    .lists;
+                let original = self.preference_base(player).ok_or_else(unknown)?.0;
                 let mut pending = *self.preference_edits.get(&id).ok_or_else(unknown)?;
                 *pending.get_mut(list).ok_or_else(unknown)? = original[list];
                 self.set_preference_edit(id, original, pending);

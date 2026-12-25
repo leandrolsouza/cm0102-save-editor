@@ -8,6 +8,8 @@ type Lists = (Target | null)[][];
 type ChoicePage = { items: Target[]; total: number };
 export type PreferenceIds = (number | null)[][];
 export type Preferences = {
+  creating: boolean;
+  in_batch: boolean;
   original: Lists;
   pending: Lists | null;
   editable: boolean;
@@ -34,7 +36,7 @@ export function preferenceChanges(model: Preferences | null) {
     if (target?.id === before?.id) return [];
     const sameName = target && before && targetName(target) === targetName(before);
     return [[
-      labels[list] + " " + copy("slot") + " " + (slot + 1),
+      (model.creating ? futureText("Novo registro · ", "New record · ") : "") + labels[list] + " " + copy("slot") + " " + (slot + 1),
       sameName ? targetDetail(before) : targetName(before),
       sameName ? targetDetail(target) : targetName(target),
       `preference:${list}:${slot}`,
@@ -54,6 +56,17 @@ export function mountPreferences(
     return () => null;
   }
   const profile = model;
+  if (profile.creating) {
+    const hint = document.createElement("p");
+    hint.textContent = profile.in_batch ? futureText(
+      "O lote vai criar um registro para este jogador. Se você não escolher preferências, as quatro listas ficarão vazias.",
+      "The batch will create a record for this player. All four lists will stay empty unless you add preferences.",
+    ) : futureText(
+      "Este jogador não tem registro de preferências. Adicione uma preferência e prepare as alterações para criar o registro na cópia. Remover todas as escolhas cancela a criação.",
+      "This player has no preference record. Add a preference and stage changes to create a record in the copy. Clearing all selections cancels creation.",
+    );
+    container.append(hint);
+  }
   const draft = (profile.pending ?? profile.original).map((slots) => [...slots]);
   const lists = document.createElement("div");
   const dialog = document.createElement("dialog");

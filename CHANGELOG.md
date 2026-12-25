@@ -1,5 +1,11 @@
 # Release Notes
 
+## 5.3.0
+
+- Open **Save integrity** to find missing player preference links, unknown references, duplicate preference IDs and shared records. Search by player, club or person ID.
+- In Restructures 26/27 V1.1, add a first preference to an eligible player or choose **Repair in bulk** to create empty records across the save. The batch skips ambiguous profiles and individual creations already staged. Search filters do not limit the batch.
+- Review or undo the batch as one change, keeping individual edits. Export to a new file. In the tested career, all 41 new records survived advancing and re-saving in CM.
+
 ## 5.2.0
 
 - Combine multiple positions and sides in advanced player search. Type a country name to find a nationality.
